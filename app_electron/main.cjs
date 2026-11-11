@@ -3,12 +3,15 @@ const { pathToFileURL } = require('node:url');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const parser = require('./prompt-parser.cjs');
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif']);
 const SORT_MODES = ['manual', 'name_asc', 'name_desc', 'weight_desc', 'weight_asc', 'shuffle'];
+const CATEGORY_DEFS = new Map(parser.CATEGORY_TREE.map(item => [item.key, item]));
 let win;
 let rootDir;
 let groups = {};
+let migrated = false;
 function logError(error) {
   const message = error?.stack || String(error);
   try { fs.appendFileSync(path.join(app.getPath('userData'), 'artist-manager-startup.log'), `${new Date().toISOString()}\n${message}\n\n`, 'utf8'); } catch {}
@@ -27,11 +30,57 @@ function normalizeLabels(labels) {
   if (!Array.isArray(labels)) return [];
   return [...new Set(labels.map(x => String(x).trim().replace(/^#/, '')).filter(Boolean))];
 }
+function ensureCategory(key) {
+  const def = CATEGORY_DEFS.get(key);
+  const parent = key.includes('/') ? key.slice(0, key.indexOf('/')) : null;
+  if (groups[key] && typeof groups[key] === 'object') {
+    groups[key].category = true;
+    if (parent && !groups[key].parent) groups[key].parent = parent;
+    if (def && !groups[key].layout) groups[key].layout = def.layout;
+    return groups[key];
+  }
+  groups[key] = { prefix: '', suffix: '', sort_mode: 'manual', dir: safeName(key.replaceAll('/', '_')), tags: [], category: true, layout: def ? def.layout : 'compact' };
+  if (parent) groups[key].parent = parent;
+  migrated = true;
+  return groups[key];
+}
+
+// 把旧分组名收敛到需求里的分类体系。只做空组重命名/合并与画师两级化，不丢弃任何词条。
+function migrateSchema() {
+  const renames = [['质量标签', '画质'], ['动作姿势', '动作与姿势']];
+  for (const [from, to] of renames) {
+    if (!groups[from] || groups[to]) continue;
+    groups[to] = groups[from]; delete groups[from]; migrated = true;
+  }
+  const merges = [['镜头', '构图与镜头'], ['构图', '构图与镜头'], ['外貌和身体', '人物与角色']];
+  for (const [from, to] of merges) {
+    if (!groups[from]) continue;
+    const source = groups[from]; delete groups[from];
+    if (groups[to]) groups[to].tags = [...(groups[to].tags || []), ...(source.tags || [])];
+    else groups[to] = source;
+    migrated = true;
+  }
+  ensureCategory('画师');
+  for (const label of ['2D', '油画']) {
+    if (!groups[label]) continue;
+    const key = `画师/${label}`;
+    const source = groups[label]; delete groups[label];
+    if (groups[key]) groups[key].tags = [...(groups[key].tags || []), ...(source.tags || [])];
+    else groups[key] = { ...source, parent: '画师', label, category: true, layout: 'cards' };
+    migrated = true;
+  }
+  for (const key of parser.CATEGORY_KEYS) ensureCategory(key);
+}
+
 function normalize() {
+  migrateSchema();
   const usedDirs = new Set();
   for (const [name, g] of Object.entries(groups)) {
     if (!g || typeof g !== 'object') { delete groups[name]; continue; }
     g.prefix ??= ''; g.suffix ??= ''; g.tags = Array.isArray(g.tags) ? g.tags : [];
+    if (name.includes('/')) g.parent ??= name.slice(0, name.indexOf('/'));
+    if (g.parent) g.label ??= name.slice(name.indexOf('/') + 1);
+    if (g.category && !g.layout) g.layout = (CATEGORY_DEFS.get(name) || {}).layout || (g.parent ? 'cards' : 'compact');
     if (!SORT_MODES.includes(g.sort_mode)) g.sort_mode = 'manual';
     let dir = safeName(g.dir || name);
     const base = dir; let suffix = 2;
@@ -39,7 +88,7 @@ function normalize() {
     g.dir = dir; usedDirs.add(dir.toLowerCase());
     for (const t of g.tags) {
       if (!t || typeof t !== 'object') continue;
-      t.folder ??= ''; const rawWeight = Number(t.weight); t.weight = Math.max(0, Math.min(2, Math.round((Number.isFinite(rawWeight) ? rawWeight : 1) * 10) / 10));
+      t.folder ??= ''; const rawWeight = Number(t.weight); t.weight = Number.isFinite(rawWeight) ? Math.round(Math.min(10, Math.max(0, rawWeight)) * 100) / 100 : 1;
       t.link ??= ''; t.display_name ??= ''; t.labels = normalizeLabels(t.labels); t.note ??= '';
       delete t.category;
       if (t.img) { const old = path.resolve(rootDir, t.img); if (fs.existsSync(old) && fs.statSync(old).isFile()) { const folder = itemFolder(name, t); fs.copyFileSync(old, path.join(folder, path.basename(old))); } delete t.img; }
@@ -53,9 +102,23 @@ function save() {
 }
 function load() {
   fs.mkdirSync(imageRoot(), { recursive: true });
-  try { const value = JSON.parse(fs.readFileSync(dataPath(), 'utf8')); groups = value && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
-  catch (e) { if (e.code !== 'ENOENT') { try { fs.copyFileSync(dataPath(), `${dataPath()}.bak`); } catch {} } groups = {}; }
-  normalize(); save();
+  let rawText = '';
+  try {
+    rawText = fs.readFileSync(dataPath(), 'utf8');
+    const value = JSON.parse(rawText);
+    groups = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch (e) {
+    if (e.code !== 'ENOENT') { try { fs.copyFileSync(dataPath(), `${dataPath()}.bak`); } catch {} }
+    groups = {};
+  }
+  migrated = false;
+  normalize();
+  // 分类迁移前留一份原始快照，避免改名/合并无法回退。
+  if (migrated && rawText) {
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    try { fs.writeFileSync(`${dataPath()}.before-${stamp}.bak`, rawText, 'utf8'); } catch {}
+  }
+  save();
 }
 function groupDir(name) { const g = groups[name]; if (!g) throw new Error('分组不存在'); return path.join(imageRoot(), g.dir); }
 function itemFolder(group, tag) {
@@ -79,7 +142,31 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'index.html'));
 }
 process.on('uncaughtException', error => { logError(error); dialog.showErrorBox('画师串管理器启动失败', error?.message || String(error)); });
-app.whenReady().then(() => { const legacyRoot = app.isPackaged ? path.dirname(app.getPath('exe')) : path.join(__dirname, '..', 'artist_manager'); rootDir = fs.existsSync(path.join(legacyRoot,'artist_group_tags.json')) || app.isPackaged ? legacyRoot : path.join(__dirname, 'data'); load(); createWindow(); app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); }); }).catch(error => { logError(error); dialog.showErrorBox('画师串管理器启动失败', error?.message || String(error)); app.quit(); });
+// 数据放在 userData 下，与打包目录分离：重新打包不会连带删掉词库和图片。开发态另用一个隔离目录。
+if (!app.isPackaged) app.setPath('userData', path.join(__dirname, '.dev-data'));
+function migrateLegacyData(target) {
+  const candidates = [
+    app.isPackaged ? path.dirname(app.getPath('exe')) : '',
+    path.join(__dirname, '..', 'artist_manager'),
+    path.join(__dirname, 'data')
+  ].filter(Boolean);
+  const source = candidates.find(dir => { try { return fs.existsSync(path.join(dir, 'artist_group_tags.json')); } catch { return false; } });
+  if (!source) return null;
+  fs.mkdirSync(target, { recursive: true });
+  for (const name of ['artist_group_tags.json', 'artist_combo_history.json', 'prompt_imports.json']) {
+    const file = path.join(source, name);
+    if (fs.existsSync(file)) fs.copyFileSync(file, path.join(target, name));
+  }
+  const images = path.join(source, 'images');
+  if (fs.existsSync(images)) fs.cpSync(images, path.join(target, 'images'), { recursive: true });
+  return source;
+}
+app.whenReady().then(() => {
+  rootDir = path.join(app.getPath('userData'), 'data');
+  fs.mkdirSync(rootDir, { recursive: true });
+  if (!fs.existsSync(path.join(rootDir, 'artist_group_tags.json'))) migrateLegacyData(rootDir);
+  load(); createWindow(); app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
+}).catch(error => { logError(error); dialog.showErrorBox('画师串管理器启动失败', error?.message || String(error)); app.quit(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 ipcMain.handle('data:snapshot', () => snapshot());
@@ -148,3 +235,41 @@ ipcMain.handle('window:topmost', (_e,value) => win?.setAlwaysOnTop(Boolean(value
 ipcMain.handle('store:root', () => rootDir);
 ipcMain.handle('history:load', () => { try { return JSON.parse(fs.readFileSync(path.join(rootDir,'artist_combo_history.json'),'utf8')); } catch { return []; } });
 ipcMain.handle('history:save', (_e, items) => { const p=path.join(rootDir,'artist_combo_history.json'), tmp=`${p}.tmp`; fs.writeFileSync(tmp,JSON.stringify(items,null,2),'utf8'); fs.renameSync(tmp,p); return true; });
+
+const importsPath = () => path.join(rootDir, 'prompt_imports.json');
+function readImports() { try { const value = JSON.parse(fs.readFileSync(importsPath(), 'utf8')); return Array.isArray(value) ? value : []; } catch { return []; } }
+function cleanWeight(value) { const n = Number(value); return Number.isFinite(n) ? Math.round(Math.min(10, Math.max(0, n)) * 100) / 100 : 1; }
+function writeJsonFile(file, data) { const tmp = `${file}.tmp`; fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8'); fs.renameSync(tmp, file); }
+
+ipcMain.handle('prompt:parse', (_e, text) => parser.parsePrompt(text));
+// 入库：词条按用户确认的分类写入，同时把整段原始提示词留档到「整合串」。
+ipcMain.handle('prompt:commit', (_e, payload) => {
+  const data = payload && typeof payload === 'object' ? payload : {};
+  const raw = String(data.raw || '');
+  const name = String(data.name || '').trim();
+  const list = Array.isArray(data.entries) ? data.entries : [];
+  const created = new Date().toLocaleString('zh-CN', { hour12: false });
+  const affected = new Map();
+  let added = 0, skipped = 0;
+  for (const item of list) {
+    const text = String(item && item.text || '').trim();
+    const target = String(item && item.target || '');
+    if (!text || !groups[target]) { skipped++; continue; }
+    groups[target].tags.push({ text, weight: cleanWeight(item.weight), link: '', folder: '', display_name: '', labels: item.section ? [String(item.section)] : [], note: '' });
+    affected.set(target, (affected.get(target) || 0) + 1);
+    added++;
+  }
+  let mergeSaved = false;
+  if (raw.trim()) {
+    ensureCategory(parser.MERGE_STRING);
+    groups[parser.MERGE_STRING].tags.push({ text: raw, weight: 1, link: '', folder: '', display_name: name || raw.slice(0, 24), labels: ['导入'], note: `${added} 条 · ${created}` });
+    mergeSaved = true;
+  }
+  save();
+  const record = { id: Date.now(), created, name, raw, count: added, skipped, mergeSaved, breakdown: Object.fromEntries(affected) };
+  const imports = readImports();
+  imports.unshift(record);
+  writeJsonFile(importsPath(), imports.slice(0, 200));
+  return { added, skipped, created, mergeSaved, breakdown: record.breakdown };
+});
+ipcMain.handle('prompt:imports', () => readImports());

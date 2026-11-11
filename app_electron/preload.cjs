@@ -8,5 +8,7 @@ contextBridge.exposeInMainWorld('artistApp', {
   openLink: u => ipcRenderer.invoke('dialog:open-link',u), copy: t => ipcRenderer.invoke('clipboard:write',t),
   topmost: v => ipcRenderer.invoke('window:topmost',v), root: () => ipcRenderer.invoke('store:root'),
   loadHistory: () => ipcRenderer.invoke('history:load'), saveHistory: h => ipcRenderer.invoke('history:save',h),
+  promptParse: t => ipcRenderer.invoke('prompt:parse', t), promptCommit: p => ipcRenderer.invoke('prompt:commit', p),
+  listImports: () => ipcRenderer.invoke('prompt:imports'),
   filePath: file => webUtils.getPathForFile(file)
 });

@@ -10,6 +10,7 @@
 *.spec
 
 # Python environments and generated files
+**/.dev-data/
 /.venv/
 /.dotnet-cli/
 __pycache__/
@@ -18,6 +19,9 @@ __pycache__/
 # Local data, user images, and runtime logs
 artist_group_tags.json
 artist_combo_history.json
+prompt_imports.json
+*.bak
+*.before-*.bak
 images/
 **/images/
 *.log
