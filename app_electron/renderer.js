@@ -87,7 +87,7 @@ async function openPromptImport(prefill={}){
  dlg.innerHTML=`<div class="import-step"><h2>导入 NAI5 提示词</h2><label class="pi-field">这次导入的名称（可选）<input id="pi-name" value="${esc(prefill.name||'')}" placeholder="例如 3d油腻 1112"></label><label class="pi-field">粘贴完整提示词<textarea id="pi-raw" class="import-raw" spellcheck="false" placeholder="masterpiece, best quality, 0.8::artist:xxx::…">${esc(prefill.raw||'')}</textarea></label><p class="pi-hint">按顶层逗号/换行拆分，保留 0.8::…:: 权重与括号嵌套；&lt;画师&gt; 这类段落标记会决定其后词条的分类。</p><div class="form-buttons"><button id="pi-cancel">取消</button><button class="primary" id="pi-parse">解析</button></div></div>`;
  dlg.showModal();
  $('#pi-cancel').onclick=()=>dlg.close();
- $('#pi-parse').onclick=async()=>{const raw=$('#pi-raw').value.trim(),name=$('#pi-name').value.trim();if(!raw)return announce('先粘贴提示词');$('#pi-parse').disabled=true;try{const parsed=await api.promptParse(raw);if(!parsed.entries.length)return announce('没有解析到词条');showPromptReview({name,raw},parsed,opts);}catch(e){alert(`解析失败：${e.message}`);}finally{$('#pi-parse').disabled=false;}};
+ $('#pi-parse').onclick=async()=>{const raw=$('#pi-raw').value.trim(),name=$('#pi-name').value.trim();if(!raw)return announce('先粘贴提示词');const parseBtn=$('#pi-parse');parseBtn.disabled=true;try{const parsed=await api.promptParse(raw);if(!parsed.entries.length)return announce('没有解析到词条');showPromptReview({name,raw},parsed,opts);}catch(e){alert(`解析失败：${e.message}`);}finally{if(parseBtn.isConnected)parseBtn.disabled=false;}};
 }
 function showPromptReview(payload,parsed,opts){
  parsed.entries.forEach(e=>{if(e.suggested&&!opts.some(o=>o.key===e.suggested))e.suggested='';if(e.alt&&!opts.some(o=>o.key===e.alt))delete e.alt;});
