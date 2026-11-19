@@ -3,7 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "description": "JavaScript desktop migration of 画师串管理器",
+  "license": "GPL-3.0-only",
   "main": "main.cjs",
-  "scripts": { "start": "electron .", "check": "node --check main.cjs && node --check preload.cjs && node --check renderer.js && node --check prompt-parser.cjs && node --check prune-locales.cjs", "pack:dir": "electron-packager . artist-string-manager --platform=win32 --arch=x64 --electron-version=42.11.18 --electron-zip-dir=.electron-cache --no-tmpdir --out=../release-js-prompt --overwrite --ignore=release --ignore=.electron-cache --ignore=.dev-data && node prune-locales.cjs" },
+  "scripts": { "start": "electron .", "smoke": "node scripts/smoke-renderer.cjs", "check": "node --check main.cjs && node --check preload.cjs && node --check renderer.js && node --check prompt-parser.cjs && node --check tag-dictionary.cjs && node --check png-metadata.cjs && node --check nai-api.cjs && node --check translation-service.cjs && node --check prune-locales.cjs && node scripts/check-layers.cjs", "pack:dir": "electron-packager . artist-string-manager --platform=win32 --arch=x64 --electron-version=42.11.18 --electron-zip-dir=.electron-cache --no-tmpdir --out=../release-js-prompt --overwrite --ignore=release --ignore=.electron-cache --ignore=.dev-data --ignore=node_modules && node prune-locales.cjs" },
   "devDependencies": { "electron": "^42.0.0", "electron-packager": "^17.1.2" }
 }
+
+
+
+

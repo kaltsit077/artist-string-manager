@@ -1,17 +1,40 @@
-const { app, BrowserWindow, ipcMain, dialog, clipboard, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, clipboard, shell, net, safeStorage } = require('electron');
 const { pathToFileURL } = require('node:url');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const parser = require('./prompt-parser.cjs');
+const dictionary = require('./tag-dictionary.cjs');
+const pngMeta = require('./png-metadata.cjs');
+const nai = require('./nai-api.cjs');
+const translationService = require('./translation-service.cjs');
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif']);
-const SORT_MODES = ['manual', 'name_asc', 'name_desc', 'weight_desc', 'weight_asc', 'shuffle'];
+const SORT_MODES = ['asc', 'desc', 'uses', 'fav'];
+// 旧版排序模式迁移：只保留正序 / 倒序 / 使用次数 / 我的偏好。
+const SORT_ALIASES = { manual: 'asc', name_asc: 'asc', name_desc: 'desc', weight_asc: 'asc', weight_desc: 'desc', shuffle: 'asc' };
 const CATEGORY_DEFS = new Map(parser.CATEGORY_TREE.map(item => [item.key, item]));
 let win;
 let rootDir;
 let groups = {};
 let migrated = false;
+let dict = dictionary.empty();
+let dictMeta = { loaded: false, count: 0, source: '', fileName: '', importedAt: '', format: '' };
+let translationKey = '';
+const translationSettingsPath = () => path.join(rootDir, 'translation-settings.json');
+function loadTranslationSettings() {
+  try {
+    const settings = JSON.parse(fs.readFileSync(translationSettingsPath(), 'utf8'));
+    if (settings.apiKey && safeStorage.isEncryptionAvailable()) translationKey = safeStorage.decryptString(Buffer.from(settings.apiKey, 'base64'));
+  } catch { translationKey = ''; }
+}
+function saveTranslationSettings(apiKey) {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('系统安全存储不可用，无法安全保存 API Key');
+  translationKey = String(apiKey || '').trim();
+  fs.mkdirSync(rootDir, { recursive: true });
+  writeJsonFile(translationSettingsPath(), { provider: 'google-cloud', apiKey: translationKey ? safeStorage.encryptString(translationKey).toString('base64') : '' });
+}
+
 function logError(error) {
   const message = error?.stack || String(error);
   try { fs.appendFileSync(path.join(app.getPath('userData'), 'artist-manager-startup.log'), `${new Date().toISOString()}\n${message}\n\n`, 'utf8'); } catch {}
@@ -39,67 +62,159 @@ function ensureCategory(key) {
     if (def && !groups[key].layout) groups[key].layout = def.layout;
     return groups[key];
   }
-  groups[key] = { prefix: '', suffix: '', sort_mode: 'manual', dir: safeName(key.replaceAll('/', '_')), tags: [], category: true, layout: def ? def.layout : 'compact' };
+  groups[key] = { prefix: '', suffix: '', sort_mode: 'asc', dir: safeName(key.replaceAll('/', '_')), tags: [], category: true, layout: def ? def.layout : 'compact' };
   if (parent) groups[key].parent = parent;
   migrated = true;
   return groups[key];
 }
 
-// 把旧分组名收敛到需求里的分类体系。只做空组重命名/合并与画师两级化，不丢弃任何词条。
-function migrateSchema() {
-  const renames = [['质量标签', '画质'], ['动作姿势', '动作与姿势']];
-  for (const [from, to] of renames) {
-    if (!groups[from] || groups[to]) continue;
-    groups[to] = groups[from]; delete groups[from]; migrated = true;
+// 合并两个分组：同名（规范化后）词条去重，图片路径保持原样，避免导入后重复。
+function mergeGroups(target, source) {
+  if (target === source || !groups[target] || !groups[source]) return;
+  const seen = new Set((groups[target].tags || []).map(tag => parser.normalizeTextKey(tag.text)));
+  for (const tag of groups[source].tags || []) {
+    const key = parser.normalizeTextKey(tag.text);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    groups[target].tags.push(tag);
   }
-  const merges = [['镜头', '构图与镜头'], ['构图', '构图与镜头'], ['外貌和身体', '人物与角色']];
-  for (const [from, to] of merges) {
-    if (!groups[from]) continue;
-    const source = groups[from]; delete groups[from];
-    if (groups[to]) groups[to].tags = [...(groups[to].tags || []), ...(source.tags || [])];
-    else groups[to] = source;
-    migrated = true;
-  }
-  ensureCategory('画师');
-  for (const label of ['2D', '油画']) {
-    if (!groups[label]) continue;
-    const key = `画师/${label}`;
-    const source = groups[label]; delete groups[label];
-    if (groups[key]) groups[key].tags = [...(groups[key].tags || []), ...(source.tags || [])];
-    else groups[key] = { ...source, parent: '画师', label, category: true, layout: 'cards' };
-    migrated = true;
-  }
-  for (const key of parser.CATEGORY_KEYS) ensureCategory(key);
+  delete groups[source];
+  migrated = true;
 }
 
-function normalize() {
-  migrateSchema();
+// 把旧分组名收敛到需求里的分类体系；目标已存在时合并去重，不再跳过。
+function migrateSchema(seedCategories = false) {
+  if (seedCategories) for (const key of parser.CATEGORY_KEYS) ensureCategory(key);
+  // 折叠重复段（2D/2D/油画 → 2D/油画），并让 key 与 parent/label 保持一致。
+  for (const name of Object.keys(groups)) {
+    const parts = name.split('/');
+    const fixed = parts.filter((part, index) => index === 0 || part !== parts[index - 1]).join('/');
+    if (!fixed || fixed === name) continue;
+    if (groups[fixed]) mergeGroups(fixed, name);
+    else { groups[fixed] = groups[name]; delete groups[name]; migrated = true; }
+  }
+  for (const [name, group] of Object.entries(groups)) {
+    if (!group) continue;
+    if (name.includes('/')) {
+      group.parent = name.slice(0, name.lastIndexOf('/'));
+      group.label = name.slice(name.lastIndexOf('/') + 1);
+    } else if (group.parent) { delete group.parent; delete group.label; migrated = true; }
+  }
+  // 自己当自己父级的坏数据（会导致侧栏出现「画师 / 画师」两层）。
+  for (const [name, group] of Object.entries(groups)) {
+    if (group && group.parent === name) { delete group.parent; delete group.label; group.category = true; migrated = true; }
+  }
+  for (const [from, to] of [['质量标签', '画质'], ['动作姿势', '动作与姿势'], ['镜头', '构图与镜头'], ['构图', '构图与镜头'], ['外貌和身体', '人物与角色']]) {
+    if (!groups[from]) continue;
+    if (groups[to]) mergeGroups(to, from);
+    else { groups[to] = groups[from]; delete groups[from]; migrated = true; }
+  }
+  // 导入旧数据时产生的「X（导入 N）」并回 X。
+  for (const name of Object.keys(groups)) {
+    const match = name.match(/^(.+?)（导入 \d+）$/);
+    if (match && groups[match[1]]) mergeGroups(match[1], name);
+  }
+  // 自己套自己的子分组（如 画师/画师）并回父级。
+  for (const name of Object.keys(groups)) {
+    const parts = name.split('/');
+    if (parts.length === 2 && parts[0] === parts[1]) mergeGroups(parts[0], name);
+  }
+  for (const label of ['2D', '油画']) {
+    if (!groups[label] || !groups['画师']) continue;
+    const key = `画师/${label}`;
+    if (groups[key]) { mergeGroups(key, label); continue; }
+    const source = groups[label]; delete groups[label];
+    groups[key] = { ...source, parent: '画师', label, category: true, layout: 'cards' };
+    migrated = true;
+  }
+  // 旧的两层画师分组（2D/油画、2D/xxx、油画/xxx）并回画师子分类。
+  for (const name of Object.keys(groups)) {
+    if (name.startsWith('画师/')) continue;
+    const [head, second] = name.split('/');
+    if (head === '2D' && second === '油画') {
+      if (groups['画师/油画']) mergeGroups('画师/油画', name);
+      else if (groups['画师']) { const source = groups[name]; delete groups[name]; groups['画师/油画'] = { ...source, parent: '画师', label: '油画' }; migrated = true; }
+    } else if (head === '2D' && second && groups['画师/2D']) mergeGroups('画师/2D', name);
+    else if (head === '油画' && second && groups['画师/油画']) mergeGroups('画师/油画', name);
+  }
+  // 父分类自己挂着词条时，并进第一个子分类，避免侧栏为了它多出一层。
+  for (const [name, group] of Object.entries(groups)) {
+    if (!group || !(group.tags || []).length) continue;
+    const children = Object.keys(groups).filter(key => groups[key].parent === name);
+    if (!children.length) continue;
+    const target = groups[children[0]];
+    target.tags = target.tags || [];
+    const seen = new Set(target.tags.map(tag => parser.normalizeTextKey(tag.text)));
+    for (const tag of group.tags) {
+      const key = parser.normalizeTextKey(tag.text);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      target.tags.push(tag);
+    }
+    group.tags = [];
+    migrated = true;
+  }
+}
+
+function normalize(seedCategories = false) {
+  migrateSchema(seedCategories);
   const usedDirs = new Set();
   for (const [name, g] of Object.entries(groups)) {
     if (!g || typeof g !== 'object') { delete groups[name]; continue; }
     g.prefix ??= ''; g.suffix ??= ''; g.tags = Array.isArray(g.tags) ? g.tags : [];
+    // 旧版曾把 <画风> / ＜画师＞ 这类段落标记当成 tag 入库，启动时清掉。
+    const beforeClean = g.tags.length;
+    g.tags = g.tags.filter(tag => !(tag && typeof tag === 'object' && parser.isSectionMarker(tag.text)));
+    if (g.tags.length !== beforeClean) migrated = true;
     if (name.includes('/')) g.parent ??= name.slice(0, name.indexOf('/'));
     if (g.parent) g.label ??= name.slice(name.indexOf('/') + 1);
     if (g.category && !g.layout) g.layout = (CATEGORY_DEFS.get(name) || {}).layout || (g.parent ? 'cards' : 'compact');
-    if (!SORT_MODES.includes(g.sort_mode)) g.sort_mode = 'manual';
+    if (!SORT_MODES.includes(g.sort_mode)) g.sort_mode = SORT_ALIASES[g.sort_mode] || 'asc';
     let dir = safeName(g.dir || name);
     const base = dir; let suffix = 2;
     while (usedDirs.has(dir.toLowerCase())) dir = `${base}_${suffix++}`;
     g.dir = dir; usedDirs.add(dir.toLowerCase());
     for (const t of g.tags) {
       if (!t || typeof t !== 'object') continue;
-      t.folder ??= ''; const rawWeight = Number(t.weight); t.weight = Number.isFinite(rawWeight) ? Math.round(Math.min(10, Math.max(0, rawWeight)) * 100) / 100 : 1;
+      t.folder ??= '';
+      const rawWeight = Number(t.weight);
+      t.weight = Number.isFinite(rawWeight) ? Math.round(Math.min(10, Math.max(-10, rawWeight)) * 100) / 100 : 1;
       t.link ??= ''; t.display_name ??= ''; t.labels = normalizeLabels(t.labels); t.note ??= '';
+      // 使用次数 = 点击「＋ 组合」成功加入组合的次数；收藏 = 我的偏好。
+      const rawUses = Number(t.uses);
+      t.uses = Number.isFinite(rawUses) && rawUses > 0 ? Math.floor(rawUses) : 0;
+      t.favorite = Boolean(t.favorite);
+      const note = String(t.note || '');
+      // 旧版逐词翻译会留下「连衣裙ruff」这种半中半英说明，启动时用当前（含新词表/词典）的翻译覆盖。
+      const mixedNote = /[\u4e00-\u9fff]/.test(note) && /[a-zA-Z]/.test(note);
+      if ((!t.note || mixedNote) && !t.display_name && !name.startsWith('画师') && name !== parser.MERGE_STRING) {
+        const autoZh = parser.translateTag(t.text, name, dict);
+        if (autoZh && autoZh !== t.text) t.note = autoZh;
+      }
       delete t.category;
       if (t.img) { const old = path.resolve(rootDir, t.img); if (fs.existsSync(old) && fs.statSync(old).isFile()) { const folder = itemFolder(name, t); fs.copyFileSync(old, path.join(folder, path.basename(old))); } delete t.img; }
     }
   }
 }
-function save() {
-  fs.mkdirSync(rootDir, { recursive: true });
-  const tmp = `${dataPath()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(groups, null, 2), 'utf8'); fs.renameSync(tmp, dataPath());
+
+function writeJsonFile(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const text = JSON.stringify(data, null, 2);
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, text, 'utf8');
+    fs.renameSync(tmp, file);
+    return;
+  } catch {
+    try { fs.unlinkSync(tmp); } catch {}
+  }
+  fs.writeFileSync(file, text, 'utf8');
 }
+
+function save() {
+  writeJsonFile(dataPath(), groups);
+}
+
 function load() {
   fs.mkdirSync(imageRoot(), { recursive: true });
   let rawText = '';
@@ -112,13 +227,59 @@ function load() {
     groups = {};
   }
   migrated = false;
-  normalize();
+  const marker = path.join(rootDir, '.initialized');
+  const seed = Object.keys(groups).length === 0 && !fs.existsSync(marker);
+  normalize(seed);
+  try { fs.writeFileSync(marker, new Date().toISOString(), 'utf8'); } catch {}
   // 分类迁移前留一份原始快照，避免改名/合并无法回退。
   if (migrated && rawText) {
     const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
     try { fs.writeFileSync(`${dataPath()}.before-${stamp}.bak`, rawText, 'utf8'); } catch {}
   }
   save();
+  // 词典已存在时顺手把旧的半中半英说明替换成词典译名，用户不用重新导入。
+  if (dict.size) annotateLibraryFromDictionary();
+}
+
+const dictionaryPath = () => path.join(rootDir, 'dictionary.json');
+// 词典是用户自己导入的本地数据（D站 tag 5 万条左右），不随发布包分发。
+function loadDictionary() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(dictionaryPath(), 'utf8'));
+    dict = dictionary.createApi(raw);
+    dictMeta = {
+      loaded: dict.size > 0,
+      count: dict.size,
+      source: raw?.source?.name || '',
+      fileName: raw?.source?.fileName || '',
+      importedAt: raw?.source?.importedAt || '',
+      format: raw?.source?.format || ''
+    };
+  } catch {
+    dict = dictionary.empty();
+    dictMeta = { loaded: false, count: 0, source: '', fileName: '', importedAt: '', format: '' };
+  }
+}
+// 导入词典后，把库里缺中文说明的词条补一遍；画师名不翻译。
+// 旧版逐词拼出来的「连衣裙ruff」这类半中半英说明也会被词典译名覆盖。
+function annotateLibraryFromDictionary() {
+  if (!dict.size) return 0;
+  const hasZh = value => /[\u4e00-\u9fff]/.test(String(value || ''));
+  const mixed = value => hasZh(value) && /[a-zA-Z]/.test(String(value || ''));
+  let filled = 0;
+  for (const [name, g] of Object.entries(groups)) {
+    if (name === parser.MERGE_STRING || name.startsWith('画师')) continue;
+    for (const t of g.tags || []) {
+      const zh = dict.zh(t.text);
+      if (!zh || zh === t.text) continue;
+      const current = String(t.note || '');
+      if (current && hasZh(current) && !mixed(current)) continue;
+      t.note = zh;
+      filled++;
+    }
+  }
+  if (filled) save();
+  return filled;
 }
 function groupDir(name) { const g = groups[name]; if (!g) throw new Error('分组不存在'); return path.join(imageRoot(), g.dir); }
 function itemFolder(group, tag) {
@@ -128,13 +289,7 @@ function itemFolder(group, tag) {
   folder = uniqueDir(groupDir(group), safeName(tag.text)); fs.mkdirSync(folder, { recursive: true });
   tag.folder = path.relative(rootDir, folder).replaceAll('\\', '/'); return folder;
 }
-function sortGroup(name) {
-  const g = groups[name]; const mode = g.sort_mode;
-  if (mode === 'name_asc' || mode === 'name_desc') g.tags.sort((a,b) => (a.display_name || a.text).localeCompare(b.display_name || b.text) * (mode === 'name_asc' ? 1 : -1));
-  if (mode === 'weight_asc' || mode === 'weight_desc') g.tags.sort((a,b) => (a.weight-b.weight) * (mode === 'weight_asc' ? 1 : -1));
-  if (mode === 'shuffle') g.tags.sort((a,b) => crypto.createHash('sha256').update(`${name}\0${a.text}\0${a.link}\0${a.weight}`).digest('hex').localeCompare(crypto.createHash('sha256').update(`${name}\0${b.text}\0${b.link}\0${b.weight}`).digest('hex')));
-}
-function snapshot() { return { groups, rootDir }; }
+function snapshot() { return { groups, rootDir, migrated }; }
 function createWindow() {
   win = new BrowserWindow({ width: 1500, height: 920, minWidth: 1120, minHeight: 650, title: '画师串管理器', backgroundColor: '#0b1117', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   win.webContents.on('did-fail-load', (_event, code, description, url) => { const error = new Error(`Renderer load failed (${code}): ${description}; ${url}`); logError(error); dialog.showErrorBox('画师串管理器启动失败', error.message); });
@@ -161,31 +316,105 @@ function migrateLegacyData(target) {
   if (fs.existsSync(images)) fs.cpSync(images, path.join(target, 'images'), { recursive: true });
   return source;
 }
-app.whenReady().then(() => {
-  rootDir = path.join(app.getPath('userData'), 'data');
-  fs.mkdirSync(rootDir, { recursive: true });
-  if (!fs.existsSync(path.join(rootDir, 'artist_group_tags.json'))) migrateLegacyData(rootDir);
-  load(); createWindow(); app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
-}).catch(error => { logError(error); dialog.showErrorBox('画师串管理器启动失败', error?.message || String(error)); app.quit(); });
+
+const singleInstance = typeof app.requestSingleInstanceLock === 'function' ? app.requestSingleInstanceLock() : true;
+if (!singleInstance) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+  });
+  app.whenReady().then(() => {
+    rootDir = path.join(app.getPath('userData'), 'data');
+    fs.mkdirSync(rootDir, { recursive: true });
+    if (!fs.existsSync(path.join(rootDir, 'artist_group_tags.json'))) migrateLegacyData(rootDir);
+    loadDictionary();
+    loadGenSettings();
+    loadTranslationSettings();
+    pruneTrash();
+    load(); createWindow(); app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
+  }).catch(error => { logError(error); dialog.showErrorBox('画师串管理器启动失败', error?.message || String(error)); app.quit(); });
+}
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 ipcMain.handle('data:snapshot', () => snapshot());
 ipcMain.handle('groups:save', (_e, next) => { groups = next; normalize(); save(); return snapshot(); });
+// 删除不直接抹掉图片：先挪到 .trash，撤回时再挪回来。
+const trashRoot = () => path.join(rootDir, '.trash');
+function trashPath(rel) {
+  const abs = path.resolve(rootDir, String(rel || ''));
+  if (!abs.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(abs)) return '';
+  const dest = path.join(trashRoot(), `${path.basename(abs)}-${Date.now()}`);
+  fs.mkdirSync(trashRoot(), { recursive: true });
+  fs.renameSync(abs, dest);
+  return path.relative(rootDir, dest).replaceAll('\\', '/');
+}
+function restoreTrash(trashRel, rel) {
+  const src = path.resolve(rootDir, String(trashRel || ''));
+  const dst = path.resolve(rootDir, String(rel || ''));
+  if (!src.startsWith(`${trashRoot()}${path.sep}`) || !dst.startsWith(`${imageRoot()}${path.sep}`)) return false;
+  if (!fs.existsSync(src)) return false;
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  if (fs.existsSync(dst)) fs.rmSync(dst, { recursive: true, force: true });
+  fs.renameSync(src, dst);
+  return true;
+}
+function pruneTrash() {
+  try {
+    const dir = trashRoot();
+    if (!fs.existsSync(dir)) return;
+    const items = fs.readdirSync(dir).map(name => path.join(dir, name)).filter(item => { try { return fs.statSync(item).isDirectory(); } catch { return false; } });
+    items.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+    for (const item of items.slice(30)) fs.rmSync(item, { recursive: true, force: true });
+  } catch {}
+}
 ipcMain.handle('groups:delete', (_e, name) => {
-  const dir = path.resolve(groupDir(name)); if (dir.startsWith(`${imageRoot()}${path.sep}`)) fs.rmSync(dir, { recursive: true, force: true });
-  delete groups[name]; save(); return snapshot();
+  const dir = path.resolve(groupDir(name));
+  const trash = dir.startsWith(`${imageRoot()}${path.sep}`) ? trashPath(path.relative(rootDir, dir)) : '';
+  const saved = JSON.parse(JSON.stringify(groups[name] || {}));
+  delete groups[name]; save();
+  return { trash, group: saved };
 });
+// 批量进回收站（批量删除词条时用），返回 [{rel, trash}]。
+ipcMain.handle('images:trash-many', (_e, rels = []) => (Array.isArray(rels) ? rels : []).map(rel => ({ rel, trash: trashPath(rel) })));
+ipcMain.handle('images:trash', (_e, rel) => trashPath(rel));
+ipcMain.handle('trash:restore', (_e, trashRel, rel) => restoreTrash(trashRel, rel));
 ipcMain.handle('images:files', async (_e, multiple = true) => {
-  const result = await dialog.showOpenDialog(win, { properties: multiple ? ['openFile','multiSelections'] : ['openFile'], filters: [{ name: '图片', extensions: [...IMAGE_EXTS].map(x => x.slice(1)) }] }); return result.canceled ? [] : result.filePaths;
+  const result = await dialog.showOpenDialog(win, { properties: multiple ? ['openFile', 'multiSelections'] : ['openFile'], filters: [{ name: '图片', extensions: [...IMAGE_EXTS].map(x => x.slice(1)) }] }); return result.canceled ? [] : result.filePaths;
 });
 ipcMain.handle('images:import', (_e, group, tag, files) => {
-  const folder = itemFolder(group, tag); let count = 0;
-  for (const src of files) { if (!IMAGE_EXTS.has(path.extname(src).toLowerCase()) || !fs.existsSync(src)) continue; let target = path.join(folder, path.basename(src)), i = 1; while (fs.existsSync(target)) target = path.join(folder, `${path.parse(src).name}_${i++}${path.extname(src)}`); if (path.resolve(src) !== path.resolve(target)) { fs.copyFileSync(src, target); count++; } }
-  save(); return { count, folder: tag.folder };
+  const folder = itemFolder(group, tag); let count = 0; const imported = [];
+  for (const src of Array.isArray(files) ? files : []) { if (!IMAGE_EXTS.has(path.extname(src).toLowerCase()) || !fs.existsSync(src)) continue; let target = path.join(folder, path.basename(src)), i = 1; while (fs.existsSync(target)) target = path.join(folder, `${path.parse(src).name}_${i++}${path.extname(src)}`); if (path.resolve(src) !== path.resolve(target)) { fs.copyFileSync(src, target); imported.push(path.basename(target)); count++; } }
+  save(); return { count, folder: tag.folder, files: imported };
 });
-ipcMain.handle('images:first', (_e, rel) => { if (!rel) return null; const folder = path.resolve(rootDir, rel); if (!folder.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(folder)) return null; const file = fs.readdirSync(folder).filter(f => IMAGE_EXTS.has(path.extname(f).toLowerCase())).sort()[0]; return file ? pathToFileURL(path.join(folder,file)).href : null; });
-ipcMain.handle('images:clear', (_e, rel) => { if (rel) { const folder = path.resolve(rootDir,rel); if (folder.startsWith(`${imageRoot()}${path.sep}`)) fs.rmSync(folder,{recursive:true,force:true}); } return true; });
-ipcMain.handle('images:move', (_e, rel, targetGroup, copy) => { if (!rel || !groups[targetGroup]) return ''; const src=path.resolve(rootDir,rel); if(!src.startsWith(`${imageRoot()}${path.sep}`)||!fs.existsSync(src))return ''; const parent=groupDir(targetGroup);fs.mkdirSync(parent,{recursive:true});const dst=uniqueDir(parent,path.basename(src));if(copy)fs.cpSync(src,dst,{recursive:true});else fs.renameSync(src,dst);return path.relative(rootDir,dst).replaceAll('\\','/'); });
+ipcMain.handle('images:set-preview', (_e, rel, fileName) => {
+  if (!rel || typeof fileName !== 'string' || path.basename(fileName) !== fileName || !IMAGE_EXTS.has(path.extname(fileName).toLowerCase())) return false;
+  const folder = path.resolve(rootDir, rel);
+  if (!folder.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(path.join(folder, fileName))) return false;
+  const item = Object.values(groups).flatMap(group => group.tags || []).find(tag => tag.folder === rel);
+  if (!item) return false;
+  item.preview_file = fileName; save(); return true;
+});
+ipcMain.handle('images:first', (_e, rel, preferred) => { if (!rel) return null; const folder = path.resolve(rootDir, rel); if (!folder.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(folder)) return null; const files = fs.readdirSync(folder).filter(f => IMAGE_EXTS.has(path.extname(f).toLowerCase())).sort(); const chosen = typeof preferred === 'string' && path.basename(preferred) === preferred && files.includes(preferred) ? preferred : files[0]; return chosen ? pathToFileURL(path.join(folder, chosen)).href : null; });
+ipcMain.handle('images:clear', (_e, rel) => { if (rel) { const folder = path.resolve(rootDir, rel); if (folder.startsWith(`${imageRoot()}${path.sep}`)) fs.rmSync(folder, { recursive: true, force: true }); } return true; });
+// 批量搬图：一次 IPC 处理多条，避免逐个 await 造成长时间等待。
+ipcMain.handle('images:move-many', (_e, moves = []) => {
+  const results = [];
+  for (const move of Array.isArray(moves) ? moves : []) {
+    const rel = String(move?.rel || '');
+    const target = String(move?.target || '');
+    if (!rel || !groups[target]) { results.push({ rel, moved: '' }); continue; }
+    const src = path.resolve(rootDir, rel);
+    if (!src.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(src)) { results.push({ rel, moved: '' }); continue; }
+    const parent = groupDir(target);
+    fs.mkdirSync(parent, { recursive: true });
+    const dst = uniqueDir(parent, path.basename(src));
+    fs.renameSync(src, dst);
+    results.push({ rel, moved: path.relative(rootDir, dst).replaceAll('\\', '/') });
+  }
+  return results;
+});
+ipcMain.handle('images:move', (_e, rel, targetGroup, copy) => { if (!rel || !groups[targetGroup]) return ''; const src = path.resolve(rootDir, rel); if (!src.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(src)) return ''; const parent = groupDir(targetGroup); fs.mkdirSync(parent, { recursive: true }); const dst = uniqueDir(parent, path.basename(src)); if (copy) fs.cpSync(src, dst, { recursive: true }); else fs.renameSync(src, dst); return path.relative(rootDir, dst).replaceAll('\\', '/'); });
 ipcMain.handle('dialog:import', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'JSON 数据', extensions: ['json'] }] });
   if (r.canceled) return null;
@@ -197,14 +426,16 @@ ipcMain.handle('dialog:import', async () => {
     if (!old || !Array.isArray(old.tags)) continue;
     let name = base.trim() || '导入分组', i = 2;
     while (groups[name]) name = `${base}（导入 ${i++}）`;
-    groups[name] = { prefix: old.prefix || '', suffix: old.suffix || '', sort_mode: 'manual', dir: safeName(name), tags: [] };
+    groups[name] = { prefix: old.prefix || '', suffix: old.suffix || '', sort_mode: 'asc', dir: safeName(name), tags: [] };
     const tags = [];
     for (const oldTag of old.tags) {
       if (!(typeof oldTag === 'string' || oldTag?.text)) continue;
       const sourceTag = typeof oldTag === 'string' ? { text: oldTag } : oldTag;
-      const tag = { ...sourceTag, text: String(sourceTag.text).trim(), weight: Number(sourceTag.weight) || 1,
+      const tag = {
+        ...sourceTag, text: String(sourceTag.text).trim(), weight: Number(sourceTag.weight) || 1,
         link: sourceTag.link || '', display_name: sourceTag.display_name || '', labels: normalizeLabels(sourceTag.labels),
-        note: sourceTag.note || '', folder: '' };
+        note: sourceTag.note || '', folder: ''
+      };
       const assetRel = sourceTag.folder || sourceTag.img || '';
       if (assetRel) {
         let asset = path.resolve(path.dirname(sourcePath), assetRel);
@@ -227,49 +458,384 @@ ipcMain.handle('dialog:import', async () => {
   }
   save(); return { addedGroups, addedTags, snapshot: snapshot() };
 });
-ipcMain.handle('dialog:export', async () => { const r=await dialog.showSaveDialog(win,{defaultPath:'artist_group_tags.json',filters:[{name:'JSON 数据',extensions:['json']}]}); if(r.canceled)return false; fs.writeFileSync(r.filePath,JSON.stringify(groups,null,2),'utf8'); return true; });
-ipcMain.handle('dialog:open-folder', (_e, rel) => { if (!rel) return; const p=path.resolve(rootDir,rel); if(p.startsWith(`${imageRoot()}${path.sep}`)&&fs.existsSync(p))shell.openPath(p); });
-ipcMain.handle('dialog:open-link', (_e,url) => { if(/^https?:\/\//i.test(url))shell.openExternal(url); });
-ipcMain.handle('clipboard:write', (_e,text) => clipboard.writeText(text));
-ipcMain.handle('window:topmost', (_e,value) => win?.setAlwaysOnTop(Boolean(value)));
+ipcMain.handle('dialog:export', async () => { const r = await dialog.showSaveDialog(win, { defaultPath: 'artist_group_tags.json', filters: [{ name: 'JSON 数据', extensions: ['json'] }] }); if (r.canceled) return false; fs.writeFileSync(r.filePath, JSON.stringify(groups, null, 2), 'utf8'); return true; });
+ipcMain.handle('dialog:open-folder', (_e, rel) => { if (!rel) return; const p = path.resolve(rootDir, rel); if (p.startsWith(`${imageRoot()}${path.sep}`) && fs.existsSync(p)) shell.openPath(p); });
+ipcMain.handle('dialog:open-link', (_e, url) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); });
+ipcMain.handle('clipboard:write', (_e, text) => clipboard.writeText(text));
+ipcMain.handle('clipboard:read', () => clipboard.readText());
+ipcMain.handle('window:topmost', (_e, value) => win?.setAlwaysOnTop(Boolean(value)));
 ipcMain.handle('store:root', () => rootDir);
-ipcMain.handle('history:load', () => { try { return JSON.parse(fs.readFileSync(path.join(rootDir,'artist_combo_history.json'),'utf8')); } catch { return []; } });
-ipcMain.handle('history:save', (_e, items) => { const p=path.join(rootDir,'artist_combo_history.json'), tmp=`${p}.tmp`; fs.writeFileSync(tmp,JSON.stringify(items,null,2),'utf8'); fs.renameSync(tmp,p); return true; });
+ipcMain.handle('history:load', () => { try { return JSON.parse(fs.readFileSync(path.join(rootDir, 'artist_combo_history.json'), 'utf8')); } catch { return []; } });
+ipcMain.handle('history:save', (_e, items) => { writeJsonFile(path.join(rootDir, 'artist_combo_history.json'), items); return true; });
+
+// ===== 生图模块（独立数据目录 data/generate，独立 gen:* IPC） =====
+const genRoot = () => path.join(rootDir, 'generate');
+const genImages = () => path.join(genRoot(), 'images');
+const genSettingsPath = () => path.join(genRoot(), 'settings.json');
+const genHistoryPath = () => path.join(genRoot(), 'history.json');
+let genSettings = { apiKey: '', model: 'nai-diffusion-5-full', endpoint: '' };
+let genBusy = false;
+function loadGenSettings() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(genSettingsPath(), 'utf8'));
+    genSettings = { apiKey: String(raw.apiKey || ''), model: String(raw.model || 'nai-diffusion-4-5-full'), endpoint: String(raw.endpoint || '') };
+  } catch {
+    genSettings = { apiKey: '', model: 'nai-diffusion-5-full', endpoint: '' };
+  }
+}
+function genSettingsView() {
+  return { hasKey: Boolean(genSettings.apiKey), model: genSettings.model, endpoint: genSettings.endpoint, keyTail: genSettings.apiKey.slice(-4) };
+}
+function readGenHistory() { try { const value = JSON.parse(fs.readFileSync(genHistoryPath(), 'utf8')); return Array.isArray(value) ? value : []; } catch { return []; } }
+function writeGenHistory(list) { fs.mkdirSync(genRoot(), { recursive: true }); writeJsonFile(genHistoryPath(), list); }
+function genHistoryWithUrls(list) {
+  return list.map(record => ({
+    ...record,
+    images: (record.files || []).map(rel => ({ file: rel, url: pathToFileURL(path.join(rootDir, rel)).href }))
+  }));
+}
+
+ipcMain.handle('gen:options', () => ({ models: nai.MODELS, samplers: nai.SAMPLERS, sizes: nai.SIZES }));
+ipcMain.handle('gen:settings', () => genSettingsView());
+ipcMain.handle('gen:save', (_e, payload = {}) => {
+  if (payload.clearKey) genSettings.apiKey = '';
+  else if (typeof payload.apiKey === 'string' && payload.apiKey.trim()) genSettings.apiKey = payload.apiKey.trim();
+  if (typeof payload.model === 'string' && nai.MODELS.some(item => item.key === payload.model)) genSettings.model = payload.model;
+  if (typeof payload.endpoint === 'string') genSettings.endpoint = payload.endpoint.trim();
+  fs.mkdirSync(genRoot(), { recursive: true });
+  writeJsonFile(genSettingsPath(), genSettings);
+  return genSettingsView();
+});
+ipcMain.handle('gen:test', async () => { await nai.testConnection(genSettings); return true; });
+ipcMain.handle('gen:history', () => genHistoryWithUrls(readGenHistory()));
+ipcMain.handle('gen:open-folder', () => { fs.mkdirSync(genImages(), { recursive: true }); shell.openPath(genImages()); });
+ipcMain.handle('gen:run', async (_e, payload = {}) => {
+  if (genBusy) throw new Error('上一张还在生成，稍等一下');
+  if (!genSettings.apiKey) throw new Error('先在「连接设置」里填 NovelAI API Key');
+  const prompt = String(payload.prompt || '').trim();
+  if (!prompt) throw new Error('提示词不能为空');
+  genBusy = true;
+  try {
+    const options = { ...payload, prompt, model: payload.model || genSettings.model };
+    const images = await nai.generate(options, genSettings);
+    fs.mkdirSync(genImages(), { recursive: true });
+    const now = new Date();
+    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+    const id = `${stamp}-${Math.random().toString(36).slice(2, 6)}`;
+    const files = [];
+    images.forEach((image, index) => {
+      const name = `${id}_${index + 1}.png`;
+      fs.writeFileSync(path.join(genImages(), name), image.data);
+      files.push(path.relative(rootDir, path.join(genImages(), name)).replaceAll('\\', '/'));
+    });
+    const record = {
+      id,
+      createdAt: now.toLocaleString('zh-CN', { hour12: false }),
+      model: options.model,
+      prompt,
+      negative: String(payload.negative || ''),
+      params: {
+        width: Number(payload.width) || 832, height: Number(payload.height) || 1216,
+        steps: Number(payload.steps) || 28, scale: Number(payload.scale) || 5,
+        sampler: String(payload.sampler || 'k_euler'), seed: Number(payload.seed) || 0, count: files.length
+      },
+      files
+    };
+    const history = readGenHistory();
+    history.unshift(record);
+    writeGenHistory(history.slice(0, 200));
+    return { record: genHistoryWithUrls([record])[0], total: history.length };
+  } finally {
+    genBusy = false;
+  }
+});
+ipcMain.handle('gen:delete', (_e, id) => {
+  const history = readGenHistory();
+  const record = history.find(item => item.id === id);
+  if (!record) return false;
+  for (const rel of record.files || []) {
+    const abs = path.resolve(rootDir, rel);
+    if (abs.startsWith(`${genRoot()}${path.sep}`)) { try { fs.unlinkSync(abs); } catch {} }
+  }
+  writeGenHistory(history.filter(item => item.id !== id));
+  return true;
+});
 
 const importsPath = () => path.join(rootDir, 'prompt_imports.json');
 function readImports() { try { const value = JSON.parse(fs.readFileSync(importsPath(), 'utf8')); return Array.isArray(value) ? value : []; } catch { return []; } }
-function cleanWeight(value) { const n = Number(value); return Number.isFinite(n) ? Math.round(Math.min(10, Math.max(0, n)) * 100) / 100 : 1; }
-function writeJsonFile(file, data) { const tmp = `${file}.tmp`; fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8'); fs.renameSync(tmp, file); }
+function cleanWeight(value) { const n = Number(value); return Number.isFinite(n) ? Math.round(Math.min(10, Math.max(-10, n)) * 100) / 100 : 1; }
 
-ipcMain.handle('prompt:parse', (_e, text) => parser.parsePrompt(text));
-// 入库：词条按用户确认的分类写入，同时把整段原始提示词留档到「整合串」。
+// 从 PNG 读提示词：NovelAI 的 Comment JSON 或 WebUI 的 parameters 文本。
+ipcMain.handle('png:read', async (_e, chosenPath) => {
+  let file = typeof chosenPath === 'string' ? chosenPath : '';
+  if (!file) {
+    const result = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'PNG 图片', extensions: ['png'] }] });
+    if (result.canceled || !result.filePaths.length) return null;
+    file = result.filePaths[0];
+  }
+  return { ...pngMeta.extract(fs.readFileSync(file)), fileName: path.basename(file) };
+});
+ipcMain.handle('prompt:read-file', (_e, filePath) => {
+  const file = String(filePath || '');
+  if (!/\.(txt|json|csv|prompt)$/i.test(file)) throw new Error('只支持 TXT、JSON、CSV 或 PROMPT 文本文件');
+  const stat = fs.statSync(file);
+  if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw new Error('文本文件不能超过 2 MB');
+  return { text: fs.readFileSync(file, 'utf8'), fileName: path.basename(file) };
+});
+// Danbooru 在线搜索 + 图片缓存：CDN 对 file:// 页面不认 referer，改由主进程带 Referer 拉取并缓存。
+const danbooruCache = () => path.join(rootDir, 'cache', 'danbooru');
+const DANBOORU_UA = 'artist-string-manager';
+const DANBOORU_BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
+const danbooruJsonHeaders = { 'User-Agent': DANBOORU_UA, Accept: 'application/json' };
+const danbooruImageHeaders = { 'User-Agent': DANBOORU_UA, Referer: 'https://danbooru.donmai.us/', Accept: 'image/avif,image/webp,image/*,*/*;q=0.8' };
+function danbooruImagePath(url) {
+  const parsed = new URL(String(url));
+  if (!/(^|\.)donmai\.us$/i.test(parsed.hostname)) throw new Error('不支持的图片域名');
+  const hash = crypto.createHash('md5').update(parsed.href).digest('hex');
+  const ext = (parsed.pathname.match(/\.(jpe?g|png|webp|gif)$/i) || [null, 'jpg'])[1].toLowerCase();
+  return path.join(danbooruCache(), `${hash}.${ext}`);
+}
+// 通用网络请求：Chromium 网络栈（继承系统代理）和 Node fetch 互为兜底，失败时带底层原因。
+async function fetchOnce(url, headers, timeoutMs = 20000, preferNode = false) {
+  const failures = [];
+  const nodeLoader = signal => fetch(url, { headers, signal });
+  const netLoader = net && typeof net.fetch === 'function' ? signal => net.fetch(url, { headers, signal }) : null;
+  const loaders = preferNode
+    ? [nodeLoader, ...(netLoader ? [netLoader] : [])]
+    : [...(netLoader ? [netLoader] : []), nodeLoader];
+  for (const loader of loaders) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await loader(controller.signal);
+    } catch (error) {
+      const cause = error?.cause?.code || error?.cause?.message || '';
+      failures.push(`${error?.name || 'Error'}${cause ? `:${cause}` : ''}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw new Error(`网络请求失败（${failures.join(' → ') || '未知原因'}）`);
+}
+async function fetchDanbooru(url, headers, timeoutMs = 20000, preferNode = true) {
+  return fetchOnce(url, headers, timeoutMs, preferNode);
+}
+ipcMain.handle('danbooru:search', async (_e, query, limit = 24) => {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const url = `https://danbooru.donmai.us/posts.json?tags=${encodeURIComponent(q)}&limit=${Math.min(48, Number(limit) || 24)}`;
+  const response = await fetchDanbooru(url, danbooruJsonHeaders, 12000);
+  if (!response.ok) throw new Error(`Danbooru 返回 ${response.status}`);
+  const posts = await response.json();
+  return posts.filter(post => post.preview_file_url || post.large_file_url || post.file_url).map(post => ({
+    id: post.id,
+    preview: post.preview_file_url || post.large_file_url || post.file_url,
+    // 列表缩略图用 sample（最长边 850），150px 预览放大后会很糊。
+    thumb: post.large_file_url || post.file_url || post.preview_file_url,
+    file: post.large_file_url || post.file_url || post.preview_file_url,
+    url: `https://danbooru.donmai.us/posts/${post.id}`,
+    artist: post.tag_string_artist || '',
+    artistTags: (post.tag_string_artist || '').split(' ').filter(Boolean),
+    copyrightTags: (post.tag_string_copyright || '').split(' ').filter(Boolean),
+    characterTags: (post.tag_string_character || '').split(' ').filter(Boolean),
+    generalTags: (post.tag_string_general || '').split(' ').filter(Boolean),
+    metaTags: (post.tag_string_meta || '').split(' ').filter(Boolean),
+    tagString: post.tag_string || '',
+    width: post.image_width || 0,
+    height: post.image_height || 0
+  }));
+});
+async function ensureDanbooruImage(imageUrl) {
+  const target = danbooruImagePath(imageUrl);
+  if (!fs.existsSync(target)) {
+    fs.mkdirSync(danbooruCache(), { recursive: true });
+    let response = await fetchDanbooru(String(imageUrl), danbooruImageHeaders, 30000, true);
+    if (!response.ok && (response.status === 401 || response.status === 403)) {
+      response = await fetchDanbooru(String(imageUrl), { ...danbooruImageHeaders, 'User-Agent': DANBOORU_BROWSER_UA }, 30000, true);
+    }
+    if (!response.ok) throw new Error(`图片下载失败 ${response.status}`);
+    fs.writeFileSync(target, Buffer.from(await response.arrayBuffer()));
+  }
+  return target;
+}
+ipcMain.handle('danbooru:image', async (_e, imageUrl) => pathToFileURL(await ensureDanbooruImage(imageUrl)).href);
+// 把 Danbooru 大图复制进指定词条的图片目录，作为预览图。
+ipcMain.handle('danbooru:import', async (_e, payload = {}) => {
+  const groupName = String(payload.group || '');
+  const tagText = String(payload.tag?.text || '');
+  const imageUrl = String(payload.url || '');
+  if (!groups[groupName]) throw new Error('目标分组不存在');
+  const item = (groups[groupName].tags || []).find(tag => parser.normalizeTextKey(tag.text) === parser.normalizeTextKey(tagText));
+  if (!item) throw new Error('目标词条不存在');
+  if (!imageUrl) throw new Error('没有可导入的图片');
+  const source = await ensureDanbooruImage(imageUrl);
+  const folder = itemFolder(groupName, item);
+  const ext = path.extname(source) || '.jpg';
+  const file = `${safeName(item.text, 24)}_danbooru${String(Date.now()).slice(-6)}${ext}`;
+  let target = path.join(folder, file), index = 1;
+  while (fs.existsSync(target)) target = path.join(folder, `${path.parse(file).name}_${index++}${ext}`);
+  fs.copyFileSync(source, target);
+  item.preview_file = path.basename(target);
+  save();
+  return { folder: item.folder, file: path.basename(target), count: 1 };
+});
+
+ipcMain.handle('dict:status', () => ({ ...dictMeta }));
+ipcMain.handle('dict:lookup', (_e, texts) => (Array.isArray(texts) ? texts : []).map(text => dict.zh(String(text))));
+ipcMain.handle('dict:search', (_e, query, limit) => dict.search(query, limit));
+// 词典下载：GitHub raw 在国内经常连不上，按「CDN → 镜像 → 原站」多地址回退，net/Node 两种网络栈都试。
+const DICT_DOWNLOAD_URLS = [
+  'https://cdn.jsdelivr.net/gh/LBEILC/NovelAIPromptStudio@main/electron/data/dso-dictionary.json',
+  'https://ghproxy.net/https://raw.githubusercontent.com/LBEILC/NovelAIPromptStudio/main/electron/data/dso-dictionary.json',
+  'https://raw.gitmirror.com/LBEILC/NovelAIPromptStudio/main/electron/data/dso-dictionary.json',
+  'https://raw.githubusercontent.com/LBEILC/NovelAIPromptStudio/main/electron/data/dso-dictionary.json'
+];
+async function downloadDictionaryFile() {
+  const failures = [];
+  for (const url of DICT_DOWNLOAD_URLS) {
+    const host = (() => { try { return new URL(url).hostname; } catch { return url; } })();
+    for (const preferNode of [false, true]) {
+      try {
+        const response = await fetchOnce(url, { 'User-Agent': 'artist-string-manager', Accept: 'application/json' }, 20000, preferNode);
+        if (!response.ok) { failures.push(`${host} HTTP ${response.status}`); break; }
+        const buffer = Buffer.from(await response.arrayBuffer());
+        if (buffer.length < 1024) { failures.push(`${host} 内容过短（${buffer.length}B）`); break; }
+        return { buffer, url, host };
+      } catch (error) {
+        failures.push(`${host}（${preferNode ? 'Node' : 'Chromium'}）：${error?.cause?.code || error?.cause?.message || error?.message || '失败'}`);
+      }
+    }
+  }
+  throw new Error(`下载失败，已尝试 ${DICT_DOWNLOAD_URLS.length} 个地址。${failures.slice(0, 8).join('；')}`);
+}
+// 词典自动下载：用户点开词典且本地没有时，主进程直接拉取并落盘，不需要手动导入。
+ipcMain.handle('dict:download', async () => {
+  const { buffer, url, host } = await downloadDictionaryFile();
+  const parsed = dictionary.parse(dictionary.decodeBuffer(buffer), { fileName: 'dso-dictionary.json' });
+  const importedAt = new Date().toLocaleString('zh-CN', { hour12: false });
+  writeJsonFile(dictionaryPath(), dictionary.serialize(parsed, { fileName: `dso-dictionary.json（自动下载 · ${host}）`, importedAt }));
+  loadDictionary();
+  const filled = annotateLibraryFromDictionary();
+  return { ...dictMeta, filled, sourceUrl: url };
+});
+ipcMain.handle('dict:urls', () => DICT_DOWNLOAD_URLS.slice());
+ipcMain.handle('dict:import', async (_e, chosenPath) => {
+  let file = typeof chosenPath === 'string' ? chosenPath : '';
+  if (!file) {
+    const result = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: '词典文件', extensions: ['json', 'csv', 'txt'] }] });
+    if (result.canceled || !result.filePaths.length) return null;
+    file = result.filePaths[0];
+  }
+  const parsed = dictionary.parse(dictionary.decodeBuffer(fs.readFileSync(file)), { fileName: path.basename(file) });
+  const importedAt = new Date().toLocaleString('zh-CN', { hour12: false });
+  writeJsonFile(dictionaryPath(), dictionary.serialize(parsed, { fileName: path.basename(file), importedAt }));
+  loadDictionary();
+  const filled = annotateLibraryFromDictionary();
+  return { ...dictMeta, filled };
+});
+ipcMain.handle('prompt:parse', (_e, text) => parser.parsePrompt(text, groups, dict));
+ipcMain.handle('prompt:translate', (_e, text, cat = '') => ({
+  zh: parser.translateTag(text, cat, dict),
+  en: parser.translateToEn(text, dict)
+}));
+ipcMain.handle('translation:status', () => ({ configured: Boolean(translationKey), provider: 'Google Cloud Translation' }));
+ipcMain.handle('translation:save', (_e, key) => { saveTranslationSettings(key); return { configured: Boolean(translationKey), provider: 'Google Cloud Translation' }; });
+ipcMain.handle('translation:google', async (_e, texts) => {
+  const fetchImpl = net?.fetch ? net.fetch.bind(net) : fetch;
+  return translationService.translateGoogle(texts, translationKey, fetchImpl);
+});
+// 入库：粘贴来的内容可以「只解析入库」「只留档整串」「两者都要」，由渲染层的两个勾选决定。
 ipcMain.handle('prompt:commit', (_e, payload) => {
   const data = payload && typeof payload === 'object' ? payload : {};
   const raw = String(data.raw || '');
   const name = String(data.name || '').trim();
+  const skipDuplicates = Boolean(data.skipDuplicates);
+  const importEntries = data.importEntries !== false;
+  const saveRaw = data.saveRaw !== false;
+  const mode = ['merge', 'artist', 'tag'].includes(data.mode) ? data.mode : 'merge';
   const list = Array.isArray(data.entries) ? data.entries : [];
   const created = new Date().toLocaleString('zh-CN', { hour12: false });
   const affected = new Map();
   let added = 0, skipped = 0;
-  for (const item of list) {
-    const text = String(item && item.text || '').trim();
+  for (const item of importEntries ? list : []) {
+    let text = String(item && item.text || '').trim();
     const target = String(item && item.target || '');
-    if (!text || !groups[target]) { skipped++; continue; }
-    groups[target].tags.push({ text, weight: cleanWeight(item.weight), link: '', folder: '', display_name: '', labels: item.section ? [String(item.section)] : [], note: '' });
+    if (!text || !groups[target] || parser.isSectionMarker(text)) { skipped++; continue; }
+    const g = groups[target];
+    const hasArtistPrefixInGroup = /artist/i.test(g.prefix || '');
+    if (hasArtistPrefixInGroup) {
+      text = text.replace(/^artist\s*[:：]\s*/i, '').trim();
+    } else if (item.isArtistPrefix && !/^artist\s*[:：]/i.test(text)) {
+      text = `artist:${text}`;
+    }
+    const w = cleanWeight(item.weight);
+    const normKey = parser.normalizeTextKey(text);
+    const existing = (g.tags || []).find(t => parser.normalizeTextKey(t.text) === normKey);
+    if (skipDuplicates && existing) {
+      if (!existing.note && item.zh && !target.startsWith('画师')) existing.note = String(item.zh).trim();
+      skipped++;
+      continue;
+    }
+    const zhNote = String(item.zh || '').trim() || (!target.startsWith('画师') ? parser.translateTag(text, target, dict) : '');
+    g.tags.push({
+      text,
+      weight: w,
+      link: '',
+      folder: '',
+      display_name: '',
+      labels: item.section ? [String(item.section)] : [],
+      note: target.startsWith('画师') ? '' : zhNote,
+      uses: 0,
+      favorite: false
+    });
     affected.set(target, (affected.get(target) || 0) + 1);
     added++;
   }
   let mergeSaved = false;
-  if (raw.trim()) {
+  if (saveRaw && raw.trim()) {
     ensureCategory(parser.MERGE_STRING);
-    groups[parser.MERGE_STRING].tags.push({ text: raw, weight: 1, link: '', folder: '', display_name: name || raw.slice(0, 24), labels: ['导入'], note: `${added} 条 · ${created}` });
+    const breakdownSummary = [...affected.entries()].map(([k, v]) => `${k.replace('画师/', '')} ${v}`).join(' · ');
+    groups[parser.MERGE_STRING].tags.unshift({
+      text: raw,
+      weight: 1,
+      link: '',
+      folder: '',
+      display_name: name || raw.replace(/\s+/g, ' ').slice(0, 28),
+      labels: ['整串', list.length ? `${list.length}词` : '仅留档'],
+      note: `${created}${breakdownSummary ? ` · ${breakdownSummary}` : list.length ? ` · 入库 ${added} 条` : ' · 仅留档，未解析'}`
+    });
     mergeSaved = true;
   }
   save();
-  const record = { id: Date.now(), created, name, raw, count: added, skipped, mergeSaved, breakdown: Object.fromEntries(affected) };
-  const imports = readImports();
-  imports.unshift(record);
-  writeJsonFile(importsPath(), imports.slice(0, 200));
+  const record = { id: Date.now(), created, name, raw, mode, count: added, skipped, importEntries, saveRaw, mergeSaved, breakdown: Object.fromEntries(affected) };
+  // 只有真正的「粘贴/导入」才写导入历史；Danbooru 整组入库（raw 为空）不污染时间线。
+  if (raw.trim()) {
+    const imports = readImports();
+    imports.unshift(record);
+    writeJsonFile(importsPath(), imports.slice(0, 200));
+  }
   return { added, skipped, created, mergeSaved, breakdown: record.breakdown };
 });
 ipcMain.handle('prompt:imports', () => readImports());
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
