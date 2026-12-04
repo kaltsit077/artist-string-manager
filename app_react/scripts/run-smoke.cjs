@@ -18,7 +18,6 @@ function electronBinary() {
   const roots = [
     path.join(APP_DIR, 'node_modules', 'electron'),
     path.join(PROJECT_DIR, 'node_modules', 'electron'),
-    path.join(PROJECT_DIR, 'app_electron', 'node_modules', 'electron')
   ];
   for (const root of roots) {
     const bin = path.join(root, rel);
@@ -29,7 +28,7 @@ function electronBinary() {
 
 const found = electronBinary();
 if (!found) {
-  console.error('找不到可用的 Electron 二进制：请先在 app_electron 里安装依赖（npx install-electron）。');
+  console.error('找不到可用的 Electron 二进制：请先在 app_react 里安装依赖（npm install）。');
   process.exit(1);
 }
 

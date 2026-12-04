@@ -4,7 +4,7 @@ Windows 桌面应用，用于管理画师提示词、参考图片，并组合和
 
 ## 当前版本
 
-**1.0.0 首发**：维护中的实现是 [`app_react/`](app_react/)（React + TypeScript），旧 Electron 渲染层 [`app_electron/`](app_electron/) 仅保留数据内核一致性，Python 版 [`artist_manager/`](artist_manager/) 只作回退。仓库规则见 [`CONTRIBUTING.md`](CONTRIBUTING.md)，更新说明由 `npm run changelog` 从提交记录生成到 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)。
+**1.0.0 首发**：维护中的实现是 [`app_react/`](app_react/)（React + TypeScript）。原生 JS 版已移除；Python 版 [`artist_manager/`](artist_manager/) 仅保留源码。仓库规则见 [`CONTRIBUTING.md`](CONTRIBUTING.md)，更新说明由 `npm run changelog` 从提交记录生成到 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)。
 
 ## 提示词导入
 
@@ -117,34 +117,22 @@ Windows 桌面应用，用于管理画师提示词、参考图片，并组合和
 需要 Node.js 22 或更新版本。
 
 ```powershell
-cd app_electron
-npm ci
-npm start
-```
-
-React 版（功能已追平，日常建议用这个）：
-
-```powershell
 cd app_react
 npm ci
 npm start
 ```
 
-等价于双击项目根目录的 `启动新版.bat`。启动器会在源码比产物新时自动重建，并在 `app_react` 缺少 Electron 二进制时回退到 `app_electron/node_modules` 的同版本二进制；`npm run start:check` 可只校验运行环境。旧的 `启动.bat` 仍启动 `app_electron`，留作回退，两版共用项目根目录 `data/`。
+等价于双击项目根目录的 `启动新版.bat` 或 `启动.bat`。启动器会在源码比产物新时自动重建；`npm run start:check` 可只校验运行环境。应用使用项目根目录 `data/`。
 
-首次安装 Electron 时需要下载 Electron 桌面运行时。构建 Windows 运行目录：
+首次安装 Electron 时需要下载 Electron 桌面运行时（`npm ci` 会自动下载；只有 npm 包、没有 `node_modules/electron/dist` 时启动器会直接报错）。
 
-```powershell
-npm run pack:dir
-```
-
-打包输出到 `../release-js-prompt/artist-string-manager-win32-x64`，项目根目录的 `启动画师串管理器JS版.bat` 指向该目录的 `artist-string-manager.exe`。
+> 打包：`npm run pack:dir` 与 `prune-locales.cjs` 随旧版 `app_electron/` 一起删除，仓库现在没有 Windows 运行目录的打包脚本。旧脚本与 `electron-packager` 仍留在本地备份 `_migration-backup/20261130-134112/app_electron/` 里，可作为重建时的参考。
 
 ## 数据
 
 应用沿用 `artist_group_tags.json`、`artist_combo_history.json`、`prompt_imports.json` 和 `images/<分组>/<条目>/` 格式。开发版与项目内打包版统一使用项目根目录的 `data/` 文件夹；该目录不进入安装包，换版本后仍读取同一份数据库。旧版目录中的数据不会自动作为另一套活动数据库。
 
-- 开发版（`不打包启动.bat`）与项目内打包版都使用项目根目录 `data/`，包括词库、图片、翻译设置、词典和生成记录。
+- 源码开发版（双击 `启动.bat` 或 `启动新版.bat`）使用项目根目录 `data/`，包括词库、图片、翻译设置、词典和生成记录。
 - 打包时排除 `data/`；只要从项目目录结构内启动 exe，就会继续读取项目根目录的这份数据。请勿删除 `data/` 后再启动，否则应用会创建新的空库。
 
 ## 生图（NovelAI）
@@ -175,22 +163,20 @@ npm run pack:dir
 ## 目录结构
 
 ```text
-app_electron/       Electron 主进程、预加载脚本和界面（样式在 styles/）
+app_react/          Electron + React + TypeScript 桌面应用
 artist_manager/     旧 Python 版回退源码
 docs/               架构和维护说明
 .cursor/rules/      仓库级编码约定
 .github/workflows/  自动化检查
 ```
 
-## 分层与自检
-
-分层规范见 [docs/LAYERS.md](docs/LAYERS.md)（main=系统层、纯模块=domain、preload=桥、renderer=UI、styles=样式）。`npm run check` 会跑语法 + 分层/DOM 校验；`npm run smoke` 跑渲染层冒烟。
-
 ## 检查
 
 ```powershell
-cd app_electron
-npm run check
+cd app_react
+npm run typecheck
+npm run build
+npm run verify:full
 ```
 
 ## 交接

@@ -1,6 +1,6 @@
 # 分层规范（强制）
 
-每一层只做自己的事，**禁止跨层写代码**。`cd app_electron && npm run check` 会跑 `scripts/check-layers.cjs`，静态拦截越界引用和「JS 引用了不存在的 DOM id」。
+每一层只做自己的事，**禁止跨层写代码**。仓库现在只有一个实现：`app_react/`（Electron 主进程 + React 渲染层）。旧的 `app_electron/` 与它的 `scripts/check-layers.cjs` 已删除，本文下半部分的对照表只作历史参考；现在由 `npm run typecheck`、`npm run build` 和 `electron/preload.ts` 收窄的 IPC 白名单共同守住边界。
 
 ## 层级与职责
 
@@ -40,8 +40,9 @@
 ## 提交前
 
 ```powershell
-cd app_electron
-npm run check        # 语法 + 分层/DOM 校验
+cd app_react
+npm run typecheck    # 渲染层 + 主进程两套 tsconfig
+npm run build
 ```
 
 ## React 版（`app_react/`）分层对应

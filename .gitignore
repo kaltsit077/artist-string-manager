@@ -2,6 +2,9 @@
 **/node_modules/
 **/.electron-cache/
 
+# Removed legacy native-JS application
+/app_electron/
+
 # Generated application bundles
 /build/
 /dist/
@@ -46,7 +49,6 @@ images/
 *.key
 *credentials*
 *token*
-!app_electron/styles/tokens.css
 
 # OS/editor files
 .DS_Store

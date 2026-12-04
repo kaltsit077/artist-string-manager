@@ -11,13 +11,15 @@ import { Toast } from './components/ui/Modal';
 import { ConfirmHost } from './components/ui/Confirm';
 import { SettingsDialog } from './components/ui/SettingsDialog';
 import { useInputContextMenu } from './components/ui/InputContextMenu';
+import { ComicCardView } from './components/comic/ComicCardView';
 
-type TabKey = 'gen' | 'library' | 'dict';
+type TabKey = 'gen' | 'library' | 'dict' | 'comic';
 
 const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'gen', label: '生图' },
   { key: 'library', label: '词库' },
-  { key: 'dict', label: '词典' }
+  { key: 'dict', label: '词典' },
+  { key: 'comic', label: '图片创作' }
 ];
 
 export function App() {
@@ -138,6 +140,7 @@ function Shell() {
         {tab === 'gen' && <GenView prefill={prefill} />}
         {tab === 'library' && <LibraryView onOpenImport={() => setImportOpen(true)} onSearchDict={openDictFor} />}
         {tab === 'dict' && <DictView intent={dictIntent} onIntentDone={() => setDictIntent(null)} />}
+        {tab === 'comic' && <ComicCardView />}
       </div>
 
       <ComboDrawer open={comboOpen} onClose={() => setComboOpen(false)} onSendToGen={sendToGen} />

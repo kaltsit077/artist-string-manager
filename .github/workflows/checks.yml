@@ -5,7 +5,7 @@ on:
   pull_request:
 
 jobs:
-  javascript:
+  app_react:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -13,8 +13,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: app_electron/package-lock.json
+          cache-dependency-path: app_react/package-lock.json
+      # Electron 桌面运行时只在启动和 GUI 冒烟时需要，CI 这里只做类型、构建与数据校验。
       - run: npm ci --ignore-scripts
-        working-directory: app_electron
-      - run: npm run check
-        working-directory: app_electron
+        working-directory: app_react
+      - run: npm run typecheck
+        working-directory: app_react
+      - run: npm run build
+        working-directory: app_react
+      - run: npm run verify:canvas
+        working-directory: app_react
+      - run: npm run smoke:data
+        working-directory: app_react

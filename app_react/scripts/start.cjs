@@ -3,7 +3,7 @@
 //
 // 解决的问题（都是在迁移过程中真实踩到的）：
 //   1. app_react/node_modules 里可能没有下载 Electron 二进制（只装了 npm 包），
-//      这时回退到 app_electron/node_modules 里的同版本二进制，而不是直接报错。
+//      则提示在 app_react 安装依赖后重试。
 //   2. 某些环境（含本项目的沙箱、部分 CI）会设置 ELECTRON_RUN_AS_NODE=1，
 //      它会让 Electron 退化成纯 Node 进程并以 exit 7 结束，启动时必须清掉。
 //   3. 改完源码忘记重新 build 会跑旧产物（阶段 6 因此出过假 FAIL），
@@ -59,7 +59,6 @@ function findElectron() {
   const roots = [
     path.join(APP_DIR, 'node_modules', 'electron'),        // 本项目安装
     path.join(PROJECT_DIR, 'node_modules', 'electron'),    // 提升到根目录
-    path.join(PROJECT_DIR, 'app_electron', 'node_modules', 'electron') // 回退到旧版依赖
   ];
   const found = [];
   for (const root of roots) {
@@ -166,7 +165,7 @@ function main() {
   if (!binaries.length) {
     fail(
       'Electron binary not found.',
-      'run "npm install" in app_react, or keep app_electron/node_modules as fallback'
+      'run "npm install" in app_react to install Electron'
     );
   }
   const electron = binaries[0];

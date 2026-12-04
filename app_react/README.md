@@ -1,6 +1,6 @@
 # app_react — React + TypeScript 迁移版
 
-> 阶段 7 完成：功能追平旧版，并完成代码去重（详见 `docs/PHASE7_DEDUP_REPORT.md`）。旧版 `app_electron/` 保留作回退，两版共用 `../data/`。
+> 这是仓库唯一的实现。旧的原生 JS 版 `app_electron/` 已于 2026-12-05 移除，数据仍用根目录 `../data/`，格式未变。
 > 分组/目录/子文件夹的行为契约见 [`../docs/GROUPING.md`](../docs/GROUPING.md)。
 
 ## 状态
@@ -203,16 +203,15 @@ npm start           # 启动（源码比产物新时自动重建）
 | `node scripts/start.cjs --rebuild` | 强制重建后启动 |
 | `node scripts/start.cjs --data <dir>` | 指定数据目录（等价 `ARTIST_DATA_DIR`，相对路径按 app_react 解析） |
 
-项目根目录的 `启动新版.bat` 是双击入口，等价于 `cd app_react && npm start`；旧的 `启动.bat` 仍然启动 `app_electron`，留作回退。
+项目根目录的 `启动新版.bat` 和 `启动.bat` 都是双击入口，等价于 `cd app_react && npm start`。
 
 开发模式（Vite HMR）：终端 A 跑 `npm run dev`，终端 B 跑 `VITE_DEV_URL=http://localhost:5173 node_modules/.bin/electron .`（需先 `tsc -p tsconfig.electron.json`）。
 
 ## 数据契约
 
 - 数据目录：`../data/`（与旧版完全相同，不复制、不改格式）
-- IPC 契约：`docs/baselines/ipc-contract.json`（55 通道，方法名/参数顺序不可改）
-- 行为基准：`docs/baselines/module-baseline.json`（TS 迁移后逐字段对照）
-- 新模块基准留档：`docs/baselines/react-module-baseline.json`（由 `npm run baseline` 生成）
+- IPC 契约：`docs/baselines/ipc-contract.json`（55 通道，方法名/参数顺序不可改；该文件与生成脚本已随旧版退休，只作留档）
+- 行为基准：`docs/baselines/module-baseline.json` + `react-module-baseline.json`（迁移前后快照，只作留档，`npm run baseline` 已随旧版移除）
 - 迁移计划：`docs/MIGRATION_AUDIT.md`
 - 去重审计：`docs/DEDUP_AUDIT.md`
 - 去重执行报告：`docs/PHASE7_DEDUP_REPORT.md`

@@ -1,14 +1,16 @@
 # Architecture
 
+> 仓库现在只有 `app_react/`（Electron 主进程 `electron/` + React 渲染层 `src/`）。旧的原生 JS 版 `app_electron/` 已于 2026-12-05 移除，下文凡是 `app_electron/*.cjs` 的路径都是历史描述与等价实现定位；对应的现行文件见 [`app_react/README.md`](../app_react/README.md) 的对照表。
+
 ## Runtime
 
-The application has a main library window and an optional compact prompt palette window. Both renderers use plain JavaScript and HTML; Electron owns native dialogs, clipboard access, filesystem operations, and window-level settings. The palette uses a narrow preload bridge for snapshots, clipboard writes, and its own always-on-top setting.
+The application has a main library window and an optional compact prompt palette window. Both renderers are React (TypeScript); Electron owns native dialogs, clipboard access, filesystem operations, and window-level settings. The palette uses a narrow preload bridge for snapshots, clipboard writes, and its own always-on-top setting.
 
 ```text
 UI event
-  -> app_electron/renderer.js
-  -> window.artistApp API from app_electron/preload.cjs
-  -> validated IPC handler in app_electron/main.cjs
+  -> app_react/src/components/**
+  -> window.artistApp API from app_react/electron/preload.ts
+  -> validated IPC handler in app_react/electron/main.ts
   -> JSON files / images / operating-system capability
 ```
 
@@ -203,7 +205,7 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 
 ## React 版（`app_react/`）对应关系
 
-上面的描述仍然对 `app_electron/` 成立。React 版是等价实现，职责边界不变，只是渲染层从单文件 `renderer.js` 拆成页签 + 领域模块：
+旧版 `app_electron/` 已移除；下表保留它与 React 版的对应关系，只用于定位等价实现。职责边界不变，渲染层从单文件 `renderer.js` 拆成页签 + 领域模块：
 
 | 旧位置 | React 版 |
 | --- | --- |
@@ -218,7 +220,7 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 
 ## React 版（`app_react/`）对应关系
 
-上面的描述仍然对 `app_electron/` 成立。React 版是等价实现，职责边界不变，只是渲染层从单文件 `renderer.js` 拆成页签 + 领域模块：
+旧版 `app_electron/` 已移除；下表保留它与 React 版的对应关系，只用于定位等价实现。职责边界不变，渲染层从单文件 `renderer.js` 拆成页签 + 领域模块：
 
 | 旧位置 | React 版 |
 | --- | --- |

@@ -1,10 +1,12 @@
-# 行为基准（阶段 1 建立）
+# 行为基准（阶段 1 建立，存档）
+
+> 这份对照机制随旧版一起退休：`app_electron/scripts/capture-baseline.cjs`、`app_react/scripts/verify-baseline.cjs`、`verify-ipc-contract.cjs`、`compare-normalize.cjs` 都已在 2026-12-05 删除，`npm run baseline` / `verify:ipc` / `compare:normalize` 不再可用。本目录的 JSON 只作历史留档：`module-baseline.json` 是迁移前旧模块的输出快照，`react-module-baseline.json` 是迁移后新模块的输出快照，两者可人工比对，但无法再自动重跑。现行回归靠 `npm run verify:full`（数据、画布、生图、代理、血缘、快捷面板的冒烟与单测）。
 
 本目录存放 TS 等价迁移前的**行为基准**，用于迁移后逐字段对照，证明"逻辑没变"。
 
 ## 文件
 
-- `module-baseline.json`：四类纯模块输出基准，由 `app_electron/scripts/capture-baseline.cjs` 生成。
+- `module-baseline.json`：四类纯模块输出基准，由已删除的 `app_electron/scripts/capture-baseline.cjs` 生成。
 
 ## 四类基准与采集脚本
 

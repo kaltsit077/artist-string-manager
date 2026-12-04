@@ -24,7 +24,7 @@
 
 ## 代码与视觉
 
-- 维护中的实现是 `app_react/`，`app_electron/` 只保数据内核一致，`artist_manager/` 只作 Python 回退。
+- 维护中的实现是 `app_react/`；原生 JS 版已移除。`artist_manager/` 仅作 Python 源码存档。
 - 视觉沿用「朱砂档案」令牌；颜色、间距、圆角、阴影只从令牌取，不在组件里散写。浮层不放在 transform 容器内，需挂到 `document.body`。
 - 允许改类名做样式降重，但必须同步更新冒烟选择器，并做改前改后截图对照。
 - 视觉核对只能用独立 `ARTIST_DATA_DIR` 副本，禁止在真实 `data/` 上模拟输入。
@@ -33,7 +33,6 @@
 
 ```bash
 cd app_react && npm run typecheck && npm run build && npm run verify:canvas && npm run smoke:data && npm run smoke:gui
-cd app_electron && npm run check
 ```
 
 改样式后必须跑 GUI 对齐守卫并目检渲染。布局契约见 `docs/FRONTEND-LAYOUT-RULES.md`，分层规范见 `docs/LAYERS.md`。
