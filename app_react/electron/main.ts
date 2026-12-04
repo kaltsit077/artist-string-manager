@@ -1,0 +1,1385 @@
+// 阶段 4 等价迁移：app_electron/main.cjs → TypeScript（单文件，结构不变）。
+// 纪律：函数体与注释逐字保留；仅 import、路径常量（__dirname 变为 app_react/dist-electron）、
+// 参数/动态对象补类型。严格禁止顺手优化或重构；代码去重留到阶段 7。
+// 数据目录与旧版共用「项目根/data」，迁移前由脚本在副本上完成 migrateSchema 对照。
+
+import { app, BrowserWindow, ipcMain, dialog, clipboard, shell, net, safeStorage, Menu, nativeImage } from 'electron';
+import { pathToFileURL } from 'node:url';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as crypto from 'node:crypto';
+import * as parser from './lib/prompt-parser';
+import * as dictionary from './lib/tag-dictionary';
+import * as pngMeta from './lib/png-metadata';
+import * as nai from './lib/nai-api';
+import * as genExtras from './lib/gen-extras';
+import * as zipWriter from './lib/zip-writer';
+import * as translationService from './lib/translation-service';
+import * as lineage from './lib/lineage';
+
+// 编译后 __dirname = app_react/dist-electron；APP_DIR = app_react；PROJECT_ROOT = 项目根
+const APP_DIR = path.resolve(__dirname, '..');
+const PROJECT_ROOT = path.resolve(APP_DIR, '..');
+const RENDERER_INDEX = path.join(APP_DIR, 'dist', 'index.html');
+const QUICK_HTML = path.join(APP_DIR, 'quick', 'quick-palette.html');
+// 仅测试/便携用：未设置 ARTIST_DATA_DIR 时完全沿用「项目根/data」，行为与旧版一致。
+const DATA_DIR_OVERRIDE = process.env.ARTIST_DATA_DIR;
+
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif']);
+const SORT_MODES = ['asc', 'desc', 'uses', 'fav'];
+// 旧版排序模式迁移：只保留正序 / 倒序 / 使用次数 / 我的偏好。
+const SORT_ALIASES: Record<string, string> = { manual: 'asc', name_asc: 'asc', name_desc: 'desc', weight_asc: 'asc', weight_desc: 'desc', shuffle: 'asc' };
+const CATEGORY_DEFS = new Map(parser.CATEGORY_TREE.map(item => [item.key, item]));
+let win: BrowserWindow | null = null;
+let quickPaletteWin: BrowserWindow | null = null;
+let rootDir = '';
+let groups: any = {};
+let sections: any[] = [];
+let migrated = false;
+let dict: any = dictionary.empty();
+let dictMeta: any = { loaded: false, count: 0, source: '', fileName: '', importedAt: '', format: '' };
+let translationKey = '';
+const translationSettingsPath = () => path.join(rootDir, 'translation-settings.json');
+function loadTranslationSettings() {
+  try {
+    const settings = JSON.parse(fs.readFileSync(translationSettingsPath(), 'utf8'));
+    if (settings.apiKey && safeStorage.isEncryptionAvailable()) translationKey = safeStorage.decryptString(Buffer.from(settings.apiKey, 'base64'));
+  } catch { translationKey = ''; }
+}
+function saveTranslationSettings(apiKey: any) {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('系统安全存储不可用，无法安全保存 API Key');
+  translationKey = String(apiKey || '').trim();
+  fs.mkdirSync(rootDir, { recursive: true });
+  writeJsonFile(translationSettingsPath(), { provider: 'google-cloud', apiKey: translationKey ? safeStorage.encryptString(translationKey).toString('base64') : '' });
+}
+
+function logError(error: any) {
+  const message = error?.stack || String(error);
+  try { fs.appendFileSync(path.join(app.getPath('userData'), 'artist-manager-startup.log'), `${new Date().toISOString()}\n${message}\n\n`, 'utf8'); } catch {}
+}
+const dataPath = () => path.join(rootDir, 'artist_group_tags.json');
+const sectionsPath = () => path.join(rootDir, 'sections.json');
+const imageRoot = () => path.join(rootDir, 'images');
+const safeName = (s: any, max = 40) => {
+  let name = String(s).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().replace(/[ .]+$/g, '') || 'unnamed';
+  if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(name)) name = `_${name}`;
+  if (name.length > max) name = `${name.slice(0, max - 7).trim()}_${crypto.createHash('md5').update(s).digest('hex').slice(0, 6)}`;
+  return name;
+};
+const uniqueDir = (parent: string, base: string) => { let p = path.join(parent, base), i = 2; while (fs.existsSync(p)) p = path.join(parent, `${base}_${i++}`); return p; };
+function normalizeLabels(labels: any) {
+  if (typeof labels === 'string') labels = labels.split(/[,，;；]/);
+  if (!Array.isArray(labels)) return [];
+  return [...new Set(labels.map((x: any) => String(x).trim().replace(/^#/, '')).filter(Boolean))];
+}
+function ensureCategory(key: string) {
+  const def = CATEGORY_DEFS.get(key);
+  const parent = key.includes('/') ? key.slice(0, key.indexOf('/')) : null;
+  if (groups[key] && typeof groups[key] === 'object') {
+    groups[key].category = true;
+    if (parent && !groups[key].parent) groups[key].parent = parent;
+    if (def && !groups[key].layout) groups[key].layout = def.layout;
+    return groups[key];
+  }
+  groups[key] = { prefix: '', suffix: '', sort_mode: 'asc', dir: safeName(key.replaceAll('/', '_')), tags: [], category: true, layout: def ? def.layout : 'compact' };
+  if (parent) groups[key].parent = parent;
+  migrated = true;
+  return groups[key];
+}
+
+// 合并两个分组：同名（规范化后）词条去重，图片路径保持原样，避免导入后重复。
+function mergeGroups(target: string, source: string) {
+  if (target === source || !groups[target] || !groups[source]) return;
+  const seen = new Set((groups[target].tags || []).map((tag: any) => parser.normalizeTextKey(tag.text)));
+  for (const tag of groups[source].tags || []) {
+    const key = parser.normalizeTextKey(tag.text);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    groups[target].tags.push(tag);
+  }
+  delete groups[source];
+  migrated = true;
+}
+
+// 把旧分组名收敛到需求里的分类体系；目标已存在时合并去重，不再跳过。
+function migrateSchema(seedCategories = false) {
+  if (seedCategories) for (const key of parser.CATEGORY_KEYS) ensureCategory(key);
+  // 折叠重复段（2D/2D/油画 → 2D/油画），并让 key 与 parent/label 保持一致。
+  for (const name of Object.keys(groups)) {
+    const parts = name.split('/');
+    const fixed = parts.filter((part, index) => index === 0 || part !== parts[index - 1]).join('/');
+    if (!fixed || fixed === name) continue;
+    if (groups[fixed]) mergeGroups(fixed, name);
+    else { groups[fixed] = groups[name]; delete groups[name]; migrated = true; }
+  }
+  for (const [name, group] of Object.entries(groups) as [string, any][]) {
+    if (!group) continue;
+    if (name.includes('/')) {
+      group.parent = name.slice(0, name.lastIndexOf('/'));
+      group.label = name.slice(name.lastIndexOf('/') + 1);
+    } else if (group.parent) { delete group.parent; delete group.label; migrated = true; }
+  }
+  // 自己当自己父级的坏数据（会导致侧栏出现「画师 / 画师」两层）。
+  for (const [name, group] of Object.entries(groups) as [string, any][]) {
+    if (group && group.parent === name) { delete group.parent; delete group.label; group.category = true; migrated = true; }
+  }
+  for (const [from, to] of [['质量标签', '画质'], ['动作姿势', '动作与姿势'], ['镜头', '构图与镜头'], ['构图', '构图与镜头'], ['外貌和身体', '人物与角色']] as [string, string][]) {
+    if (!groups[from]) continue;
+    if (groups[to]) mergeGroups(to, from);
+    else { groups[to] = groups[from]; delete groups[from]; migrated = true; }
+  }
+  // 导入旧数据时产生的「X（导入 N）」并回 X。
+  for (const name of Object.keys(groups)) {
+    const match = name.match(/^(.+?)（导入 \d+）$/);
+    if (match && groups[match[1]]) mergeGroups(match[1], name);
+  }
+  // 自己套自己的子分组（如 画师/画师）并回父级。
+  for (const name of Object.keys(groups)) {
+    const parts = name.split('/');
+    if (parts.length === 2 && parts[0] === parts[1]) mergeGroups(parts[0], name);
+  }
+  for (const label of ['2D', '油画']) {
+    if (!groups[label] || !groups['画师']) continue;
+    const key = `画师/${label}`;
+    if (groups[key]) { mergeGroups(key, label); continue; }
+    const source = groups[label]; delete groups[label];
+    groups[key] = { ...source, parent: '画师', label, category: true, layout: 'cards' };
+    migrated = true;
+  }
+  // 旧的两层画师分组（2D/油画、2D/xxx、油画/xxx）并回画师子分类。
+  for (const name of Object.keys(groups)) {
+    if (name.startsWith('画师/')) continue;
+    const [head, second] = name.split('/');
+    if (head === '2D' && second === '油画') {
+      if (groups['画师/油画']) mergeGroups('画师/油画', name);
+      else if (groups['画师']) { const source = groups[name]; delete groups[name]; groups['画师/油画'] = { ...source, parent: '画师', label: '油画' }; migrated = true; }
+    } else if (head === '2D' && second && groups['画师/2D']) mergeGroups('画师/2D', name);
+    else if (head === '油画' && second && groups['画师/油画']) mergeGroups('画师/油画', name);
+  }
+  // 注意：这里曾有一段「父分类自己挂着词条就并进第一个子分类」的迁移，
+  // 它会在每次 groups:save 后把父文件夹的词条搬走（新建子文件夹后父级立刻变空），
+  // 与「父文件夹可以有自己的词条」的约定冲突，已移除。父级的词条原地保留。
+}
+
+function normalize(seedCategories = false) {
+  migrateSchema(seedCategories);
+  const usedDirs = new Set<string>();
+  for (const [name, g] of Object.entries(groups) as [string, any][]) {
+    if (!g || typeof g !== 'object') { delete groups[name]; continue; }
+    g.prefix ??= ''; g.suffix ??= ''; g.tags = Array.isArray(g.tags) ? g.tags : [];
+    // 旧版曾把 <画风> / ＜画师＞ 这类段落标记当成 tag 入库，启动时清掉。
+    const beforeClean = g.tags.length;
+    g.tags = g.tags.filter((tag: any) => !(tag && typeof tag === 'object' && parser.isSectionMarker(tag.text)));
+    if (g.tags.length !== beforeClean) migrated = true;
+    // 画师分组的 artist: 由分组前缀统一输出，词条名不再保留；旧数据在这里就地清洗。
+    const artistGroup = name.startsWith('画师') || /artist/i.test(g.prefix || '') || /artist/i.test(g.suffix || '');
+    if (artistGroup) {
+      for (const t of g.tags) {
+        if (!t || typeof t.text !== 'string') continue;
+        // 整串记录是一整段提示词，不能按画师词条规则剥 artist:，否则原文会被改坏。
+        if (Array.isArray(t.labels) && t.labels.includes('整串')) continue;
+        const m = t.text.match(/^\s*artist\s*[:：]\s*(.+)$/i);
+        if (m) { t.text = m[1].trim(); migrated = true; }
+      }
+      // 去掉 artist: 后可能出现同名副本，合并成一条，别让清洗制造重复。
+      const seen = new Map<string, any>();
+      const kept: any[] = [];
+      for (const t of g.tags) {
+        if (!t || typeof t !== 'object') continue;
+        const key = String(t.text || '').trim().toLowerCase();
+        const prev = key ? seen.get(key) : null;
+        if (!key || !prev) { if (key) seen.set(key, t); kept.push(t); continue; }
+        if (!prev.folder && t.folder) prev.folder = t.folder;
+        if (!prev.note && t.note) prev.note = t.note;
+        if (!prev.display_name && t.display_name) prev.display_name = t.display_name;
+        if (!prev.link && t.link) prev.link = t.link;
+        if (t.favorite) prev.favorite = true;
+        if ((Number(t.uses) || 0) > (Number(prev.uses) || 0)) prev.uses = t.uses;
+        migrated = true;
+      }
+      if (kept.length !== g.tags.length) g.tags = kept;
+    }
+    if (name.includes('/')) g.parent ??= name.slice(0, name.indexOf('/'));
+    if (g.parent) g.label ??= name.slice(name.indexOf('/') + 1);
+    if (g.category && !g.layout) g.layout = (CATEGORY_DEFS.get(name) || ({} as any)).layout || (g.parent ? 'cards' : 'compact');
+    if (!SORT_MODES.includes(g.sort_mode)) g.sort_mode = SORT_ALIASES[g.sort_mode] || 'asc';
+    let dir = safeName(g.dir || name);
+    const base = dir; let suffix = 2;
+    while (usedDirs.has(dir.toLowerCase())) dir = `${base}_${suffix++}`;
+    g.dir = dir; usedDirs.add(dir.toLowerCase());
+    for (const t of g.tags) {
+      if (!t || typeof t !== 'object') continue;
+      t.folder ??= '';
+      const rawWeight = Number(t.weight);
+      t.weight = Number.isFinite(rawWeight) ? Math.round(Math.min(10, Math.max(-10, rawWeight)) * 100) / 100 : 1;
+      t.link ??= ''; t.display_name ??= ''; t.labels = normalizeLabels(t.labels); t.note ??= '';
+      // 使用次数 = 点击「＋ 组合」成功加入组合的次数；收藏 = 我的偏好。
+      const rawUses = Number(t.uses);
+      t.uses = Number.isFinite(rawUses) && rawUses > 0 ? Math.floor(rawUses) : 0;
+      t.favorite = Boolean(t.favorite);
+      const note = String(t.note || '');
+      // 旧版逐词翻译会留下「连衣裙ruff」这种半中半英说明，启动时用当前（含新词表/词典）的翻译覆盖。
+      const mixedNote = /[\u4e00-\u9fff]/.test(note) && /[a-zA-Z]/.test(note);
+      if ((!t.note || mixedNote) && !t.display_name && !name.startsWith('画师') && name !== parser.MERGE_STRING) {
+        const autoZh = parser.translateTag(t.text, name, dict);
+        if (autoZh && autoZh !== t.text) t.note = autoZh;
+      }
+      delete t.category;
+      if (t.img) { const old = path.resolve(rootDir, t.img); if (fs.existsSync(old) && fs.statSync(old).isFile()) { const folder = itemFolder(name, t); fs.copyFileSync(old, path.join(folder, path.basename(old))); } delete t.img; }
+    }
+  }
+}
+
+function writeJsonFile(file: string, data: any) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const text = JSON.stringify(data, null, 2);
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, text, 'utf8');
+    fs.renameSync(tmp, file);
+    return;
+  } catch {
+    try { fs.unlinkSync(tmp); } catch {}
+  }
+  fs.writeFileSync(file, text, 'utf8');
+}
+
+function save() {
+  writeJsonFile(dataPath(), groups);
+}
+
+// 读取 JSON 数组文件：解析失败或不是数组时返回空数组。
+// 阶段 7 去重：history:load / readGenHistory / readImports 三处原本逐字重复同一 try/catch。
+function readJsonArray(file: string): any[] {
+  try {
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return Array.isArray(value) ? value : [];
+  } catch { return []; }
+}
+
+// 目录是可自定义实体：{key,label}。key 稳定，改名只动 label；删除目录后其下分组变独立顶级。
+function normalizeSections(value: any): any[] | null {
+  if (!Array.isArray(value)) return null;
+  const seen = new Set<string>();
+  const out: any[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue;
+    const key = safeName(item.key, 60);
+    const label = String(item.label ?? key).trim().slice(0, 60) || key;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ key, label });
+  }
+  return out;
+}
+function loadSections() {
+  let value: any = null;
+  try { value = JSON.parse(fs.readFileSync(sectionsPath(), 'utf8')); } catch {}
+  sections = normalizeSections(value) || parser.DEFAULT_SECTIONS.map((s: any) => ({ ...s }));
+  saveSections();
+}
+function saveSections() { writeJsonFile(sectionsPath(), sections); }
+
+// 首次给没有 section 的顶级分组补归属（沿用旧 FOLDER_OF 名字映射），老数据外观不变。
+// 未知名字的顶级分组保持无 section —— 它们会作为独立顶级分组显示，不再塞进「其他」。
+function migrateGroupSections() {
+  const legacy: Record<string, string> = {
+    '画师': '画师',
+    '画质': '画面与风格', '画风': '画面与风格', '肌肤与材质': '画面与风格', '光影': '画面与风格', '色彩': '画面与风格',
+    '人物与角色': '主体与场景', '动作与姿势': '主体与场景', '服装': '主体与场景', '表情': '主体与场景', '背景': '主体与场景', '构图与镜头': '主体与场景',
+    '其他': '其他与留档', '整合串': '其他与留档'
+  };
+  const keys = new Set(sections.map(s => s.key));
+  for (const [name, group] of Object.entries(groups) as [string, any][]) {
+    if (!group || name.includes('/')) continue;
+    if (group.section === undefined && legacy[name]) {
+      group.section = legacy[name];
+      migrated = true;
+    }
+    // 清掉指向已删除目录的归属，让它变回独立顶级分组。
+    if (group.section && !keys.has(group.section)) { delete group.section; migrated = true; }
+  }
+}
+
+function load() {
+  fs.mkdirSync(imageRoot(), { recursive: true });
+  let rawText = '';
+  try {
+    rawText = fs.readFileSync(dataPath(), 'utf8');
+    const value = JSON.parse(rawText);
+    groups = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch (e: any) {
+    if (e.code !== 'ENOENT') { try { fs.copyFileSync(dataPath(), `${dataPath()}.bak`); } catch {} }
+    groups = {};
+  }
+  migrated = false;
+  loadSections();
+  const marker = path.join(rootDir, '.initialized');
+  const seed = Object.keys(groups).length === 0 && !fs.existsSync(marker);
+  normalize(seed);
+  migrateGroupSections();
+  try { fs.writeFileSync(marker, new Date().toISOString(), 'utf8'); } catch {}
+  // 分类迁移前留一份原始快照，避免改名/合并无法回退。
+  if (migrated && rawText) {
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    try { fs.writeFileSync(`${dataPath()}.before-${stamp}.bak`, rawText, 'utf8'); } catch {}
+  }
+  save();
+  // 词典已存在时顺手把旧的半中半英说明替换成词典译名，用户不用重新导入。
+  if (dict.size) annotateLibraryFromDictionary();
+}
+
+const dictionaryPath = () => path.join(rootDir, 'dictionary.json');
+// 词典是用户自己导入的本地数据（D站 tag 5 万条左右），不随发布包分发。
+function loadDictionary() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(dictionaryPath(), 'utf8'));
+    dict = dictionary.createApi(raw);
+    dictMeta = {
+      loaded: dict.size > 0,
+      count: dict.size,
+      source: raw?.source?.name || '',
+      fileName: raw?.source?.fileName || '',
+      importedAt: raw?.source?.importedAt || '',
+      format: raw?.source?.format || ''
+    };
+  } catch {
+    dict = dictionary.empty();
+    dictMeta = { loaded: false, count: 0, source: '', fileName: '', importedAt: '', format: '' };
+  }
+}
+// 导入词典后，把库里缺中文说明的词条补一遍；画师名不翻译。
+// 旧版逐词拼出来的「连衣裙ruff」这类半中半英说明也会被词典译名覆盖。
+function annotateLibraryFromDictionary() {
+  if (!dict.size) return 0;
+  const hasZh = (value: any) => /[\u4e00-\u9fff]/.test(String(value || ''));
+  const mixed = (value: any) => hasZh(value) && /[a-zA-Z]/.test(String(value || ''));
+  let filled = 0;
+  for (const [name, g] of Object.entries(groups) as [string, any][]) {
+    if (name === parser.MERGE_STRING || name.startsWith('画师')) continue;
+    for (const t of g.tags || []) {
+      const zh = dict.zh(t.text);
+      if (!zh || zh === t.text) continue;
+      const current = String(t.note || '');
+      if (current && hasZh(current) && !mixed(current)) continue;
+      t.note = zh;
+      filled++;
+    }
+  }
+  if (filled) save();
+  return filled;
+}
+function groupDir(name: string) { const g = groups[name]; if (!g) throw new Error('分组不存在'); return path.join(imageRoot(), g.dir); }
+// 词条换组时把它的图片目录一起搬过去，返回新的相对路径；失败就保留原路径。
+function moveFolderToGroup(rel: string, targetGroup: string) {
+  const src = path.resolve(rootDir, rel);
+  if (!rel || !groups[targetGroup] || !src.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(src)) return rel;
+  try {
+    const parent = groupDir(targetGroup);
+    // 已经在该分组目录下：直接返回，避免搬成「同名_2」这样的重复目录。
+    if (path.dirname(src) === parent) return rel;
+    fs.mkdirSync(parent, { recursive: true });
+    const dst = uniqueDir(parent, path.basename(src));
+    fs.renameSync(src, dst);
+    return path.relative(rootDir, dst).replaceAll('\\', '/');
+  } catch { return rel; }
+}
+function itemFolder(group: string, tag: any) {
+  let folder = tag.folder ? path.resolve(rootDir, tag.folder) : '';
+  if (folder && folder.startsWith(`${imageRoot()}${path.sep}`) && fs.existsSync(folder)) return folder;
+  fs.mkdirSync(groupDir(group), { recursive: true });
+  folder = uniqueDir(groupDir(group), safeName(tag.text)); fs.mkdirSync(folder, { recursive: true });
+  tag.folder = path.relative(rootDir, folder).replaceAll('\\', '/'); return folder;
+}
+
+function snapshot() { return { groups, rootDir, migrated, sections }; }
+// 右键「粘贴/复制/剪切/全选」由应用菜单的编辑角色提供；没有应用菜单时在 Windows/Linux 上
+// 输入框右键只有「检查」等项，粘贴不可用。这里补一份标准编辑菜单，保持原生粘贴可用。
+function installEditMenu() {
+  const template: any[] = [
+    { role: 'editMenu' },
+    ...(process.platform === 'darwin' ? [{ role: 'windowMenu' }] : []),
+    { role: 'help', submenu: [{ label: '关于', role: 'about' }] }
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+function createWindow() {
+  win = new BrowserWindow({ width: 1500, height: 920, minWidth: 1120, minHeight: 650, title: '画师串管理器', backgroundColor: '#0b1117', autoHideMenuBar: true, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  win.webContents.on('did-fail-load', (_event: any, code: any, description: any, url: any) => { const error = new Error(`Renderer load failed (${code}): ${description}; ${url}`); logError(error); dialog.showErrorBox('画师串管理器启动失败', error.message); });
+  win.webContents.on('console-message', (_event: any, details: any) => { if (details.level >= 2) logError(new Error(`Renderer: ${details.message} (${details.sourceId}:${details.lineNumber})`)); });
+  // 开发模式可指向 Vite dev server；生产仍加载打包产物，与旧版加载 index.html 等价。
+  const devUrl = process.env.VITE_DEV_URL;
+  if (devUrl) void win.loadURL(devUrl); else win.loadFile(RENDERER_INDEX);
+}
+function openQuickPalette(): any {
+  if (quickPaletteWin && !quickPaletteWin.isDestroyed()) {
+    quickPaletteWin.show();
+    quickPaletteWin.focus();
+    return quickPaletteWin;
+  }
+  quickPaletteWin = new BrowserWindow({
+    width: 520, height: 760, minWidth: 380, minHeight: 480,
+    title: '提示词小窗', backgroundColor: '#181818', alwaysOnTop: true,
+    autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'quick-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
+  });
+  quickPaletteWin.on('closed', () => { quickPaletteWin = null; });
+  quickPaletteWin.loadFile(QUICK_HTML);
+  return quickPaletteWin;
+}
+process.on('uncaughtException', (error: any) => { logError(error); dialog.showErrorBox('画师串管理器启动失败', error?.message || String(error)); });
+// 开发态把 userData 留作旧数据迁移源；正式数据放在 app 文件夹旁，便于便携使用。
+// ARTIST_USER_DATA_DIR 供冒烟/多实例使用：换一个 userData 就不会抢单实例锁。
+if (!app.isPackaged) app.setPath('userData', process.env.ARTIST_USER_DATA_DIR || path.join(APP_DIR, '.dev-data'));
+function migrateLegacyData(target: string) {
+  const candidates = [
+    app.isPackaged ? path.dirname(app.getPath('exe')) : '',
+    path.join(APP_DIR, '..', 'artist_manager'),
+    path.join(APP_DIR, 'data')
+  ].filter(Boolean);
+  const source = candidates.find(dir => { try { return fs.existsSync(path.join(dir, 'artist_group_tags.json')); } catch { return false; } });
+  if (!source) return null;
+  fs.mkdirSync(target, { recursive: true });
+  for (const name of ['artist_group_tags.json', 'artist_combo_history.json', 'prompt_imports.json']) {
+    const file = path.join(source, name);
+    if (fs.existsSync(file)) fs.copyFileSync(file, path.join(target, name));
+  }
+  const images = path.join(source, 'images');
+  if (fs.existsSync(images)) fs.cpSync(images, path.join(target, 'images'), { recursive: true });
+  return source;
+}
+function migrateUserData(target: string) {
+  const source = path.join(app.getPath('userData'), 'data');
+  if (path.resolve(source) === path.resolve(target) || !fs.existsSync(path.join(source, 'artist_group_tags.json'))) return false;
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.mkdirSync(target, { recursive: true });
+  for (const entry of fs.readdirSync(source)) {
+    const from = path.join(source, entry);
+    const to = path.join(target, entry);
+    if (!fs.existsSync(to)) fs.cpSync(from, to, { recursive: true, errorOnExist: true, force: false });
+  }
+  return true;
+}
+
+const singleInstance = typeof app.requestSingleInstanceLock === 'function' ? app.requestSingleInstanceLock() : true;
+if (!singleInstance) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+  });
+  app.whenReady().then(() => {
+    // 开发版和项目内打包版共用项目根目录的 data 文件夹，避免每个 release 目录各自生成数据库。
+    const projectRoot = app.isPackaged
+      ? path.resolve(path.dirname(app.getPath('exe')), '..', '..')
+      : PROJECT_ROOT;
+    rootDir = DATA_DIR_OVERRIDE ? path.resolve(DATA_DIR_OVERRIDE) : path.join(projectRoot, 'data');
+    fs.mkdirSync(rootDir, { recursive: true });
+    if (!fs.existsSync(path.join(rootDir, 'artist_group_tags.json')) && !migrateUserData(rootDir)) migrateLegacyData(rootDir);
+    loadDictionary();
+    loadGenSettings();
+    loadTranslationSettings();
+    pruneTrash();
+    load(); installEditMenu(); createWindow(); app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
+  }).catch((error: any) => { logError(error); dialog.showErrorBox('画师串管理器启动失败', error?.message || String(error)); app.quit(); });
+}
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+
+ipcMain.handle('data:snapshot', () => snapshot());
+ipcMain.handle('sections:save', (_e, value) => {
+  const normalized = normalizeSections(value);
+  if (!normalized) throw new Error('目录数据无效');
+  sections = normalized;
+  saveSections();
+  return snapshot();
+});
+ipcMain.handle('quick:groups-save', (event, next) => {
+  if (!quickPaletteWin || event.sender !== quickPaletteWin.webContents) throw new Error('无权修改词库');
+  if (!next || typeof next !== 'object' || Array.isArray(next) || JSON.stringify(next).length > 20_000_000) throw new Error('词库数据无效');
+  groups = next; normalize(); save(); return snapshot();
+});
+ipcMain.handle('groups:save', (_e, next) => { groups = next; normalize(); save(); return snapshot(); });
+// 删除不直接抹掉图片：先挪到 .trash，撤回时再挪回来。
+const trashRoot = () => path.join(rootDir, '.trash');
+function trashPath(rel: any) {
+  const abs = path.resolve(rootDir, String(rel || ''));
+  if (!abs.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(abs)) return '';
+  const dest = path.join(trashRoot(), `${path.basename(abs)}-${Date.now()}`);
+  fs.mkdirSync(trashRoot(), { recursive: true });
+  fs.renameSync(abs, dest);
+  return path.relative(rootDir, dest).replaceAll('\\', '/');
+}
+function restoreTrash(trashRel: any, rel: any) {
+  const src = path.resolve(rootDir, String(trashRel || ''));
+  const dst = path.resolve(rootDir, String(rel || ''));
+  if (!src.startsWith(`${trashRoot()}${path.sep}`) || !dst.startsWith(`${imageRoot()}${path.sep}`)) return false;
+  if (!fs.existsSync(src)) return false;
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  if (fs.existsSync(dst)) fs.rmSync(dst, { recursive: true, force: true });
+  fs.renameSync(src, dst);
+  return true;
+}
+function pruneTrash() {
+  try {
+    const dir = trashRoot();
+    if (!fs.existsSync(dir)) return;
+    const items = fs.readdirSync(dir).map(name => path.join(dir, name)).filter(item => { try { return fs.statSync(item).isDirectory(); } catch { return false; } });
+    items.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+    for (const item of items.slice(30)) fs.rmSync(item, { recursive: true, force: true });
+  } catch {}
+}
+ipcMain.handle('groups:delete', (_e, name) => {
+  const dir = path.resolve(groupDir(name));
+  const trash = dir.startsWith(`${imageRoot()}${path.sep}`) ? trashPath(path.relative(rootDir, dir)) : '';
+  const saved = JSON.parse(JSON.stringify(groups[name] || {}));
+  delete groups[name]; save();
+  return { trash, group: saved };
+});
+// 批量进回收站（批量删除词条时用），返回 [{rel, trash}]。
+ipcMain.handle('images:trash-many', (_e, rels = []) => (Array.isArray(rels) ? rels : []).map(rel => ({ rel, trash: trashPath(rel) })));
+ipcMain.handle('images:trash', (_e, rel) => trashPath(rel));
+ipcMain.handle('trash:restore', (_e, trashRel, rel) => restoreTrash(trashRel, rel));
+ipcMain.handle('images:files', async (_e, multiple = true) => {
+  const result = await dialog.showOpenDialog(win!, { properties: multiple ? ['openFile', 'multiSelections'] : ['openFile'], filters: [{ name: '图片', extensions: [...IMAGE_EXTS].map(x => x.slice(1)) }] }); return result.canceled ? [] : result.filePaths;
+});
+ipcMain.handle('images:import', (_e, group, tag, files) => {
+  const folder = itemFolder(group, tag); let count = 0; const imported: string[] = [];
+  for (const src of Array.isArray(files) ? files : []) { if (!IMAGE_EXTS.has(path.extname(src).toLowerCase()) || !fs.existsSync(src)) continue; let target = path.join(folder, path.basename(src)), i = 1; while (fs.existsSync(target)) target = path.join(folder, `${path.parse(src).name}_${i++}${path.extname(src)}`); if (path.resolve(src) !== path.resolve(target)) { fs.copyFileSync(src, target); imported.push(path.basename(target)); count++; } }
+  save(); return { count, folder: tag.folder, files: imported };
+});
+// 列出词条图片目录的全部图片（缩略图条用）；返回相对文件名与 file:// URL。
+ipcMain.handle('images:list', (_e, rel) => {
+  if (!rel) return [];
+  const folder = path.resolve(rootDir, rel);
+  if (!folder.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(folder)) return [];
+  return fs.readdirSync(folder).filter(f => IMAGE_EXTS.has(path.extname(f).toLowerCase())).sort()
+    .map(f => ({ file: f, url: pathToFileURL(path.join(folder, f)).href }));
+});
+// 在资源管理器中打开词条图片目录并选中指定文件（不传文件名则只打开目录）。
+ipcMain.handle('images:show-in-folder', (_e, rel, fileName) => {
+  if (!rel) return false;
+  const folder = path.resolve(rootDir, rel);
+  if (!folder.startsWith(`${imageRoot()}${path.sep}`)) return false;
+  const target = typeof fileName === 'string' && fileName && path.basename(fileName) === fileName
+    ? path.join(folder, fileName)
+    : folder;
+  if (!fs.existsSync(target)) return false;
+  shell.showItemInFolder(target);
+  return true;
+});
+ipcMain.handle('images:set-preview', (_e, rel, fileName) => {
+  if (!rel || typeof fileName !== 'string' || path.basename(fileName) !== fileName || !IMAGE_EXTS.has(path.extname(fileName).toLowerCase())) return false;
+  const folder = path.resolve(rootDir, rel);
+  if (!folder.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(path.join(folder, fileName))) return false;
+  const item = Object.values(groups).flatMap((group: any) => group.tags || []).find((tag: any) => tag.folder === rel);
+  if (!item) return false;
+  (item as any).preview_file = fileName; save(); return true;
+});
+ipcMain.handle('images:first', (_e, rel, preferred) => { if (!rel) return null; const folder = path.resolve(rootDir, rel); if (!folder.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(folder)) return null; const files = fs.readdirSync(folder).filter(f => IMAGE_EXTS.has(path.extname(f).toLowerCase())).sort(); const chosen = typeof preferred === 'string' && path.basename(preferred) === preferred && files.includes(preferred) ? preferred : files[0]; return chosen ? pathToFileURL(path.join(folder, chosen)).href : null; });
+ipcMain.handle('images:clear', (_e, rel) => { if (rel) { const folder = path.resolve(rootDir, rel); if (folder.startsWith(`${imageRoot()}${path.sep}`)) fs.rmSync(folder, { recursive: true, force: true }); } return true; });
+// 批量搬图：一次 IPC 处理多条，避免逐个 await 造成长时间等待。
+ipcMain.handle('images:move-many', (_e, moves = []) => {
+  const results: any[] = [];
+  for (const move of Array.isArray(moves) ? moves : []) {
+    const rel = String(move?.rel || '');
+    const target = String(move?.target || '');
+    if (!rel || !groups[target]) { results.push({ rel, moved: '' }); continue; }
+    const src = path.resolve(rootDir, rel);
+    if (!src.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(src)) { results.push({ rel, moved: '' }); continue; }
+    const parent = groupDir(target);
+    fs.mkdirSync(parent, { recursive: true });
+    const dst = uniqueDir(parent, path.basename(src));
+    fs.renameSync(src, dst);
+    results.push({ rel, moved: path.relative(rootDir, dst).replaceAll('\\', '/') });
+  }
+  return results;
+});
+ipcMain.handle('images:move', (_e, rel, targetGroup, copy) => { if (!rel || !groups[targetGroup]) return ''; const src = path.resolve(rootDir, rel); if (!src.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(src)) return ''; const parent = groupDir(targetGroup); fs.mkdirSync(parent, { recursive: true }); const dst = uniqueDir(parent, path.basename(src)); if (copy) fs.cpSync(src, dst, { recursive: true }); else fs.renameSync(src, dst); return path.relative(rootDir, dst).replaceAll('\\', '/'); });
+ipcMain.handle('dialog:import', async () => {
+  const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'JSON 数据', extensions: ['json'] }] });
+  if (r.canceled) return null;
+  const sourcePath = r.filePaths[0];
+  const raw = JSON.parse(fs.readFileSync(sourcePath, 'utf8').replace(/^\uFEFF/, ''));
+  const incoming = raw?.groups && typeof raw.groups === 'object' ? raw.groups : raw;
+  let addedGroups = 0, addedTags = 0;
+  for (const [base, old] of Object.entries(incoming || {}) as [string, any][]) {
+    if (!old || !Array.isArray(old.tags)) continue;
+    let name = base.trim() || '导入分组', i = 2;
+    while (groups[name]) name = `${base}（导入 ${i++}）`;
+    groups[name] = { prefix: old.prefix || '', suffix: old.suffix || '', sort_mode: 'asc', dir: safeName(name), tags: [] };
+    const tags: any[] = [];
+    for (const oldTag of old.tags) {
+      if (!(typeof oldTag === 'string' || oldTag?.text)) continue;
+      const sourceTag = typeof oldTag === 'string' ? { text: oldTag } : oldTag;
+      const tag = {
+        ...sourceTag, text: String(sourceTag.text).trim(), weight: Number(sourceTag.weight) || 1,
+        link: sourceTag.link || '', display_name: sourceTag.display_name || '', labels: normalizeLabels(sourceTag.labels),
+        note: sourceTag.note || '', folder: ''
+      };
+      const assetRel = sourceTag.folder || sourceTag.img || '';
+      if (assetRel) {
+        let asset = path.resolve(path.dirname(sourcePath), assetRel);
+        if (!fs.existsSync(asset)) asset = path.resolve(rootDir, assetRel);
+        if (fs.existsSync(asset)) {
+          const target = itemFolder(name, tag);
+          if (fs.statSync(asset).isDirectory()) {
+            for (const file of fs.readdirSync(asset)) if (IMAGE_EXTS.has(path.extname(file).toLowerCase())) {
+              const dest = path.join(target, path.basename(file)); if (!fs.existsSync(dest)) fs.copyFileSync(path.join(asset, file), dest);
+            }
+          } else if (IMAGE_EXTS.has(path.extname(asset).toLowerCase())) {
+            const dest = path.join(target, path.basename(asset)); if (!fs.existsSync(dest)) fs.copyFileSync(asset, dest);
+          }
+        }
+      }
+      tags.push(tag);
+    }
+    groups[name].tags = tags;
+    addedGroups++; addedTags += tags.length;
+  }
+  save(); return { addedGroups, addedTags, snapshot: snapshot() };
+});
+ipcMain.handle('dialog:export', async () => { const r = await dialog.showSaveDialog(win!, { defaultPath: 'artist_group_tags.json', filters: [{ name: 'JSON 数据', extensions: ['json'] }] }); if (r.canceled) return false; fs.writeFileSync(r.filePath, JSON.stringify(groups, null, 2), 'utf8'); return true; });
+ipcMain.handle('dialog:open-folder', async (_e, rel) => { if (!rel) return false; const p = path.resolve(rootDir, rel); if (!p.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(p)) return false; return (await shell.openPath(p)) === ''; });
+ipcMain.handle('dialog:open-link', (_e, url) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); });
+ipcMain.handle('clipboard:write', (_e, text) => clipboard.writeText(text));
+ipcMain.handle('clipboard:read', () => clipboard.readText());
+ipcMain.handle('window:topmost', (_e, value) => win?.setAlwaysOnTop(Boolean(value)));
+ipcMain.handle('window:quick-open', () => { openQuickPalette(); return true; });
+ipcMain.handle('window:quick-topmost', (event, value) => {
+  const senderWindow = BrowserWindow.fromWebContents(event.sender);
+  if (senderWindow && senderWindow === quickPaletteWin && !senderWindow.isDestroyed()) senderWindow.setAlwaysOnTop(Boolean(value));
+});
+ipcMain.handle('store:root', () => rootDir);
+ipcMain.handle('history:load', () => readJsonArray(path.join(rootDir, 'artist_combo_history.json')));
+ipcMain.handle('history:save', (_e, items) => { writeJsonFile(path.join(rootDir, 'artist_combo_history.json'), items); return true; });
+
+// ===== 生图模块（独立数据目录 data/generate，独立 gen:* IPC） =====
+const genRoot = () => path.join(rootDir, 'generate');
+const genImages = () => path.join(genRoot(), 'images');
+const genSettingsPath = () => path.join(genRoot(), 'settings.json');
+const genHistoryPath = () => path.join(genRoot(), 'history.json');
+const DEFAULT_PROXY: any = { mode: 'auto', url: '' };
+let genSettings: any = { apiKey: '', model: 'nai-diffusion-5-full', endpoint: '', groups: [], accounts: [], activeId: '', proxy: { ...DEFAULT_PROXY }, subscription: null };
+let genBusy = false;
+const accountTail = (key: any) => String(key || '').trim().slice(-6);
+function normalizeAccounts(raw: any): any[] {
+  const list = Array.isArray(raw) ? raw : [];
+  return list.map((a: any, i: number) => ({
+    id: String(a?.id || `acc-${i}-${String(a?.key || '').slice(-4)}`),
+    name: String(a?.name || '').trim().slice(0, 40) || `账户 ${i + 1}`,
+    key: String(a?.key || '').trim()
+  })).filter((a: any) => a.key).slice(0, 30);
+}
+function loadGenSettings() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(genSettingsPath(), 'utf8'));
+    const accounts = normalizeAccounts(raw.accounts);
+    // 旧版只有单个 apiKey：迁移为首账户，保证升级后仍可生成。
+    if (!accounts.length && String(raw.apiKey || '').trim()) {
+      accounts.push({ id: 'acc-legacy', name: '主账户', key: String(raw.apiKey).trim() });
+    }
+    const activeId = String(raw.activeId || '') || accounts[0]?.id || '';
+    genSettings = {
+      ...raw,
+      apiKey: String(raw.apiKey || ''),
+      model: String(raw.model || 'nai-diffusion-5-full'),
+      endpoint: String(raw.endpoint || ''),
+      groups: Array.isArray(raw.groups) ? raw.groups : [],
+      accounts,
+      activeId,
+      proxy: { ...DEFAULT_PROXY, ...(raw.proxy && typeof raw.proxy === 'object' ? raw.proxy : {}) },
+      subscription: raw.subscription && typeof raw.subscription === 'object' ? raw.subscription : null
+    };
+  } catch {
+    genSettings = { apiKey: '', model: 'nai-diffusion-5-full', endpoint: '', groups: [], accounts: [], activeId: '', proxy: { ...DEFAULT_PROXY }, subscription: null };
+  }
+}
+function activeKey(): string {
+  const hit = (genSettings.accounts || []).find((a: any) => a.id === genSettings.activeId);
+  return hit?.key || genSettings.apiKey || '';
+}
+// NAI 走 Electron 网络栈（继承系统代理 / VPN），手动代理用独立 session 设置，不影响 Danbooru 等其它请求。
+let naiProxySession: any = null;
+function proxyRules(): string {
+  const proxy = genSettings.proxy || DEFAULT_PROXY;
+  const raw = String(proxy.url || '').trim();
+  if (proxy.mode === 'direct') return 'direct://';
+  if ((proxy.mode === 'http' || proxy.mode === 'socks5' || proxy.mode === 'custom') && raw) {
+    return /^[a-z]+:\/\//i.test(raw) ? raw : `${proxy.mode === 'socks5' ? 'socks5' : 'http'}://${raw}`;
+  }
+  return '';
+}
+async function naiFetch(url: string, init: any): Promise<any> {
+  const rules = proxyRules();
+  if (!net || typeof net.fetch !== 'function') return fetch(url, init);
+  if (!rules) return net.fetch(url, init);
+  if (!naiProxySession) naiProxySession = (await import('electron')).session.fromPartition('nai-proxy');
+  await naiProxySession.setProxy({ proxyRules: rules });
+  return net.fetch(url, { ...init, session: naiProxySession });
+}
+function naiSettings() {
+  return { ...genSettings, apiKey: activeKey(), fetcher: naiFetch };
+}
+function genSettingsView() {
+  const accounts = (genSettings.accounts || []).map((a: any) => ({ id: a.id, name: a.name, tail: accountTail(a.key) }));
+  return {
+    hasKey: Boolean(activeKey()), model: genSettings.model, endpoint: genSettings.endpoint,
+    keyTail: accountTail(activeKey()), accounts, activeId: genSettings.activeId,
+    proxy: { ...(genSettings.proxy || DEFAULT_PROXY) }, subscription: genSettings.subscription,
+    groups: genSettings.groups || [],
+    stylePresets: Array.isArray(genSettings.stylePresets) ? genSettings.stylePresets : [],
+    favorites: Array.isArray(genSettings.favorites) ? genSettings.favorites : [],
+    generationGroup: String(genSettings.generationGroup || ''),
+    fileNamePrefix: String(genSettings.fileNamePrefix || ''),
+    batchCount: Number(genSettings.batchCount) || 1,
+    batchInterval: Number(genSettings.batchInterval) || 0,
+    canvasMode: Boolean(genSettings.canvasMode),
+    canvasLayout: genSettings.canvasLayout && typeof genSettings.canvasLayout === 'object' ? genSettings.canvasLayout : null,
+    promptSegments: Array.isArray(genSettings.promptSegments) ? genSettings.promptSegments : [],
+    promptSegmentPresets: Array.isArray(genSettings.promptSegmentPresets) ? genSettings.promptSegmentPresets : []
+  };
+}
+// 读历史时顺手规范化关系字段：老记录补成「各自一条线」，悬空父版 / 重号 / 环就地修好。
+// 只迁移一次：改动过就写回，并在旁边留一份 .before-<时间>.bak。
+function readGenHistory() {
+  const { list, migrated } = lineage.normalizeHistory(readJsonArray(genHistoryPath()));
+  if (migrated) {
+    try {
+      if (fs.existsSync(genHistoryPath())) {
+        const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+        fs.copyFileSync(genHistoryPath(), `${genHistoryPath()}.before-${stamp}.bak`);
+      }
+    } catch { /* 备份失败不阻塞读取 */ }
+    writeGenHistory(list);
+  }
+  return list;
+}
+function writeGenHistory(list: any) { fs.mkdirSync(genRoot(), { recursive: true }); writeJsonFile(genHistoryPath(), list); }
+function genHistoryWithUrls(list: any[]) {
+  return list.map(record => {
+    const seeds = Array.isArray(record?.params?.seeds) ? record.params.seeds : [];
+    return {
+      ...record,
+      images: (record.files || []).map((rel: any, index: number) => ({
+        file: rel,
+        url: pathToFileURL(path.join(rootDir, rel)).href,
+        seed: seeds[index] ?? record?.params?.seed
+      }))
+    };
+  });
+}
+
+ipcMain.handle('gen:options', () => ({ models: nai.MODELS, samplers: nai.SAMPLERS, sizes: nai.SIZES }));
+ipcMain.handle('gen:settings', () => genSettingsView());
+ipcMain.handle('gen:save', (_e, payload = {}) => {
+  if (Array.isArray(payload.accounts)) {
+    genSettings.accounts = normalizeAccounts(payload.accounts);
+    if (!genSettings.accounts.some((a: any) => a.id === genSettings.activeId)) genSettings.activeId = genSettings.accounts[0]?.id || '';
+  }
+  if (typeof payload.activeId === 'string') {
+    genSettings.activeId = payload.activeId.trim();
+    if (!genSettings.accounts.some((a: any) => a.id === genSettings.activeId)) genSettings.activeId = genSettings.accounts[0]?.id || '';
+  }
+  if (payload.proxy && typeof payload.proxy === 'object') {
+    const mode = ['auto', 'direct', 'http', 'socks5', 'custom'].includes(payload.proxy.mode) ? payload.proxy.mode : 'auto';
+    genSettings.proxy = { mode, url: String(payload.proxy.url || '').trim().slice(0, 200) };
+  }
+  if (payload.clearKey) { genSettings.apiKey = ''; genSettings.accounts = []; genSettings.activeId = ''; }
+  else if (typeof payload.apiKey === 'string' && payload.apiKey.trim()) {
+    genSettings.apiKey = payload.apiKey.trim();
+    const current = (genSettings.accounts || []).find((a: any) => a.id === genSettings.activeId);
+    if (current) current.key = genSettings.apiKey;
+    else if (genSettings.accounts.length) genSettings.accounts[0].key = genSettings.apiKey;
+    else { genSettings.activeId = 'acc-legacy'; genSettings.accounts = [{ id: genSettings.activeId, name: '主账户', key: genSettings.apiKey }]; }
+  }
+  if (typeof payload.model === 'string' && nai.MODELS.some(item => item.key === payload.model)) genSettings.model = payload.model;
+  if (typeof payload.endpoint === 'string') genSettings.endpoint = payload.endpoint.trim();
+  if (Array.isArray(payload.groups)) genSettings.groups = payload.groups.map((g: any) => String(g).trim()).filter(Boolean).slice(0, 50);
+  if (Array.isArray(payload.stylePresets)) genSettings.stylePresets = payload.stylePresets.slice(0, 100);
+  if (Array.isArray(payload.favorites)) genSettings.favorites = payload.favorites.slice(0, 500);
+  if (typeof payload.generationGroup === 'string') genSettings.generationGroup = payload.generationGroup.trim();
+  if (typeof payload.fileNamePrefix === 'string') genSettings.fileNamePrefix = payload.fileNamePrefix.trim().slice(0, 80);
+  if (payload.batchCount != null) genSettings.batchCount = Math.min(999, Math.max(1, Math.round(Number(payload.batchCount) || 1)));
+  if (payload.batchInterval != null) genSettings.batchInterval = Math.min(3600, Math.max(0, Math.round(Number(payload.batchInterval) || 0)));
+  if (typeof payload.canvasMode === 'boolean') genSettings.canvasMode = payload.canvasMode;
+  // 提示词分段：名称只用于界面区分，正文原样保存；最多 30 段、单段 20k 字符。
+  if (Array.isArray(payload.promptSegments)) {
+    genSettings.promptSegments = payload.promptSegments.slice(0, 30).map((item: any, index: number) => {
+      if (!item || typeof item !== 'object') return null;
+      const text = String(item.text ?? '').slice(0, 20000);
+      return {
+        id: String(item.id || `seg-${index + 1}`).slice(0, 60),
+        name: String(item.name || `分段 ${index + 1}`).slice(0, 40),
+        text,
+        group: String(item.group || '').slice(0, 120)
+      };
+    }).filter(Boolean);
+  }
+  // 分段预设：保存整组分块（名称 / 词库分组 / 正文），最多 50 个、每组 30 段。
+  if (Array.isArray(payload.promptSegmentPresets)) {
+    genSettings.promptSegmentPresets = payload.promptSegmentPresets.slice(0, 50).map((preset: any, index: number) => {
+      if (!preset || typeof preset !== 'object') return null;
+      const segments = Array.isArray(preset.segments) ? preset.segments.slice(0, 30).map((item: any, i: number) => {
+        if (!item || typeof item !== 'object') return null;
+        return {
+          id: String(item.id || `seg-${i + 1}`).slice(0, 60),
+          name: String(item.name || `分段 ${i + 1}`).slice(0, 40),
+          text: String(item.text ?? '').slice(0, 20000),
+          group: String(item.group || '').slice(0, 120)
+        };
+      }).filter(Boolean) : [];
+      return {
+        id: String(preset.id || `preset-${index + 1}`).slice(0, 60),
+        name: String(preset.name || `预设 ${index + 1}`).slice(0, 40),
+        segments
+      };
+    }).filter(Boolean);
+  }
+  if (payload.canvasLayout && typeof payload.canvasLayout === 'object') {
+    const c = payload.canvasLayout;
+    const seen = new Set<string>();
+    genSettings.canvasLayout = {
+      v: 1,
+      preset: ['classic', 'focus', 'prompt', 'blank'].includes(String(c.preset)) ? c.preset : 'classic',
+      snap: c.snap !== false, grid: Boolean(c.grid),
+      zoom: Math.min(1.6, Math.max(0.5, Number(c.zoom) || 1)),
+      panX: Number(c.panX) || 0, panY: Number(c.panY) || 0,
+      windows: (Array.isArray(c.windows) ? c.windows : []).slice(0, 20).map((item: any) => {
+        const module = item && typeof item === 'object' ? String(item.module || '') : '';
+        if (!module || seen.has(module)) return null;
+        seen.add(module);
+        return {
+          id: String(item.id || ''), module,
+          x: Number(item.x) || 0, y: Number(item.y) || 0,
+          w: Math.max(220, Number(item.w) || 300), h: Math.max(120, Number(item.h) || 200),
+          z: Number(item.z) || 10, min: Boolean(item.min), max: Boolean(item.max),
+          fold: Boolean(item.fold), expandedH: Number(item.expandedH) || 0, prev: item.prev || null
+        };
+      }).filter(Boolean)
+    };
+  }
+  fs.mkdirSync(genRoot(), { recursive: true });
+  writeJsonFile(genSettingsPath(), genSettings);
+  return genSettingsView();
+});
+ipcMain.handle('gen:test', async () => {
+  if (!activeKey()) throw new Error('请先填写并保存 NovelAI API Key');
+  const ok = await nai.testConnection(naiSettings());
+  if (ok) {
+    try {
+      // 订阅信息只取需求字段，余额/到期用于顶部账户条展示。
+      const res = await naiFetch(`${nai.endpointOf(genSettings)}/user/subscription`, { headers: { Authorization: `Bearer ${activeKey()}`, Accept: 'application/json' } });
+      if (res?.ok) {
+        const sub = await res.json();
+        genSettings.subscription = {
+          anlas: sub?.anlas != null ? Number(sub.anlas) : null,
+          tier: sub?.tier || sub?.subscriptionTier || '',
+          expiresAt: sub?.expiresAt || sub?.expirationDate || sub?.renewalDate || '',
+          active: sub?.active != null ? Boolean(sub.active) : true
+        };
+        writeJsonFile(genSettingsPath(), genSettings);
+      }
+    } catch {}
+  }
+  return { ok, subscription: genSettings.subscription };
+});
+ipcMain.handle('gen:history', () => genHistoryWithUrls(readGenHistory()));
+ipcMain.handle('gen:open-folder', () => { fs.mkdirSync(genImages(), { recursive: true }); shell.openPath(genImages()); });
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const safeFilePart = (value: any) => String(value || '').replace(/[\\/:*?"<>|\r\n]/g, '_').trim().slice(0, 60);
+
+ipcMain.handle('gen:run', async (_e, payload = {}) => {
+  if (genBusy) throw new Error('上一张还在生成，稍等一下');
+  if (!activeKey()) throw new Error('先在「账户管理」里添加 NovelAI API Key');
+  const prompt = String(payload.prompt || '').trim();
+  if (!prompt) throw new Error('提示词不能为空');
+  const batchCount = Math.min(100, Math.max(1, Math.round(Number(payload.batchCount) || 1)));
+  const intervalMs = Math.min(3600, Math.max(0, Number(payload.batchInterval) || 0)) * 1000;
+  const randomSeed = payload.seedMode === 'random';
+  const group = String(payload.group || '').trim();
+  // 接在哪一版后面；不传就是新开一条作品线。
+  const parentId = typeof payload.parentId === 'string' ? payload.parentId.trim() : '';
+  genBusy = true;
+  try {
+    // 一次点击 = 一个版本：批量出的 N 张同属一版（files + seeds 一一对应），不再拆成 N 条记录。
+    const now = new Date();
+    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+    const id = `${stamp}-${Math.random().toString(36).slice(2, 6)}`;
+    const files: string[] = [];
+    const seeds: number[] = [];
+    let model = String(payload.model || genSettings.model || '');
+    for (let batch = 0; batch < batchCount; batch++) {
+      if (batch > 0 && intervalMs > 0) await sleep(intervalMs);
+      const seed = genExtras.batchSeed(payload.seed, batch, randomSeed || batch > 0);
+      const userOptions = { ...payload, prompt, model: payload.model || genSettings.model, seed, count: 1 };
+      const options = nai.applyEffort(userOptions);
+      model = options.model;
+      const built = nai.buildPayload(options);
+      genExtras.applyGenerateExtras(built, options);
+      const images = await nai.generateBuilt(built, naiSettings());
+      fs.mkdirSync(genImages(), { recursive: true });
+      const prefix = safeFilePart(payload.fileNamePrefix);
+      images.forEach((image: any) => {
+        const name = prefix ? `${prefix}_${id}_${files.length + 1}.png` : `${id}_${files.length + 1}.png`;
+        fs.writeFileSync(path.join(genImages(), name), image.data);
+        files.push(path.relative(rootDir, path.join(genImages(), name)).replaceAll('\\', '/'));
+        seeds.push(Number(seed));
+      });
+    }
+    if (!files.length) throw new Error('没有返回图片');
+
+    const history = readGenHistory();
+    const fields = lineage.appendLineage(history, { id, parentId });
+    const record = {
+      id,
+      createdAt: now.toLocaleString('zh-CN', { hour12: false }),
+      model,
+      prompt,
+      negative: String(payload.negative || ''),
+      effort: nai.normalizeEffort(payload.effort),
+      reference: typeof payload.image === 'string' && payload.image.trim().length > 0,
+      precise: Array.isArray(payload.preciseReferences) && payload.preciseReferences.length > 0,
+      vibe: Array.isArray(payload.vibeImages) && payload.vibeImages.length > 0,
+      group,
+      fields: payload.fields && typeof payload.fields === 'object' ? payload.fields : null,
+      params: {
+        width: Number(payload.width) || 832, height: Number(payload.height) || 1216,
+        steps: Number(payload.steps) || 28, scale: Number(payload.scale) || 5,
+        sampler: String(payload.sampler || 'k_euler'), seed: seeds[0], seeds, count: files.length,
+        strength: payload.strength != null ? Number(payload.strength) : undefined,
+        noise: payload.noise != null ? Number(payload.noise) : undefined,
+        batchCount, interval: intervalMs / 1000
+      },
+      files,
+      ...fields,
+      operation: { kind: payload.image ? 'img2img' : 'generate' }
+    };
+    history.unshift(record);
+    const kept = lineage.trimHistory(history);
+    writeGenHistory(kept);
+    const withUrls = genHistoryWithUrls([record])[0];
+    return { record: withUrls, records: [withUrls], total: kept.length };
+  } finally {
+    genBusy = false;
+  }
+});
+ipcMain.handle('gen:quote', (_e, payload = {}) => genExtras.estimateAnlas(payload));
+ipcMain.handle('gen:export-zip', async (_e, ids: string[]) => {
+  const wanted = Array.isArray(ids) && ids.length ? new Set(ids.map(String)) : null;
+  const records = readGenHistory().filter((rec: any) => !wanted || wanted.has(String(rec.id)));
+  if (!records.length) throw new Error('没有可导出的历史记录');
+  const entries: Array<{ name: string; data: Buffer }> = [];
+  const seen = new Set<string>();
+  for (const rec of records) {
+    for (const rel of rec.files || []) {
+      const abs = path.resolve(rootDir, rel);
+      if (!abs.startsWith(`${genRoot()}${path.sep}`) || !fs.existsSync(abs)) continue;
+      let name = `${safeFilePart(rec.group || '未分组')}/${path.basename(abs)}`;
+      if (seen.has(name)) name = `${safeFilePart(rec.id)}/${path.basename(abs)}`;
+      seen.add(name);
+      entries.push({ name, data: fs.readFileSync(abs) });
+    }
+  }
+  if (!entries.length) throw new Error('历史图片文件都已不存在');
+  const result = await dialog.showSaveDialog(win!, {
+    defaultPath: `novelai-history-${new Date().toISOString().slice(0, 10)}.zip`,
+    filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }]
+  });
+  if (result.canceled || !result.filePath) return false;
+  fs.writeFileSync(result.filePath, zipWriter.makeZip(entries));
+  return true;
+});
+ipcMain.handle('gen:convert-index', async () => {
+  const pattern = /^(converted|reverse|转换|反推)/i;
+  const candidates: string[] = [];
+  const scan = (dir: string, depth: number) => {
+    if (depth > 3 || !fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.') || candidates.length >= 200) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) scan(full, depth + 1);
+      else if (IMAGE_EXTS.has(path.extname(entry.name).toLowerCase()) && pattern.test(entry.name)) {
+        candidates.push(path.relative(rootDir, full).replaceAll('\\', '/'));
+      }
+    }
+  };
+  scan(rootDir, 0);
+  return candidates;
+});
+// 历史图片复制到系统剪贴板（位图，可直接粘贴到聊天/绘图软件）。
+ipcMain.handle('gen:copy-image', (_e, rel) => {
+  const input = String(rel || '').trim();
+  if (!input) return false;
+  const abs = path.resolve(rootDir, input);
+  if (!abs.startsWith(`${genRoot()}${path.sep}`) || !fs.existsSync(abs)) return false;
+  const img = nativeImage.createFromPath(abs);
+  if (img.isEmpty()) return false;
+  clipboard.writeImage(img);
+  return true;
+});
+// 读取图片为 base64（参考图用）：接受 data/ 相对路径或用户选择的绝对路径。
+ipcMain.handle('image:base64', (_e, input) => {
+  if (typeof input !== 'string' || !input.trim()) return null;
+  const resolved = path.resolve(rootDir, input);
+  const allowed = resolved.startsWith(`${imageRoot()}${path.sep}`)
+    || resolved.startsWith(`${genImages()}${path.sep}`)
+    || path.isAbsolute(input);
+  if (!allowed || !fs.existsSync(resolved)) return null;
+  return fs.readFileSync(resolved).toString('base64');
+});
+// 历史整理（分组/移动记录）由渲染层整包回写：先规范化关系字段，再按作品整条保留。
+ipcMain.handle('gen:save-history', (_e, list) => {
+  if (!Array.isArray(list)) return false;
+  const { list: normalized } = lineage.normalizeHistory(list);
+  writeGenHistory(lineage.trimHistory(normalized));
+  return true;
+});
+// 删除一版：有子版就把子版接到上一版；删的是根则把每个子版提升为独立作品。
+ipcMain.handle('gen:delete', (_e, id) => {
+  const { list, removed } = lineage.deleteVersion(readGenHistory(), String(id));
+  if (!removed) return false;
+  for (const rel of removed.files || []) {
+    const abs = path.resolve(rootDir, rel);
+    if (abs.startsWith(`${genRoot()}${path.sep}`)) { try { fs.unlinkSync(abs); } catch {} }
+  }
+  writeGenHistory(list);
+  return true;
+});
+
+const importsPath = () => path.join(rootDir, 'prompt_imports.json');
+function readImports() { return readJsonArray(importsPath()); }
+function cleanWeight(value: any) { const n = Number(value); return Number.isFinite(n) ? Math.round(Math.min(10, Math.max(-10, n)) * 100) / 100 : 1; }
+
+// 从 PNG 读提示词：NovelAI 的 Comment JSON 或 WebUI 的 parameters 文本。
+ipcMain.handle('png:read', async (_e, chosenPath) => {
+  let file = typeof chosenPath === 'string' ? chosenPath : '';
+  if (!file) {
+    const result = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'PNG 图片', extensions: ['png'] }] });
+    if (result.canceled || !result.filePaths.length) return null;
+    file = result.filePaths[0];
+  }
+  return { ...pngMeta.extract(fs.readFileSync(file)), fileName: path.basename(file) };
+});
+ipcMain.handle('prompt:read-file', (_e, filePath) => {
+  const file = String(filePath || '');
+  if (!/\.(txt|json|csv|prompt)$/i.test(file)) throw new Error('只支持 TXT、JSON、CSV 或 PROMPT 文本文件');
+  const stat = fs.statSync(file);
+  if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw new Error('文本文件不能超过 2 MB');
+  return { text: fs.readFileSync(file, 'utf8'), fileName: path.basename(file) };
+});
+// Danbooru 在线搜索 + 图片缓存：CDN 对 file:// 页面不认 referer，改由主进程带 Referer 拉取并缓存。
+const danbooruCache = () => path.join(rootDir, 'cache', 'danbooru');
+// 原来的脚本 UA 能正常通过 Danbooru/Cloudflare；浏览器 UA 反而会被 Challenge 拦成 403。
+const DANBOORU_UA = 'artist-string-manager';
+const danbooruJsonHeaders = { 'User-Agent': DANBOORU_UA, Accept: 'application/json' };
+const danbooruImageHeaders = { 'User-Agent': DANBOORU_UA, Referer: 'https://danbooru.donmai.us/', Accept: 'image/avif,image/webp,image/*,*/*;q=0.8' };
+function danbooruImagePath(url: any) {
+  const parsed = new URL(String(url));
+  if (!/(^|\.)donmai\.us$/i.test(parsed.hostname)) throw new Error('不支持的图片域名');
+  const hash = crypto.createHash('md5').update(parsed.href).digest('hex');
+  const ext = (parsed.pathname.match(/\.(jpe?g|png|webp|gif)$/i) || [null, 'jpg'])[1].toLowerCase();
+  return path.join(danbooruCache(), `${hash}.${ext}`);
+}
+// 只走 Chromium 网络栈（继承系统代理）。Node fetch 在部分网络下连不上，不再作为兜底。
+async function fetchOnce(url: string, headers: any, timeoutMs = 20000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await net.fetch(url, { headers, signal: controller.signal });
+  } catch (error: any) {
+    const cause = error?.cause?.code || error?.cause?.message || '';
+    throw new Error(`网络请求失败（${error?.name || 'Error'}${cause ? `:${cause}` : ''}）`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function fetchDanbooru(url: string, headers: any, timeoutMs = 20000) {
+  return fetchOnce(url, headers, timeoutMs);
+}
+ipcMain.handle('danbooru:search', async (_e, query, limit = 24) => {
+  const q = String(query || '').trim().replace(/^artist\s*[:：]\s*/i, '').trim();
+  if (!q) return [];
+  const url = `https://danbooru.donmai.us/posts.json?tags=${encodeURIComponent(q)}&limit=${Math.min(48, Number(limit) || 24)}`;
+  const response = await fetchDanbooru(url, danbooruJsonHeaders, 12000);
+  if (!response.ok) throw new Error(`Danbooru 返回 ${response.status}`);
+  const posts: any = await response.json();
+  return posts.filter((post: any) => post.preview_file_url || post.large_file_url || post.file_url).map((post: any) => ({
+    id: post.id,
+    preview: post.preview_file_url || post.large_file_url || post.file_url,
+    // 列表缩略图用 sample（最长边 850），150px 预览放大后会很糊。
+    thumb: post.large_file_url || post.file_url || post.preview_file_url,
+    file: post.large_file_url || post.file_url || post.preview_file_url,
+    url: `https://danbooru.donmai.us/posts/${post.id}`,
+    artist: post.tag_string_artist || '',
+    artistTags: (post.tag_string_artist || '').split(' ').filter(Boolean),
+    copyrightTags: (post.tag_string_copyright || '').split(' ').filter(Boolean),
+    characterTags: (post.tag_string_character || '').split(' ').filter(Boolean),
+    generalTags: (post.tag_string_general || '').split(' ').filter(Boolean),
+    metaTags: (post.tag_string_meta || '').split(' ').filter(Boolean),
+    tagString: post.tag_string || '',
+    width: post.image_width || 0,
+    height: post.image_height || 0
+  }));
+});
+async function ensureDanbooruImage(imageUrl: any) {
+  const target = danbooruImagePath(imageUrl);
+  if (!fs.existsSync(target)) {
+    fs.mkdirSync(danbooruCache(), { recursive: true });
+    const response = await fetchDanbooru(String(imageUrl), danbooruImageHeaders, 30000);
+    if (!response.ok) throw new Error(`图片下载失败 ${response.status}`);
+    fs.writeFileSync(target, Buffer.from(await response.arrayBuffer()));
+  }
+  return target;
+}
+ipcMain.handle('danbooru:image', async (_e, imageUrl) => pathToFileURL(await ensureDanbooruImage(imageUrl)).href);
+// 把 Danbooru 大图复制进指定词条的图片目录，作为预览图。
+ipcMain.handle('danbooru:import', async (_e, payload = {}) => {
+  const groupName = String(payload.group || '');
+  const tagText = String(payload.tag?.text || '');
+  const imageUrl = String(payload.url || '');
+  if (!groups[groupName]) throw new Error('目标分组不存在');
+  const item = (groups[groupName].tags || []).find((tag: any) => parser.normalizeTextKey(tag.text) === parser.normalizeTextKey(tagText));
+  if (!item) throw new Error('目标词条不存在');
+  if (!imageUrl) throw new Error('没有可导入的图片');
+  const source = await ensureDanbooruImage(imageUrl);
+  const folder = itemFolder(groupName, item);
+  const ext = path.extname(source) || '.jpg';
+  const file = `${safeName(item.text, 24)}_danbooru${String(Date.now()).slice(-6)}${ext}`;
+  let target = path.join(folder, file), index = 1;
+  while (fs.existsSync(target)) target = path.join(folder, `${path.parse(file).name}_${index++}${ext}`);
+  fs.copyFileSync(source, target);
+  item.preview_file = path.basename(target);
+  save();
+  return { folder: item.folder, file: path.basename(target), count: 1 };
+});
+
+ipcMain.handle('dict:status', () => ({ ...dictMeta }));
+ipcMain.handle('dict:lookup', (_e, texts) => (Array.isArray(texts) ? texts : []).map(text => dict.zh(String(text))));
+ipcMain.handle('dict:search', (_e, query, limit) => dict.search(query, limit));
+// 词典下载：GitHub raw 在国内经常连不上，按「CDN → 镜像 → 原站」多地址回退，net/Node 两种网络栈都试。
+const DICT_DOWNLOAD_URLS = [
+  'https://cdn.jsdelivr.net/gh/LBEILC/NovelAIPromptStudio@main/electron/data/dso-dictionary.json',
+  'https://ghproxy.net/https://raw.githubusercontent.com/LBEILC/NovelAIPromptStudio/main/electron/data/dso-dictionary.json',
+  'https://raw.gitmirror.com/LBEILC/NovelAIPromptStudio/main/electron/data/dso-dictionary.json',
+  'https://raw.githubusercontent.com/LBEILC/NovelAIPromptStudio/main/electron/data/dso-dictionary.json'
+];
+async function downloadDictionaryFile() {
+  const failures: string[] = [];
+  for (const url of DICT_DOWNLOAD_URLS) {
+    const host = (() => { try { return new URL(url).hostname; } catch { return url; } })();
+    try {
+      // fetchOnce 内部已经并发竞速两条网络通道，这里每个地址只跑一轮。
+      const response = await fetchOnce(url, { 'User-Agent': 'artist-string-manager', Accept: 'application/json' }, 15000);
+      if (!response.ok) { failures.push(`${host} HTTP ${response.status}`); continue; }
+      const buffer = Buffer.from(await response.arrayBuffer());
+      if (buffer.length < 1024) { failures.push(`${host} 内容过短（${buffer.length}B）`); continue; }
+      return { buffer, url, host };
+    } catch (error: any) {
+      failures.push(`${host}：${error?.cause?.code || error?.cause?.message || error?.message || '失败'}`);
+    }
+  }
+  throw new Error(`下载失败，已尝试 ${DICT_DOWNLOAD_URLS.length} 个地址。${failures.slice(0, 8).join('；')}`);
+}
+// 词典自动下载：用户点开词典且本地没有时，主进程直接拉取并落盘，不需要手动导入。
+ipcMain.handle('dict:download', async () => {
+  const { buffer, url, host } = await downloadDictionaryFile();
+  const parsed = dictionary.parse(dictionary.decodeBuffer(buffer), { fileName: 'dso-dictionary.json' });
+  const importedAt = new Date().toLocaleString('zh-CN', { hour12: false });
+  writeJsonFile(dictionaryPath(), dictionary.serialize(parsed, { fileName: `dso-dictionary.json（自动下载 · ${host}）`, importedAt }));
+  loadDictionary();
+  const filled = annotateLibraryFromDictionary();
+  return { ...dictMeta, filled, sourceUrl: url };
+});
+ipcMain.handle('dict:urls', () => DICT_DOWNLOAD_URLS.slice());
+ipcMain.handle('dict:import', async (_e, chosenPath) => {
+  let file = typeof chosenPath === 'string' ? chosenPath : '';
+  if (!file) {
+    const result = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: '词典文件', extensions: ['json', 'csv', 'txt'] }] });
+    if (result.canceled || !result.filePaths.length) return null;
+    file = result.filePaths[0];
+  }
+  const parsed = dictionary.parse(dictionary.decodeBuffer(fs.readFileSync(file)), { fileName: path.basename(file) });
+  const importedAt = new Date().toLocaleString('zh-CN', { hour12: false });
+  writeJsonFile(dictionaryPath(), dictionary.serialize(parsed, { fileName: path.basename(file), importedAt }));
+  loadDictionary();
+  const filled = annotateLibraryFromDictionary();
+  return { ...dictMeta, filled };
+});
+ipcMain.handle('prompt:parse', (_e, text) => parser.parsePrompt(text, groups, dict));
+ipcMain.handle('prompt:translate', (_e, text, cat = '') => ({
+  zh: parser.translateTag(text, cat, dict),
+  en: parser.translateToEn(text, dict)
+}));
+ipcMain.handle('translation:status', () => ({ configured: Boolean(translationKey), provider: 'Google Cloud Translation' }));
+ipcMain.handle('translation:save', (_e, key) => { saveTranslationSettings(key); return { configured: Boolean(translationKey), provider: 'Google Cloud Translation' }; });
+ipcMain.handle('translation:google', async (_e, texts) => {
+  const fetchImpl: any = net?.fetch ? net.fetch.bind(net) : fetch;
+  return translationService.translateGoogle(texts, translationKey, fetchImpl);
+});
+// 按分组批量修正译名：词典优先、Google 补漏、强制覆盖旧 note（不再因"已有说明"跳过）。
+// 覆盖前整库备份，返回旧 note 快照供一键撤回。画师分组与整串不动。
+ipcMain.handle('notes:retranslate', async (_e, groupName) => {
+  const g = groups[groupName];
+  if (!g || !Array.isArray(g.tags) || groupName.startsWith('画师') || groupName === parser.MERGE_STRING) throw new Error('该分组不支持批量修正译名');
+  const tags = g.tags.filter((t: any) => t && typeof t === 'object' && String(t.text || '').trim());
+  if (!tags.length) return { changed: 0, byDictionary: 0, byGoogle: 0, backup: '', notes: {} };
+  // 覆盖前备份整库（沿用现有 .bak 约定，pruneTrash 不管它，永久保留）。
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  const backup = `${dataPath()}.notes-${stamp}.bak`;
+  try { fs.copyFileSync(dataPath(), backup); } catch (e: any) { throw new Error(`备份失败，已中止：${e.message}`); }
+  const oldNotes = Object.fromEntries(tags.map((t: any) => [t.text, String(t.note ?? '')]));
+  const hasZh = (value: any) => /[\u4e00-\u9fff]/.test(String(value || ''));
+  const results = new Array(tags.length).fill('');
+  const pending: number[] = [];
+  tags.forEach((t: any, i: number) => {
+    const zh = String(dict?.zh?.(t.text) || '').trim();
+    if (zh && zh !== t.text && hasZh(zh)) results[i] = zh;
+    else pending.push(i);
+  });
+  let byDictionary = tags.length - pending.length;
+  let byGoogle = 0;
+  if (pending.length) {
+    if (!translationKey) throw new Error('词典未覆盖的词需要 Google 翻译，但尚未配置密钥；请在「在线翻译设置」里配置后重试');
+    const fetchImpl: any = net?.fetch ? net.fetch.bind(net) : fetch;
+    let translated: any[] = [];
+    for (let i = 0; i < pending.length; i += 128) translated.push(...await translationService.translateGoogle(pending.slice(i, i + 128).map(j => tags[j].text), translationKey, fetchImpl));
+    pending.forEach((tagIndex, n) => { const zh = String(translated[n] || '').trim(); if (zh && zh !== tags[tagIndex].text && hasZh(zh)) { results[tagIndex] = zh; byGoogle++; } });
+  }
+  let changed = 0;
+  tags.forEach((t: any, i: number) => { if (results[i] && results[i] !== String(t.note ?? '')) { t.note = results[i]; changed++; } });
+  if (changed) save();
+  return { changed, byDictionary, byGoogle, backup, notes: oldNotes };
+});
+// 撤回批量修正：只把备份里该分组各词条的 note 还原，不动备份之后的其它改动。
+ipcMain.handle('notes:undo', (_e, { backup, group, notes }) => {
+  if (!backup || typeof backup !== 'string' || !/^artist_group_tags\.json\.notes-\d+\.bak$/.test(path.basename(backup))) throw new Error('无效的备份文件');
+  const abs = path.resolve(path.dirname(dataPath()), path.basename(backup));
+  if (!abs.startsWith(`${path.dirname(dataPath())}${path.sep}`) || !fs.existsSync(abs)) throw new Error('备份文件不存在');
+  const saved = JSON.parse(fs.readFileSync(abs, 'utf8'));
+  const g = groups[group];
+  if (!g || !Array.isArray(g.tags) || !saved?.[group] || !notes || typeof notes !== 'object') throw new Error('撤回数据无效');
+  // 以调用方传来的旧 note 为准还原（back up 里的同名字段也核对，防止备份被换）。
+  let restored = 0;
+  for (const t of g.tags) {
+    if (!t || !Object.prototype.hasOwnProperty.call(notes, t.text)) continue;
+    const old = notes[t.text];
+    const inBackup = (saved[group].tags || []).find((x: any) => x && x.text === t.text);
+    if (!inBackup || String(inBackup.note ?? '') !== String(old)) continue;
+    t.note = old;
+    restored++;
+  }
+  if (restored) save();
+  return { restored, snapshot: snapshot() };
+});
+// 入库：粘贴来的内容可以「只解析入库」「只留档整串」「两者都要」，由渲染层的两个勾选决定。
+ipcMain.handle('prompt:commit', (_e, payload) => {
+  const data = payload && typeof payload === 'object' ? payload : {};
+  const raw = String(data.raw || '');
+  const name = String(data.name || '').trim();
+  const skipDuplicates = Boolean(data.skipDuplicates);
+  // 跨分组去重：粘贴到新分组时，库中别的分组已有的同名词条默认按重复跳过；
+  // 只有调用方显式标了 move 才把原词条（连图片）搬进目标分组。
+  const dedupeAcross = Boolean(data.dedupeAcross);
+  const importEntries = data.importEntries !== false;
+  const saveRaw = data.saveRaw !== false;
+  // 整串存到哪里：调用方指定分组；不指定才退回「整合串」（兼容旧调用）。
+  const rawTarget = String(data.rawTarget || '').trim();
+  const mode = ['merge', 'artist', 'tag'].includes(data.mode) ? data.mode : 'merge';
+  const list = Array.isArray(data.entries) ? data.entries : [];
+  const created = new Date().toLocaleString('zh-CN', { hour12: false });
+  const affected = new Map<any, any>();
+  let added = 0, skipped = 0, moved = 0;
+  for (const item of importEntries ? list : []) {
+    let text = String(item && item.text || '').trim();
+    const target = String(item && item.target || '');
+    if (!text || !groups[target] || parser.isSectionMarker(text)) { skipped++; continue; }
+    const g = groups[target];
+    // 画师名只存名字本身：artist: 由分组前缀（或输出时）统一补，不再写进词条名。
+    const isArtistTarget = String(target).startsWith('画师') || /artist/i.test(g.prefix || '') || /artist/i.test(g.suffix || '');
+    if (isArtistTarget) {
+      text = text.replace(/^\s*artist\s*[:：]\s*/i, '').trim();
+      if (!text) { skipped++; continue; }
+    }
+    const w = cleanWeight(item.weight);
+    const normKey = parser.normalizeTextKey(text);
+    const existing = (g.tags || []).find((t: any) => parser.normalizeTextKey(t.text) === normKey);
+    if (skipDuplicates && existing) {
+      if (!existing.note && item.zh && !target.startsWith('画师')) existing.note = String(item.zh).trim();
+      skipped++;
+      continue;
+    }
+    const zhNote = String(item.zh || '').trim() || (!target.startsWith('画师') ? parser.translateTag(text, target, dict) : '');
+    if (dedupeAcross) {
+      const others: Array<{ group: string; tag: any }> = [];
+      for (const otherName of Object.keys(groups)) {
+        if (otherName === target || otherName === parser.MERGE_STRING) continue;
+        const otherTags: any[] = groups[otherName]?.tags || [];
+        const hit = otherTags.find((t: any) => parser.normalizeTextKey(t.text) === normKey);
+        if (hit) others.push({ group: otherName, tag: hit });
+      }
+      if (others.length) {
+        // 不移动 = 库中已有同名词条，就是重复，直接跳过，不写第二份。
+        if (!item.move) { skipped++; continue; }
+        const [first] = others;
+        // 移动时把其余分组里的同名副本一并清掉，真正收敛成一条。
+        for (const hit of others) {
+          const list = groups[hit.group]?.tags || [];
+          const at = list.indexOf(hit.tag);
+          if (at >= 0) list.splice(at, 1);
+        }
+        const carried: any = { ...first.tag, text };
+        carried.weight = item.weight != null && Number.isFinite(Number(item.weight)) ? w : (Number(first.tag.weight) || 1);
+        if (!carried.note && zhNote) carried.note = zhNote;
+        if (carried.folder) carried.folder = moveFolderToGroup(carried.folder, target);
+        g.tags.push(carried);
+        affected.set(target, (affected.get(target) || 0) + 1);
+        added++;
+        moved++;
+        continue;
+      }
+    }
+    g.tags.push({
+      text,
+      weight: w,
+      link: '',
+      folder: '',
+      display_name: '',
+      labels: item.section ? [String(item.section)] : [],
+      note: target.startsWith('画师') ? '' : zhNote,
+      uses: 0,
+      favorite: false
+    });
+    affected.set(target, (affected.get(target) || 0) + 1);
+    added++;
+  }
+  let mergeSaved = false;
+  let rawSavedTo = '';
+  if (saveRaw && raw.trim()) {
+    // 父分组只作目录，不能挂词条；指定了不可写分组时退回「整合串」，避免整串丢失。
+    const isParent = (name: string) => Object.keys(groups).some(key => groups[key]?.parent === name);
+    const dest = groups[rawTarget] && !isParent(rawTarget) ? rawTarget : parser.MERGE_STRING;
+    ensureCategory(dest);
+    const breakdownSummary = [...affected.entries()].map(([k, v]) => `${String(k).replace('画师/', '')} ${v}`).join(' · ');
+    groups[dest].tags.unshift({
+      text: raw,
+      weight: 1,
+      link: '',
+      folder: '',
+      display_name: name || raw.replace(/\s+/g, ' ').slice(0, 28),
+      labels: ['整串', list.length ? `${list.length}词` : '仅留档'],
+      note: `${created}${breakdownSummary ? ` · ${breakdownSummary}` : list.length ? ` · 入库 ${added} 条` : ' · 仅留档，未解析'}`
+    });
+    mergeSaved = true;
+    rawSavedTo = dest;
+  }
+  save();
+  const record = { id: Date.now(), created, name, raw, mode, count: added, skipped, moved, importEntries, saveRaw, mergeSaved, rawTarget: rawSavedTo, breakdown: Object.fromEntries(affected) };
+  // 只有真正的「粘贴/导入」才写导入历史；Danbooru 整组入库（raw 为空）不污染时间线。
+  if (raw.trim()) {
+    const imports = readImports();
+    imports.unshift(record);
+    writeJsonFile(importsPath(), imports.slice(0, 200));
+  }
+  return { added, skipped, moved, created, mergeSaved, rawTarget: rawSavedTo, breakdown: record.breakdown };
+});
+ipcMain.handle('prompt:imports', () => readImports());

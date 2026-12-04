@@ -23,6 +23,14 @@ const CATEGORY_TREE = [
 
 const CATEGORY_KEYS = CATEGORY_TREE.map(c => c.key);
 const MERGE_STRING = '整合串';
+// 侧栏目录的初始默认值：从 CATEGORY_TREE 的 sectionGroup 派生，首次初始化写入 sections.json。
+// 之后目录可增删改名，以 sections.json 为准；这里的顺序决定初始展示顺序。
+const DEFAULT_SECTIONS = [
+  { key: '画师', label: '画师' },
+  { key: '画面与风格', label: '画面与风格' },
+  { key: '主体与场景', label: '主体与场景' },
+  { key: '其他与留档', label: '其他' }
+];
 
 // 段落标记：半角 <画风>、全角 ＜画风＞、书名号式 〈画风〉 都算，不是 tag。
 const SECTION_MARKER_RE = /^[<＜〈]\s*([^<>＜＞〈〉]{1,24})\s*[>＞〉]$/;
@@ -1082,6 +1090,7 @@ function parsePrompt(input, groups = null, dict = null) {
 module.exports = {
   CATEGORY_TREE,
   CATEGORY_KEYS,
+  DEFAULT_SECTIONS,
   MERGE_STRING,
   SECTION_MARKER_RE,
   isSectionMarker,

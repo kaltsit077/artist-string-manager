@@ -2,7 +2,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const appOutDir = path.resolve(__dirname, '..', 'release-js-prompt', 'artist-string-manager-win32-x64');
+const appOutDir = path.resolve(process.argv[2] || path.join(__dirname, '..', 'release-js-prompt', 'artist-string-manager-win32-x64'));
+const releaseDir = path.dirname(appOutDir);
 const localeDir = path.join(appOutDir, 'locales');
 const allowedLocales = new Set(['en-US.pak', 'zh-CN.pak']);
 
@@ -30,8 +31,8 @@ for (const locale of allowedLocales) {
 // 清除可能从沙箱工作区继承的 Low Mandatory Level 完整性标签与临时 ACL，确保双击 exe 以正常 Medium 权限运行并可写 %APPDATA%。
 if (process.platform === 'win32') {
   try {
-    execFileSync('icacls', [path.resolve(__dirname, '..', 'release-js-prompt'), '/reset', '/T', '/C', '/Q'], { stdio: 'ignore' });
-    execFileSync('icacls', [path.resolve(__dirname, '..', 'release-js-prompt'), '/setintegritylevel', 'Medium:(OI)(CI)', '/T', '/C', '/Q'], { stdio: 'ignore' });
+    execFileSync('icacls', [releaseDir, '/reset', '/T', '/C', '/Q'], { stdio: 'ignore' });
+    execFileSync('icacls', [releaseDir, '/setintegritylevel', 'Medium:(OI)(CI)', '/T', '/C', '/Q'], { stdio: 'ignore' });
   } catch {}
 }
 

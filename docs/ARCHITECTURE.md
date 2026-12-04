@@ -2,7 +2,7 @@
 
 ## Runtime
 
-The application is a single-window Electron desktop program. The renderer is plain JavaScript and HTML; Electron owns native dialogs, clipboard access, filesystem operations, and window-level settings.
+The application has a main library window and an optional compact prompt palette window. Both renderers use plain JavaScript and HTML; Electron owns native dialogs, clipboard access, filesystem operations, and window-level settings. The palette uses a narrow preload bridge for snapshots, clipboard writes, and its own always-on-top setting.
 
 ```text
 UI event
@@ -12,13 +12,16 @@ UI event
   -> JSON files / images / operating-system capability
 ```
 
+The prompt palette reads the same in-memory group snapshot as the main window. Selecting a category browses its tags grouped by topic; text search also matches category titles, topic labels, tag names, and notes. The palette copies the stored tag using the category's weight format and does not write to the library.
+
 The renderer must not access Node APIs directly. Extend the preload API narrowly and validate paths in the main process before file operations. The long tag list is virtualized in the renderer; keep work proportional to visible cards.
 
 ## Persistence contract
 
-- The data root is `app.getPath('userData')/data`, i.e. `%APPDATA%\artist-string-manager\data` once packaged, so repackaging cannot delete the library. Development runs use `app_electron/.dev-data/` instead.
-- On first launch, when the data root has no `artist_group_tags.json`, `migrateLegacyData()` copies the legacy store and `images/` from the packaged exe folder, `artist_manager/`, or `app_electron/data`, leaving the source untouched.
+- The data root is the repository root's `data/` folder for both source runs and packaged builds kept in the repository's release layout. Packaging excludes this folder so upgrades use one external database. Starting a packaged executable outside that project layout is unsupported for shared-data lookup.
+- If no legacy user data exists, `migrateLegacyData()` copies the older store and `images/` from the packaged exe folder, `artist_manager/`, or `app_electron/data`.
 - `artist_group_tags.json` is the canonical group and tag store.
+- `sections.json` is the user-editable sidebar directory list (`[{key,label}]`). `key` is stable; renaming a directory only changes `label`. A group's `section` field points at a directory key; deleting a directory clears that field on its groups (they become independent top-level groups, no data loss). Seeded once from `parser.DEFAULT_SECTIONS`; persisted via `sections:save`.
 - `artist_combo_history.json` stores saved output snapshots.
 - `prompt_imports.json` stores one record per prompt import: raw text, counts, mode, and category breakdown.
 - `dictionary.json` is the optional user-imported Danbooru dictionary (normalized `{schema, source, entries:{key:[中文, 分类]}}`). It is never shipped in the repo or the release package; `dict:import` writes it here after parsing a user-chosen `dso-dictionary.json`, a DanbooruSearchOnline CSV, or a plain JSON map.
@@ -29,10 +32,10 @@ The renderer must not access Node APIs directly. Extend the preload API narrowly
 
 ## Groups and categories
 
-- A group is `{ prefix, suffix, sort_mode, dir, tags, category?, layout?, parent?, label?, sectionGroup? }`.
+- A group is `{ prefix, suffix, sort_mode, dir, tags, category?, layout?, parent?, label?, section? }`.
 - Child categories are keyed as `父分类/子分类` and carry `parent`; the child's own `dir` is kept, so moving `2D` under `画师` does not move its images.
 - `category: true` marks a prompt-library category. `layout: 'cards'` keeps the image-card view (画师 children, 整合串); `layout: 'compact'` renders dense chips for text-only categories.
-- `CATEGORY_TREE` in `prompt-parser.cjs` also defines the sidebar `sectionGroup` display folders (`画师`, `画面与风格`, `主体与场景`, `其他与留档`); the renderer displays groups by their real `parent` hierarchy instead of a name whitelist, so a subcategory created under `画师` stays inside 画师 and there is no `自定义分组` bucket. All folders start collapsed, and selecting a parent category shows the aggregated tags of all its descendants.
+- Sidebar directories are **data-driven and user-editable**: `sections.json` holds the directory list, and each top-level group's `section` field names its directory key. `folderRows()` groups roots by `section`, then walks the real `parent` hierarchy. There is no hardcoded name→folder whitelist and no `自定义分组` bucket. `DEFAULT_SECTIONS` in `prompt-parser.cjs` (derived from `CATEGORY_TREE.sectionGroup`) seeds the directory list only on first run. A top-level group with no valid `section` renders as an independent root at the bottom of the sidebar instead of being dumped into 「其他」. On load, `migrateGroupSections()` backfills `section` for legacy groups using the old name mapping, so existing data keeps its appearance. All folders start collapsed, and selecting a parent category shows the aggregated tags of all its descendants.
 - Categories are **seeded once**: load() writes data/.initialized, and migrateSchema(true) only creates the default tree when the store is empty and that marker is absent. After that, deleting or renaming any category (including the built-in ones) sticks.\n- Deleting a parent category cascades to its parent/... children; both are trashed and restored together by the undo entry.\n- migrateSchema() in main.cjs is idempotent: it renames old groups (`质量标签`→`画质`, `动作姿势`→`动作与姿势`), merges split ones (`构图`+`镜头`→`构图与镜头`, `外貌和身体`→`人物与角色`), moves `2D`/`油画` under `画师`, and creates any missing default category.
 
 ## Prompt import
@@ -59,6 +62,11 @@ The toolbar has a single paste entry: the `粘贴…` primary button, `Ctrl+Shif
 
 `findLibraryMatches(entries)` builds a normalized index over every stored tag (skipping `整合串`, section-marker leftovers, and an `artist:` prefix), looks up each parsed token, prefers an `画师*` group when several entries share the same text, and returns `{ matches, unmatched }`. `openPasteMatch` renders the parsed tokens as category blocks, the match cards grouped by library group (with cached preview images via `firstImageCached`), the unmatched tokens in a collapsed `<details>`, select-all/none buttons, and the actions `加入组合` / `复制匹配` / `去入库确认…`. Adding to the combo reuses the existing `state.items` + `renderCombo()` path, so weights, group headers and drag ordering stay consistent with the rest of the app.
 
+## Unified search and translation maintenance
+
+- The single toolbar search box is a **unified search** across prompt entries (all groups, not just the current one), saved combo records, and the `整合串` raw archive (which is a normal group of entries, so already covered). Results are grouped by source with clickable headings showing the **full path** (`目录 / 父 / 子`, e.g. `画师 / 2D`) so the user can see where a tag lives and click the heading to jump to that group and clear the search. Combo records render as cards that load their text into the combo output box. Matching is still case-insensitive substring over each source's text fields; `state.filtered` (used by bulk selection) deliberately includes only real tag entries, not combo records.
+- **Batch note correction** is per-group (`notes:retranslate`): it retranslates every entry in one group with **dictionary-first, Google-fallback**, and **overwrites existing notes** (unlike `translateSelectedNotes`, which skips them). Before overwriting, the main process copies the whole `artist_group_tags.json` to `artist_group_tags.json.notes-<stamp>.bak`. The IPC returns the old notes plus the backup name; `notes:undo` restores only those notes (verified against the backup) so unrelated later edits survive. `state.lastRetranslate` holds the undo token in memory for that session; the ⚙/⋯ menu exposes 「批量修正译名…」 and 「撤回上次译名修正」. 画师 groups and `整合串` are excluded.
+
 ## Dictionary
 
 `tag-dictionary.cjs` is a pure module: it parses a dictionary file into a normalized `Map<tag key, {zh, cat}>`, serializes it for `dictionary.json`, decodes UTF-8 / GB18030 buffers, and exposes `createApi()` with `get` / `zh` / `category` / `toEn` / `search`.
@@ -70,6 +78,8 @@ The toolbar has a single paste entry: the `粘贴…` primary button, `Ctrl+Shif
 - When `dictionary.json` is missing, `openDictDrawer` auto-calls `dict:download` once per session. `downloadDictionaryFile` tries four sources (jsDelivr CDN → ghproxy → gitmirror → GitHub raw) and, for each, tries Chromium `net.fetch` (inherits the system proxy) before Node `fetch`; the error message lists each host and the underlying code (`EAI_AGAIN`, `ENOTFOUND`, HTTP status). `dict:urls` returns the mirror list for the `复制地址` button.
 - `annotateLibraryFromDictionary` fills empty notes **and replaces old mixed Chinese/English notes** (e.g. `连衣裙ruff` from the pre-dictionary word-by-word fallback) with the dictionary translation; artist groups are skipped.
 - `dict:search` is an O(n) substring scan over tag and Chinese translation with the ranking exact → Chinese-exact → prefix → whole word → substring, shortest first. At ~52k entries this stays a few milliseconds and needs no index.
+- The main dictionary drawer can turn the **current search results into a new group** (`用搜索结果建组`): the query pre-fills the group name (editable), the user picks the destination directory, and all hits are written as tags with the dictionary Chinese gloss in `note`. `dictResultsToTags()` de-duplicates by tag (case-insensitive) and is a pure function. This option is only enabled in the global drawer, not the block-editor's nested dictionary drawer. The group is created through the same `persist()` path and the view jumps to it.
+- Each dictionary row also has a **checkbox for a temporary combo**: checked items accumulate (across searches) in `picked` order and appear in an editable textarea below the list (`tempComboText()` joins tags with the combo separator). The user can reorder or add weights directly in the textarea, then `复制组合` copies it to the clipboard. Nothing is written to the library or the right-hand combo panel; `清空` resets the selection. This is the "I just want to copy a few tags now, not create a group" path.
 - Tag colours are derived from the **group the tag lives in** (`catClass()` + `--cat-*` variables in `styles/tokens.css`), not from the dictionary category, so the colour always matches the user's own classification.
 - The dictionary UI is a single reusable function, `renderDictPanel(host, { label, onAdd, onClose })`, mounted either in the page-level right **drawer** (`#drawer`, slides over a dim backdrop) or in a drawer inside the block editor (`#be-drawer`, kept inside the dialog so it stays interactive while the modal is open). `renderDictResults` takes an `add` handler, so the same search can add to the current group or to a specific block.
 
@@ -81,11 +91,11 @@ Adding tags never writes immediately: single `＋`, `整组加入` and `按分�
 
 ## Sidebar operations
 
-The sidebar is a real tree, not a name whitelist: `folderRows()` finds each **top-level root** and walks `parent` recursively, so a category created under `画师` (for example `画师/3d`) is always shown inside 画师 even though its name is not one of the seeded categories. The seeded display folders are 画师 / 画面与风格 / 主体与场景 / 其他; top-level groups outside those folders are rendered as their own root rows instead of being dumped into a `自定义分组` bucket. Rows can nest to any depth and use a `--row-depth` CSS variable for indentation; the `新建分类` menu defaults to `新建子分类（当前分组下）` and keeps `新建顶级分类（并列）` as the explicit alternative.
+The sidebar is a real tree with **data-driven directories**: `folderRows()` selects top-level roots by their `section` field and walks `parent` recursively, so a category created under `画师` (for example `画师/3d`) always stays inside 画师. Directories themselves are editable via the ⚙ button in the sidebar header (`openSectionsManager`): add, rename, reorder and delete. Renaming keeps the stable `key`; deleting a directory clears `section` on its groups so they become independent top-level rows (no data loss). Creating a top-level group asks for its 归属目录 via a dropdown (with a 「独立顶级」 option), and subgroups inherit their root's directory. `groupContextMenu` offers 更改归属目录 on top-level groups. Rows can nest to any depth with a `--row-depth` CSS variable.
 
 Group rows are draggable: dropping one group onto another re-parents it (its key becomes `target/label`), dropping on empty list space moves it to the top level, and dropping onto its own descendant is rejected. Every move pushes an undo entry.
 
-`groupContextMenu` adds the file-manager-style right-click menu: on a group row it offers 新建子分组 / 新建同级分组 / 重命名 / 移动到分组 / 删除分组 (plus 移到顶级 for nested groups); on the list background it offers 新建顶级分组. `createGroupUnder(parent)` and `renameGroup(old, new)` (which rewrites descendant keys, `parent`/`label`, combo items and the current selection) back these actions. The generic `formDialog` cancel button carries `formnovalidate`, so cancelling a required-field dialog closes it instead of triggering the browser's “请填写此字段” validation bubble; the OK button still validates.
+`groupContextMenu` adds the file-manager-style right-click menu: on a group row it offers 新建子分组 / 新建同级分组 / 重命名 / 更改归属目录 (top-level only) / 移动到分组 / 删除分组 (plus 移到顶级 for nested groups); on the list background it offers 新建顶级分组. `createGroupUnder(parent)` and `renameGroup(old, new)` (which rewrites descendant keys, `parent`/`label`, combo items and the current selection) back these actions. Dragging a group onto a directory title assigns it to that directory; dragging onto another group re-parents it. The generic `formDialog` cancel button carries `formnovalidate`, so cancelling a required-field dialog closes it instead of triggering the browser's “请填写此字段” validation bubble; the OK button still validates.
 
 ## PNG metadata import
 
@@ -101,7 +111,8 @@ Group rows are draggable: dropping one group onto another re-parents it (its key
 A second product module, deliberately separate from the prompt library.
 
 - Data: `data/generate/settings.json` (API key, default model, optional endpoint), `data/generate/history.json` (last 200 runs), `data/generate/images/*.png`. None of it touches the library files.
-- IPC: `gen:options`, `gen:settings`, `gen:save`, `gen:test`, `gen:run`, `gen:history`, `gen:delete`, `gen:open-folder`. The API key never crosses IPC after it is saved: `gen:settings` returns only `hasKey` and the last four characters.
+- IPC: `gen:options`, `gen:settings`, `gen:save`, `gen:test`, `gen:run`, `gen:history`, `gen:delete`, `gen:open-folder`, `gen:quote`, `gen:export-zip`, `gen:convert-index`, `gen:save-history`, `image:base64`. The API key never crosses IPC after it is saved: `gen:settings` returns only `hasKey`, account tails and the last four characters. Multiple accounts live in `settings.json#accounts` with an `activeId`; a legacy single `apiKey` is migrated to the first account on load. `gen:test` returns subscription info (Anlas/tier/expiry) and refreshes it on success. Outbound NAI requests use an injected fetcher backed by Electron `net.fetch` so system proxy/VPN is honored; manual proxy modes configure an isolated `session.fromPartition('nai-proxy')`, leaving other network features untouched.
+- Generation extras (vibe transfer / precise references / character captions / local Anlas estimate) live in `electron/lib/gen-extras.ts` and are applied after `nai-api.buildPayload`; the baseline payload function is untouched. `electron/lib/zip-writer.ts` provides store-only ZIP writing for history export.
 - `nai-api.cjs` builds the request body (V4.5/V4 use `params_version: 3` plus `v4_prompt` / `v4_negative_prompt`; V3 uses the flat body), posts to `/ai/generate-image`, and unpacks the returned ZIP with a minimal central-directory reader (`zlib.inflateRawSync` for deflate entries, stored entries copied as-is).
 - Each sample is written as `generate/images/<timestamp>_<n>.png`; the run is appended to history with its full parameter set, and `gen:history` returns records with `file://` URLs for the gallery.
 - The renderer has a `generate` view next to `library`, switched from the sidebar segmented control. `state.module` is persisted in localStorage; the combination panel is hidden while genering so the form and gallery get the full width.
@@ -189,3 +200,33 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 
 
 
+
+## React 版（`app_react/`）对应关系
+
+上面的描述仍然对 `app_electron/` 成立。React 版是等价实现，职责边界不变，只是渲染层从单文件 `renderer.js` 拆成页签 + 领域模块：
+
+| 旧位置 | React 版 |
+| --- | --- |
+| `renderer.js` 的 DOM/事件 | `src/components/*`（`library/`、`combo/`、`imports/`、`dict/`、`gen/`） |
+| 目录树、排序、`format()`、匹配、组合输出、块模型 | `src/lib/domain.ts`（纯函数，无 DOM） |
+| 词库状态与写盘顺序 | `src/store/library.tsx`（内存先改 → `groups:save` → snapshot 回填） |
+| 缩略图缓存 | `src/lib/thumbs.ts`（模块级 Map，按 `folder\npreferred` 缓存） |
+| 输入框右键菜单 | `src/components/ui/InputContextMenu.tsx`（`clipboard:read` 回写，不依赖 `execCommand`） |
+| 主进程 / preload / 小窗 | `electron/main.ts`、`preload.ts`、`quick-preload.ts`，与旧版逐通道一致（55/55） |
+
+布局差异（有意为之）：React 版是「五个页签」而非旧版的侧栏 + 组合栏 + 生图模块切换；组合栏改成独立页签，发送到生图通过按钮传递提示词。数据格式、IPC 契约、图片目录与回收站规则完全不变。
+
+## React 版（`app_react/`）对应关系
+
+上面的描述仍然对 `app_electron/` 成立。React 版是等价实现，职责边界不变，只是渲染层从单文件 `renderer.js` 拆成页签 + 领域模块：
+
+| 旧位置 | React 版 |
+| --- | --- |
+| `renderer.js` 的 DOM/事件 | `src/components/*`（`library/`、`combo/`、`imports/`、`dict/`、`gen/`） |
+| 目录树、排序、`format()`、匹配、组合输出、块模型 | `src/lib/domain.ts`（纯函数，无 DOM） |
+| 词库状态与写盘顺序 | `src/store/library.tsx`（内存先改 → `groups:save` → snapshot 回填） |
+| 缩略图缓存 | `src/lib/thumbs.ts`（模块级 Map，按 `folder\npreferred` 缓存） |
+| 输入框右键菜单 | `src/components/ui/InputContextMenu.tsx`（`clipboard:read` 回写，不依赖 `execCommand`） |
+| 主进程 / preload / 小窗 | `electron/main.ts`、`preload.ts`、`quick-preload.ts`，与旧版逐通道一致（55/55） |
+
+布局差异（有意为之）：React 版是「五个页签」而非旧版的侧栏 + 组合栏 + 生图模块切换；组合栏改成独立页签，发送到生图通过按钮传递提示词。数据格式、IPC 契约、图片目录与回收站规则完全不变。

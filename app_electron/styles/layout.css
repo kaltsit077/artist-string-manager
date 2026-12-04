@@ -5,7 +5,7 @@
 /* ===== 顶栏 ===== */
 .topbar{display:flex;align-items:center;gap:20px;height:52px;flex:0 0 52px;padding:0 14px 0 18px;background:var(--side);border-bottom:1px solid var(--border)}
 .brand{display:flex;align-items:center;gap:10px;min-width:0}
-.brand-mark{display:grid;place-items:center;width:28px;height:28px;border-radius:9px;background:linear-gradient(135deg,var(--accent),#5b4bd6);color:#04211e;font-size:13px;font-weight:800;letter-spacing:0}
+.brand-mark{display:grid;place-items:center;width:28px;height:28px;border-radius:7px;background:linear-gradient(135deg,#f0efec,#c9c7c1);color:#171717;font-size:13px;font-weight:800;letter-spacing:0}
 .brand-text{font-size:14px;font-weight:700;letter-spacing:.3px;white-space:nowrap}
 .module-tabs{display:flex;align-items:center;align-self:stretch;gap:2px}
 .module-tabs button{position:relative;height:100%;padding:0 14px;border:0;border-radius:0;background:transparent;color:var(--muted);font-size:13.5px}
@@ -35,6 +35,10 @@
 #preview{position:fixed;left:var(--x,0);top:var(--y,0);z-index:20;padding:3px;border-radius:5px;background:#293b49;pointer-events:none}
 #preview .preview-img{display:block;width:300px;height:300px;object-fit:contain;background:#0e1821}
 .tag-card.drag-over{outline:2px solid var(--accent);outline-offset:-2px}
+#group-title{cursor:pointer}
+#group-title:hover{color:var(--accent)}
+.tag-card.drag-source,.chip.drag-source{opacity:.5}
+.group-folder.drop-target{outline:2px dashed var(--accent);outline-offset:-2px}
 
 
 /* ===== 顶栏撤回 / 批量选择 / 组合分组标注 ===== */
@@ -51,10 +55,10 @@
 .combo-group::after{content:">";opacity:.6}
 
 /* ===== 侧栏可读性：分组用紫色系 ===== */
-.side-subtitle{color:#a99dd6}
-.group-folder{color:#b9afe0}
-.sidebar .group-item{color:#cfc8ee}
-.sidebar .group-item.top-item{color:#e8e3ff}
+.side-subtitle{color:var(--soft)}
+.group-folder{color:var(--soft)}
+.sidebar .group-item{color:var(--soft)}
+.sidebar .group-item.top-item{color:var(--text)}
 .sidebar .group-item.selected{color:#ffffff;background:var(--hover);box-shadow:inset 2px 0 0 var(--accent)}
 
 /* ===== 批量选择 ===== */
@@ -83,7 +87,7 @@
 /* ===== Danbooru 详情 ===== */
 .db-detail{display:flex;flex-direction:column;gap:10px;height:100%;min-height:0;overflow:auto;scrollbar-width:thin}
 .db-back{align-self:flex-start;padding:4px 10px;font-size:12px}
-.db-detail-img{display:grid;place-items:center;min-height:140px;background:#0a0f14;border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.db-detail-img{display:grid;place-items:center;min-height:140px;background:var(--input);border:1px solid var(--border);border-radius:8px;overflow:hidden}
 .db-large{max-width:100%;max-height:60vh;object-fit:contain}
 .db-detail-body{display:flex;flex-direction:column;gap:10px}
 .db-title{margin:0;font-size:15px}
@@ -107,3 +111,19 @@
 .mv-levels{display:grid;gap:10px}
 .mv-level{display:grid;gap:6px;color:var(--soft)}
 .mv-level select{width:100%}
+
+/* Monochrome, restrained finish */
+.tag-card{grid-template-columns:64px minmax(0,1fr) 112px;border-radius:9px;background:var(--card)}
+.card-primary-actions .card-fav{width:28px;min-width:28px;height:28px;padding:0}
+button,select,input,textarea,.combo-panel,.cards-viewport,.output-card,dialog,.drawer,.group-item,.chip,.pm-chip,.db-card,.db-group{border-radius:7px}
+.combo-panel{background:#171717}
+.cards-viewport{background:#181818}
+.tag-card:hover,.chip:hover,.combo-row:hover{border-color:#555}
+.module-tabs button.active::after{height:1px}
+.tag-card.drag-over,.sidebar .group-item.drop-target{outline-color:var(--accent);}
+.more-menu button.danger-item,.be-block-del:hover,.be-del:hover{color:var(--danger)}
+.thumb{background:#292929;border-radius:4px}
+.pi-note.dup,.pi-note.dupw,.pi-note.conflict,.ar-dup,.pi-excluded{color:var(--soft)}
+.chip-fav.faved{color:var(--accent)}
+
+@media(max-width:1300px){.tag-card{grid-template-columns:54px minmax(0,1fr) 102px}}

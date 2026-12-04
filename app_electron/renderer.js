@@ -1,22 +1,11 @@
 const api = window.artistApp;
 const $ = s => document.querySelector(s);
 const FOLDERS_KEY = 'artist-string-manager.sidebar.v1';
-const FOLDER_OF = {
-  '画师': '画师', '画师/2D': '画师', '画师/油画': '画师',
-  '画质': '画面与风格', '画风': '画面与风格', '肌肤与材质': '画面与风格', '光影': '画面与风格', '色彩': '画面与风格',
-  '人物与角色': '主体与场景', '动作与姿势': '主体与场景', '服装': '主体与场景', '表情': '主体与场景', '背景': '主体与场景', '构图与镜头': '主体与场景',
-  '其他': '其他'
-};
 // 「整串」是最高层结构：每次粘贴的完整提示词都作为一个整串记录留档，其它分类都是它解析出来的下游结果。
 const TOP_GROUPS = ['整合串'];
-const FOLDERS = [
-  { key: '画师', label: '画师' },
-  { key: '画面与风格', label: '画面与风格' },
-  { key: '主体与场景', label: '主体与场景' },
-  { key: '其他', label: '其他' }
-];
+const HISTORY_GROUP = '__combo_history__';
 const state = {
-  groups: {}, current: null, items: [], history: [], cards: [], filtered: [],
+  groups: {}, sections: [], current: null, items: [], history: [], cards: [], filtered: [],
   thumbs: new Map(), toastTimer: null, listCollapsed: false, folders: new Set(),
   hoveredThumb: null, lastPointer: null, virtualKey: null, comboDragFrom: null,
   dict: { loaded: false, count: 0, source: '', fileName: '', importedAt: '' },
@@ -24,7 +13,8 @@ const state = {
   layout: { side: 230, combo: 420, comboCollapsed: true },
   module: 'library',
   gen: { settings: null, options: null, history: [], busy: false },
-  selecting: false, selected: new Set(), undo: [], groupDragFrom: null, usesTimer: null
+  selecting: false, selected: new Set(), undo: [], groupDragFrom: null, tagDragFrom: null, usesTimer: null,
+  lastRetranslate: null
 };
 const SORT_MODES = ['asc', 'desc', 'uses', 'fav'];
 const SORT_ALIAS = { manual: 'asc', name_asc: 'asc', name_desc: 'desc', weight_asc: 'asc', weight_desc: 'desc', shuffle: 'asc' };
@@ -56,9 +46,12 @@ function dictStatusText() {
 }
 
 // 有前后缀的分类（画师串）按 权重+前缀+词条+后缀 输出；其余分类输出合法 NAI 权重语法 0.8::词条::，负数权重同样保留。
+// 画师词条只存名字本身：分组前缀没带 artist: 时统一补上，避免复制出去缺前缀。
 function format(group, tag) {
   const g = state.groups[group] || {};
-  const p = (g.prefix || '').replaceAll('：', ':'), s = (g.suffix || '').replaceAll('：', ':'), w = num(tag.weight), text = tag.text || '';
+  const p = (g.prefix || '').replaceAll('：', ':'), s = (g.suffix || '').replaceAll('：', ':'), w = num(tag.weight);
+  let text = tag.text || '';
+  if (isArtistGroup(group) && !/artist/i.test(p) && !/^\s*artist\s*[:：]/i.test(text)) text = `artist:${text}`;
   if (p || s) return `${w}${p}${text}${s}`;
   return Number(tag.weight ?? 1) === 1 ? text : `${w}::${text}::`;
 }
@@ -223,38 +216,53 @@ function topLevelGroups() {
     return !group.parent || !state.groups[group.parent];
   });
 }
-function extraFolders() {
-  return topLevelGroups().filter(name => !FOLDER_OF[name]).map(name => ({ key: name, label: groupLabel(name) }));
+// 目录是可自定义实体（state.sections）。分组归属存在 group.section，不再靠名字猜。
+function sectionLabel(key) { return state.sections.find(s => s.key === key)?.label || key || '未归档'; }
+// 沿 parent 链找到顶级根，返回其归属目录 key（子分组的归属跟着根走）。
+function rootSectionOf(name) {
+  let current = name, guard = 0;
+  while (state.groups[current]?.parent && guard++ < 30) current = state.groups[current].parent;
+  return state.groups[current]?.section || '';
 }
-function displayFolders() { return [...FOLDERS, ...extraFolders()]; }
+// 完整分组路径，如「画师 / 2D」，用于搜索结果显示词条到底在哪。
+function groupFullPath(name) {
+  const parts = [];
+  let current = name, guard = 0;
+  while (current && state.groups[current] && guard++ < 30) { parts.unshift(groupLabel(current)); current = state.groups[current].parent; }
+  const section = rootSectionOf(name);
+  if (section) parts.unshift(sectionLabel(section));
+  return parts.join(' / ') || groupLabel(name);
+}
+// 没有归属的顶级分组：作为独立根行显示在目录之后，不再塞进任何一个目录。
+function unsectionedGroups() {
+  return topLevelGroups().filter(name => !state.groups[name]?.section || !state.sections.some(s => s.key === state.groups[name].section));
+}
 function groupRow(name, depth = 0) {
   const children = Object.keys(state.groups)
     .filter(key => state.groups[key]?.parent === name && key !== name)
     .map(key => groupRow(key, depth + 1));
   return { name, label: groupLabel(name), count: groupTotal(name), children, depth };
 }
-// 目录行不再靠名字白名单：先找顶层根，再按 parent 递归。
-// 这样在「画师」下新建的 3d 一定会挂在画师里，而不是掉进「自定义分组」。
-function folderRows(folderKey) {
-  const fixed = FOLDERS.some(folder => folder.key === folderKey);
-  if (!fixed) {
-    const group = state.groups[folderKey];
-    return group && !group.parent ? [groupRow(folderKey)] : [];
-  }
-  const roots = topLevelGroups().filter(name => FOLDER_OF[name] === folderKey);
+const UNSECTIONED_KEY = '__unsectioned__';
+// 目录行按 group.section 过滤顶级根，再按 parent 递归展开子级。
+// 这样分组归属是数据、可随时改，新建分组选了目录就一定进去，不需要动代码。
+function folderRows(sectionKey) {
+  const roots = sectionKey === UNSECTIONED_KEY
+    ? unsectionedGroups()
+    : state.sections.some(s => s.key === sectionKey)
+      ? topLevelGroups().filter(name => state.groups[name]?.section === sectionKey)
+      : [];
+  if (sectionKey !== UNSECTIONED_KEY && !state.sections.some(s => s.key === sectionKey)) return [];
   const rows = [];
   for (const name of roots) {
     const children = Object.keys(state.groups).filter(key => state.groups[key]?.parent === name && key !== name);
-    // 目录同名分类（画师）和「其他」直接展开子分类，不再多一层同名行。
-    if (children.length && (name === folderKey || name === '其他')) {
-      rows.push(...children.map(key => groupRow(key)));
-    } else {
-      rows.push(groupRow(name));
-    }
+    // 与目录同名的分类直接展开子分类，不再多一层同名行（如「画师」目录下直接列 2D/油画）。
+    if (children.length && name === sectionKey) rows.push(...children.map(key => groupRow(key)));
+    else rows.push(groupRow(name));
   }
   return rows;
 }
-function folderCount(folderKey) { return folderRows(folderKey).reduce((n, row) => n + row.count, 0); }
+function folderCount(sectionKey) { return folderRows(sectionKey).reduce((n, row) => n + row.count, 0); }
 
 function isDescendantGroup(name, ancestor) {
   let current = state.groups[name], guard = 0;
@@ -329,6 +337,13 @@ function bindGroupDrag(element, name) {
     document.querySelectorAll('.drop-target').forEach(node => node.classList.remove('drop-target'));
   };
   element.ondragover = event => {
+    if (state.tagDragFrom) {
+      if (state.tagDragFrom.group === name) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      element.classList.add('drop-target');
+      return;
+    }
     if (!state.groupDragFrom || state.groupDragFrom === name) return;
     if (isDescendantGroup(name, state.groupDragFrom)) return;
     event.preventDefault();
@@ -339,6 +354,12 @@ function bindGroupDrag(element, name) {
     event.preventDefault();
     event.stopPropagation();
     element.classList.remove('drop-target');
+    if (state.tagDragFrom) {
+      const source = state.tagDragFrom;
+      state.tagDragFrom = null;
+      if (source.group !== name) await moveEntriesToGroup([{ group: source.group, tag: source.tag }], name);
+      return;
+    }
     await moveGroupTo(state.groupDragFrom, name);
   };
 }
@@ -396,44 +417,54 @@ function refreshGroups() {
     };
     const addFolder = (key, label) => {
       const rows = folderRows(key);
-      if (!rows.length) return;
       const open = state.folders.has(`folder:${key}`);
       const folder = document.createElement('button');
       folder.className = `group-folder ${open ? 'open' : ''}`;
       folder.innerHTML = `<span class="arrow">${open ? '▾' : '▸'}</span><span class="folder-label">${esc(label)}</span><span class="folder-count">${folderCount(key)}</span>`;
       folder.onclick = () => { const id = `folder:${key}`; if (state.folders.has(id)) state.folders.delete(id); else state.folders.add(id); saveSidebarState(); refreshGroups(); };
       folder.oncontextmenu = event => groupContextMenu(event, state.groups[key] ? key : null);
-      // 「画师 / 其他」这种目录本身就是真实分组：允许把别的分组拖到目录标题上，变成它的子分类。
-      if (state.groups[key]) {
-        folder.title = `拖动分组到这里，变成「${label}」的子分类`;
-        folder.ondragover = event => {
-          if (!state.groupDragFrom || state.groupDragFrom === key || isDescendantGroup(key, state.groupDragFrom)) return;
-          event.preventDefault();
-          folder.classList.add('drop-target');
-        };
-        folder.ondragleave = () => folder.classList.remove('drop-target');
-        folder.ondrop = async event => {
-          if (!state.groupDragFrom) return;
-          event.preventDefault();
-          event.stopPropagation();
-          folder.classList.remove('drop-target');
-          await moveGroupTo(state.groupDragFrom, key);
-        };
-      }
+      // 目录是实体：把分组拖到目录标题上归入该目录；词条拖到同名分组上则移进去。
+      folder.title = `拖动分组到这里，归入「${label}」目录`;
+      folder.ondragover = event => {
+        if (state.tagDragFrom) {
+          if (!state.groups[key] || state.tagDragFrom.group === key) return;
+          event.preventDefault(); event.dataTransfer.dropEffect = 'move'; folder.classList.add('drop-target');
+          return;
+        }
+        if (!state.groupDragFrom || state.groups[state.groupDragFrom]?.parent) return;
+        if (state.groups[state.groupDragFrom]?.section === key) return;
+        event.preventDefault(); event.dataTransfer.dropEffect = 'move'; folder.classList.add('drop-target');
+      };
+      folder.ondragleave = () => folder.classList.remove('drop-target');
+      folder.ondrop = async event => {
+        folder.classList.remove('drop-target');
+        if (state.tagDragFrom) {
+          event.preventDefault(); event.stopPropagation();
+          const source = state.tagDragFrom;
+          state.tagDragFrom = null;
+          if (state.groups[key] && source.group !== key) await moveEntriesToGroup([{ group: source.group, tag: source.tag }], key);
+          return;
+        }
+        if (!state.groupDragFrom) return;
+        event.preventDefault(); event.stopPropagation();
+        const name = state.groupDragFrom;
+        state.groupDragFrom = null;
+        await assignGroupToSection(name, key);
+      };
       nav.append(folder);
       if (!open) return;
       for (const row of rows) addGroupRow(row);
     };
-    for (const folder of FOLDERS) addFolder(folder.key, folder.label);
-    // 用户自己建的顶级分类不再塞进「自定义分组」，直接在列表底部按真实层级显示。
-    for (const extra of extraFolders()) addGroupRow(groupRow(extra.key));
+    for (const section of state.sections) addFolder(section.key, section.label);
+    // 没有归属的顶级分组按真实层级平铺在列表底部，不再塞进任何目录。
+    for (const name of unsectionedGroups()) addGroupRow(groupRow(name));
   }
   const g = currentGroup();
   $('#group-title').textContent = state.current ? groupLabel(state.current) : '还没有分组';
   if (!g) $('#group-subtitle').textContent = '点击左下角「新建分类」开始';
   else if (state.current === '整合串') $('#group-subtitle').textContent = '最高层：每次粘贴的完整原文都留档在这里；点卡片「块视图」可按分类调块、调权重、再复制或存档。';
   else if (currentHasChildren()) $('#group-subtitle').textContent = `父分类：聚合显示子分类词条（共 ${groupTotal(state.current)} 条）；新增词条请先选择子分类`;
-  else if (!g.parent && !FOLDER_OF[state.current]) $('#group-subtitle').textContent = `顶级分类：拖动左侧名称到「画师」等目录上可变成子分类。前缀 "${g.prefix || ''}"    后缀 "${g.suffix || ''}"`;
+  else if (!g.parent && !g.section) $('#group-subtitle').textContent = `独立顶级分类：右键可「更改归属目录」，或拖到目录标题上归入。前缀 "${g.prefix || ''}"    后缀 "${g.suffix || ''}"`;
   else $('#group-subtitle').textContent = `前缀 "${g.prefix || ''}"    后缀 "${g.suffix || ''}"    输出示例：1.0${g.prefix || ''}画师串${g.suffix || ''}`;
   $('#sort').value = normalizeSort(g?.sort_mode);
   const aggregate = currentHasChildren();
@@ -477,14 +508,22 @@ function renderCards(force = false) {
   const q = $('#search').value.trim().toLocaleLowerCase();
   const favOnly = currentSortMode() === 'fav';
   const sections = q
-    ? Object.entries(state.groups).map(([group, data]) => ({ group, items: (data.tags || []).filter(tag => matches(tag, q) && (!favOnly || tag.favorite)).map(tag => ({ group, tag })) })).filter(section => section.items.length)
+    ? [
+        ...Object.entries(state.groups).map(([group, data]) => ({ group, items: (data.tags || []).filter(tag => matches(tag, q) && (!favOnly || tag.favorite)).map(tag => ({ group, tag })) })).filter(section => section.items.length),
+        // 统一搜索：保存的组合记录（整串留档本身是普通词条，已在上面覆盖）。
+        ...(state.history?.length ? [{ group: HISTORY_GROUP, items: state.history.filter(h => {
+          const hay = `${h.title || ''} ${h.text || ''} ${h.created || ''}`.toLocaleLowerCase();
+          return hay.includes(q);
+        }).map(h => ({ group: HISTORY_GROUP, history: h })) }] : []).filter(section => section.items.length)
+      ]
     : [{ group: state.current, items: state.current ? sortCards(currentItems()) : [] }];
   const total = sections.reduce((n, s) => n + s.items.length, 0);
-  state.filtered = sections.flatMap(s => s.items);
+  state.filtered = sections.flatMap(s => s.items).filter(item => item.tag);
   $('#count').textContent = q ? `${total} 条 · 全部分组` : `${total} 条`;
   const rows = [];
   for (const section of sections) {
-    const mode = groupLayout(section.group), metrics = rowMetrics(mode);
+    const isHistory = section.group === HISTORY_GROUP;
+    const mode = isHistory ? 'history' : groupLayout(section.group), metrics = isHistory ? { cols: 1, height: 84 } : rowMetrics(mode);
     if (q) rows.push({ type: 'heading', group: section.group, count: section.items.length, height: 32 });
     for (let i = 0; i < section.items.length; i += metrics.cols) rows.push({ type: mode, items: section.items.slice(i, i + metrics.cols), height: metrics.height, cols: metrics.cols });
   }
@@ -507,9 +546,14 @@ function renderCards(force = false) {
   for (let row = start; row < end; row++) {
     const entry = rows[row], top = offsets[row] + 10;
     if (entry.type === 'heading') {
-      const heading = document.createElement('div');
+      const heading = document.createElement(entry.group === HISTORY_GROUP || !state.groups[entry.group] ? 'div' : 'button');
       heading.className = 'group-heading'; heading.style.setProperty('--top', `${top}px`);
-      heading.textContent = `${groupLabel(entry.group)}（${entry.count}）`;
+      const isHistory = entry.group === HISTORY_GROUP;
+      heading.textContent = `${isHistory ? '组合记录' : (q ? groupFullPath(entry.group) : groupLabel(entry.group))}（${entry.count}）${!isHistory && q && state.groups[entry.group] ? '  ↗' : ''}`;
+      if (heading.tagName === 'BUTTON') {
+        heading.title = '点击跳转到该分组';
+        heading.onclick = () => { $('#search').value = ''; selectGroup(entry.group); };
+      }
       grid.append(heading); continue;
     }
     const line = document.createElement('div');
@@ -517,9 +561,22 @@ function renderCards(force = false) {
     line.style.setProperty('--top', `${top}px`);
     line.style.setProperty('--row-h', `${entry.height - 8}px`);
     line.style.setProperty('--cols', String(entry.cols));
-    for (const item of entry.items) line.append(entry.type === 'compact' ? makeChip(item) : makeCard(item));
+    for (const item of entry.items) line.append(entry.type === 'history' ? makeHistoryCard(item.history) : entry.type === 'compact' ? makeChip(item) : makeCard(item));
     grid.append(line);
   }
+}
+// 统一搜索里的「组合记录」卡片：点击载入到右侧组合输出框，并提示如何复制/应用。
+function makeHistoryCard(record) {
+  const el = document.createElement('article');
+  el.className = 'tag-card history-card';
+  const preview = String(record.text || '').replace(/\s+/g, ' ').slice(0, 120);
+  el.innerHTML = `<div class="tag-name">${esc(record.title || '组合记录')}</div><div class="tags"><span class="pill">${esc(record.created || '')}</span></div><div class="tag-meta" title="${esc(record.text || '')}">${esc(preview)}</div>`;
+  el.onclick = () => {
+    $('#output').value = record.text || '';
+    $('#selected-count').textContent = '已载入搜索到的组合记录';
+    announce('已载入组合记录到右侧输出框，可复制或应用到生图');
+  };
+  return el;
 }
 function makeCard({ group, tag }) {
   const card = document.createElement('article'); card.className = `tag-card ${catClass(group)}`;
@@ -528,11 +585,25 @@ function makeCard({ group, tag }) {
   // 没有图片的卡片给一个分类色的首字占位，避免 Chrome 的「碎图」图标。
   const thumb = document.createElement(tag.folder ? 'img' : 'div');
   thumb.className = tag.folder ? 'thumb' : 'thumb thumb-empty';
-  if (tag.folder) { thumb.alt = ''; thumb.src = ''; }
+  if (tag.folder) { thumb.alt = ''; thumb.src = ''; thumb.draggable = false; }
   else thumb.textContent = group === '整合串' ? '整' : String(name || '?').trim().slice(0, 1).toUpperCase();
   thumb.title = tag.folder ? '点击选择并设置预览图；右键菜单可打开图片文件夹' : '点击导入图片';
   thumb.onpointerenter = e => { state.hoveredThumb = thumb; if (thumb.dataset.previewSrc) showPreview(thumb.dataset.previewSrc, e, thumb); else if (tag.folder) firstImageCached(tag.folder, tag.preview_file).then(src => { if (src && state.hoveredThumb === thumb && thumb.isConnected) showPreview(src, state.lastPointer || e, thumb); }); };
   thumb.onpointerleave = () => { if (state.hoveredThumb === thumb) hidePreview(); };
+  thumb.oncontextmenu = e => {
+    e.preventDefault(); e.stopPropagation();
+    if (tag.folder) api.openFolder(tag.folder).then(result => { if (result) announce(`已打开图片文件夹：${tag.folder}`); else announce('无法打开图片文件夹'); }).catch(error => announce(`打开图片文件夹失败：${error.message}`));
+    else announce('该词条还没有图片文件夹');
+  };
+  thumb.onerror = () => {
+    if (!tag.folder || thumb.dataset.retriedImage === '1') return;
+    thumb.dataset.retriedImage = '1';
+    clearThumbCache(tag.folder);
+    firstImageCached(tag.folder).then(src => {
+      if (src && thumb.isConnected) { thumb.dataset.previewSrc = src; thumb.src = src; }
+      else { thumb.className = 'thumb thumb-empty'; thumb.alt = ''; thumb.src = ''; thumb.textContent = String(name || '?').trim().slice(0, 1).toUpperCase(); }
+    });
+  };
   thumb.onclick = async () => {
     if (!tag.folder) return importImagesForTag(group, tag);
     const files = await api.pickImages(true);
@@ -569,16 +640,20 @@ function makeCard({ group, tag }) {
   const actions = document.createElement('div'); actions.className = 'card-actions';
   const add = document.createElement('button'); add.className = 'primary'; add.textContent = '＋ 组合'; add.onclick = () => addCombo(group, tag);
   const more = document.createElement('button'); more.textContent = '更多…'; more.onclick = e => tagMenu(group, tag, e.currentTarget);
+  const primaryActions = document.createElement('div'); primaryActions.className = 'card-primary-actions';
+  primaryActions.append(add);
   if (group === '整合串') {
     const view = document.createElement('button'); view.textContent = '块视图'; view.onclick = () => openBlockEditor(group, tag);
-    actions.append(add, view, more);
-  } else actions.append(add, more);
+    actions.append(primaryActions, view, more);
+  } else actions.append(primaryActions, more);
   const fav = document.createElement('button');
   fav.type = 'button'; fav.className = `card-fav${tag.favorite ? ' faved' : ''}`;
   fav.textContent = tag.favorite ? '★' : '☆';
   fav.title = tag.favorite ? '取消收藏（我的偏好）' : '收藏（我的偏好）';
   fav.onclick = e => { e.stopPropagation(); toggleFavorite(group, tag); };
-  card.append(thumb, content, actions, fav);
+  primaryActions.append(fav);
+  card.append(thumb, content, actions);
+  bindTagDrag(card, group, tag);
   if (tag.folder) firstImageCached(tag.folder, tag.preview_file).then(p => { if (p && thumb.isConnected) { thumb.src = p; thumb.dataset.previewSrc = p; if (state.hoveredThumb === thumb) showPreview(p, state.lastPointer || { clientX: thumb.getBoundingClientRect().left, clientY: thumb.getBoundingClientRect().top }, thumb); } });
   return card;
 }
@@ -595,6 +670,7 @@ function makeChip({ group, tag }) {
   chip.querySelector('.chip-fav').onclick = e => { e.stopPropagation(); toggleFavorite(group, tag); };
   chip.querySelector('.chip-add').onclick = e => { e.stopPropagation(); addCombo(group, tag); };
   chip.querySelector('.chip-more').onclick = e => { e.stopPropagation(); tagMenu(group, tag, e.currentTarget); };
+  bindTagDrag(chip, group, tag);
   if (state.selecting) {
     chip.classList.add('selecting');
     const pick = document.createElement('label'); pick.className = 'pick';
@@ -668,7 +744,10 @@ async function renameGroup(oldName, newName) {
 }
 async function editGroup(name = null) {
   const g = name ? state.groups[name] : { prefix: '', suffix: '' };
-  const result = await formDialog(name ? '编辑分组' : '新建分组', [{ name: 'name', label: '分组名称', required: true }, { name: 'prefix', label: '固定前缀（拼在权重之后）' }, { name: 'suffix', label: '固定后缀' }], { name: name || '', ...g });
+  const isTop = name ? !g.parent && name !== '整合串' : true;
+  const fields = [{ name: 'name', label: '分组名称', required: true }, { name: 'prefix', label: '固定前缀（拼在权重之后）' }, { name: 'suffix', label: '固定后缀' }];
+  if (isTop) fields.push({ name: 'section', label: '归属目录', type: 'select', options: sectionOptions() });
+  const result = await formDialog(name ? '编辑分组' : '新建分组', fields, { name: name || '', section: g.section || '', ...g });
   if (!result) return;
   const n = result.name.trim();
   if (!n) return announce('分组名称不能为空');
@@ -676,30 +755,115 @@ async function editGroup(name = null) {
   else if (!name && state.groups[n]) return announce('分组名重复');
   state.groups[n] ??= { tags: [], sort_mode: 'asc', dir: '' };
   Object.assign(state.groups[n], { prefix: result.prefix, suffix: result.suffix });
+  if (isTop) {
+    const next = result.section && state.sections.some(s => s.key === result.section) ? result.section : '';
+    if (next) state.groups[n].section = next; else delete state.groups[n].section;
+  }
   if (!state.current) state.current = n;
   await persist();
 }
 // 新建后把父级目录展开，否则收起状态下看不到刚建的分组。
 function expandGroupPath(key) {
   const chain = key.split('/');
-  if (FOLDERS.some(folder => folder.key === chain[0])) state.folders.add(`folder:${chain[0]}`);
+  const rootSection = state.groups[chain[0]]?.section;
+  if (rootSection && state.sections.some(s => s.key === rootSection)) state.folders.add(`folder:${rootSection}`);
   for (let i = 1; i < chain.length - 1; i++) state.folders.add(`group:${chain.slice(0, i + 1).join('/')}`);
   saveSidebarState();
 }
+// 归属目录的下拉项：额外加一项「独立顶级」，让新分组不再默认堆进某个目录。
+function sectionOptions() { return [...state.sections.map(s => [s.key, s.label]), ['', '独立顶级（不归入目录）']]; }
+// 目录管理：改名只动 label（key 稳定），删除后其下分组变独立顶级，数据不丢。
+async function openSectionsManager() {
+  const dlg = $('#modal');
+  dlg.onclose = null;
+  const draft = state.sections.map(s => ({ ...s }));
+  const render = () => {
+    dlg.innerHTML = `<div class="form"><h2>管理目录</h2><p class="pi-hint">改名不影响归入的分组；删除目录后，组内分组会变成「独立顶级」，不会丢数据。</p><div class="section-rows">${draft.map((s, i) => `<div class="section-row" data-i="${i}"><input class="section-label" value="${esc(s.label)}" maxlength="40" aria-label="目录名称"><button type="button" class="section-up icon-button" title="上移" ${i === 0 ? 'disabled' : ''}>↑</button><button type="button" class="section-down icon-button" title="下移" ${i === draft.length - 1 ? 'disabled' : ''}>↓</button><button type="button" class="section-del icon-button danger" title="删除目录">×</button></div>`).join('')}</div><div class="form-buttons"><button type="button" class="section-add">＋ 新增目录</button><span class="grow"></span><button type="button" class="section-cancel">取消</button><button type="button" class="section-save primary">保存</button></div></div>`;
+    const rows = dlg.querySelector('.section-rows');
+    [...rows.querySelectorAll('.section-row')].forEach(row => {
+      const i = Number(row.dataset.i);
+      row.querySelector('.section-label').oninput = e => { draft[i].label = e.target.value; };
+      row.querySelector('.section-up').onclick = () => { if (i > 0) { [draft[i - 1], draft[i]] = [draft[i], draft[i - 1]]; render(); } };
+      row.querySelector('.section-down').onclick = () => { if (i < draft.length - 1) { [draft[i + 1], draft[i]] = [draft[i], draft[i + 1]]; render(); } };
+      row.querySelector('.section-del').onclick = () => { draft.splice(i, 1); render(); };
+    });
+    dlg.querySelector('.section-add').onclick = () => { draft.push({ key: newSectionKey(), label: '新目录' }); render(); };
+    dlg.querySelector('.section-cancel').onclick = () => dlg.close();
+    dlg.querySelector('.section-save').onclick = save;
+  };
+  const newSectionKey = () => {
+    let n = draft.length + 1, key;
+    do { key = `section_${n++}`; } while (draft.some(s => s.key === key));
+    return key;
+  };
+  const save = async () => {
+    const clean = [];
+    const seen = new Set();
+    for (const s of draft) {
+      const label = String(s.label || '').trim();
+      if (!label || seen.has(label)) continue;
+      seen.add(label);
+      clean.push({ key: s.key, label });
+    }
+    if (!clean.length) return announce('至少保留一个目录');
+    const removed = state.sections.filter(s => !clean.some(c => c.key === s.key)).map(s => s.key);
+    const snap = await api.saveSections(clean);
+    state.sections = snap.sections || clean;
+    if (removed.length) {
+      for (const group of Object.values(state.groups)) if (removed.includes(group.section)) delete group.section;
+      await persist();
+    }
+    dlg.close();
+    refreshGroups();
+    announce(`已保存 ${state.sections.length} 个目录${removed.length ? `，删除 ${removed.length} 个目录` : ''}`);
+  };
+  dlg.returnValue = '';
+  render();
+  dlg.showModal();
+}
 async function createGroupUnder(parent) {
   if (parent && !state.groups[parent]) return announce('父分组不存在');
-  const out = await formDialog(parent ? `在「${groupLabel(parent)}」下新建子分类` : '新建顶级分组', [{ name: 'name', label: parent ? '子分类名称' : '分组名称', required: true }], { name: '' });
+  const parentSection = parent ? rootSectionOf(parent) : '';
+  const fields = [{ name: 'name', label: parent ? '子分类名称' : '分组名称', required: true }];
+  // 只有顶级分组需要选归属；子分组自动跟随根所属的目录。
+  if (!parent) fields.push({ name: 'section', label: '归属目录', type: 'select', options: sectionOptions() });
+  const initial = { name: '' };
+  if (!parent) initial.section = parentSection || (state.sections[0]?.key ?? '');
+  const out = await formDialog(parent ? `在「${groupLabel(parent)}」下新建子分类` : '新建顶级分组', fields, initial);
   if (!out) return;
-  const label = out.name.trim();
+  const label = String(out.name || '').trim();
   if (!label) return announce('分类名称不能为空');
   const key = parent ? `${parent}/${label}` : label;
   if (state.groups[key]) return announce('该分类已存在');
   const group = { prefix: '', suffix: '', sort_mode: 'asc', dir: '', tags: [] };
   if (parent) { group.parent = parent; group.label = label; }
+  else if (out.section && state.sections.some(s => s.key === out.section)) group.section = out.section;
   state.groups[key] = group;
   state.current = key;
   expandGroupPath(key);
   await persist();
+  if (!parent) announce(`已新建「${label}」到${group.section ? `「${sectionLabel(group.section)}」` : '独立顶级'}`);
+}
+async function changeSectionDialog(name) {
+  const group = state.groups[name];
+  if (!group || group.parent) return;
+  const out = await formDialog(`「${groupLabel(name)}」的归属目录`, [{ name: 'section', label: '归属目录', type: 'select', options: sectionOptions() }], { section: group.section || '' });
+  if (!out) return;
+  const next = out.section && state.sections.some(s => s.key === out.section) ? out.section : '';
+  if (next === (group.section || '')) return;
+  if (next) group.section = next; else delete group.section;
+  await persist();
+  expandGroupPath(name);
+  announce(next ? `已归入「${sectionLabel(next)}」` : '已改为独立顶级分组');
+}
+async function assignGroupToSection(name, sectionKey) {
+  const group = state.groups[name];
+  if (!group || group.parent || !state.sections.some(s => s.key === sectionKey)) return;
+  if (group.section === sectionKey) return;
+  group.section = sectionKey;
+  await persist();
+  expandGroupPath(name);
+  announce(`已把「${groupLabel(name)}」归入「${sectionLabel(sectionKey)}」`);
 }
 async function createSubgroup() {
   if (!state.current) return announce('请先选择一个父分类');
@@ -896,6 +1060,23 @@ async function suggestedTranslation(group, tag) {
   if (!tag?.text) return '';
   try { const result = await api.translate(tag.text, group); return result?.zh && result.zh !== tag.text ? result.zh : ''; } catch { return ''; }
 }
+async function localTranslation(group, tag) {
+  if (!tag?.text || isArtistGroup(group)) return '';
+  const result = await api.translate(tag.text, group).catch(() => null);
+  const zh = String(result?.zh || '').trim();
+  if (!zh || zh === tag.text || /^英:\s*/.test(zh) || /^画师:\s*/.test(zh)) return '';
+  return zh;
+}
+async function translateTagNote(group, tag) {
+  if (String(tag?.note || '').trim()) return 'exists';
+  const local = await localTranslation(group, tag);
+  if (local) { tag.note = local; await persist(); return 'local'; }
+  const status = await api.translationStatus();
+  if (!status.configured) { await openTranslationSettings(); return 'settings'; }
+  const [google] = await api.translateGoogle([tag.text]);
+  if (!google || google === tag.text) return 'missing';
+  tag.note = google; await persist(); return 'google';
+}
 async function openTranslationSettings() {
   const status = await api.translationStatus();
   const dlg = $('#translation-modal');
@@ -960,7 +1141,7 @@ async function batchAdd() {
 }
 function closeMoreMenu() { document.querySelector('.more-menu')?.remove(); if (state.moreMenuOutside) document.removeEventListener('pointerdown', state.moreMenuOutside); if (state.moreMenuKey) document.removeEventListener('keydown', state.moreMenuKey); state.moreMenuOutside = null; state.moreMenuKey = null; }
 // 新增入口收成一个菜单：新增记录 / 批量添加，工具栏少占一格。
-function openPopover(anchor, items, point = null) {
+function openPopover(anchor, items, point = null, host = null) {
   if (anchor && anchor.disabled) return;
   closeMoreMenu();
   const menu = document.createElement('div'); menu.className = 'more-menu'; menu.setAttribute('role', 'menu');
@@ -972,7 +1153,7 @@ function openPopover(anchor, items, point = null) {
     button.onclick = () => { closeMoreMenu(); action(); };
     menu.append(button);
   }
-  document.body.append(menu);
+  (host || document.body).append(menu);
   const rect = anchor?.getBoundingClientRect?.() || { left: 0, top: 0, right: 0, bottom: 0 };
   const width = menu.offsetWidth, height = menu.offsetHeight;
   const rawX = point ? point.x : rect.right - width;
@@ -982,6 +1163,41 @@ function openPopover(anchor, items, point = null) {
   state.moreMenuOutside = e => { if (!menu.contains(e.target) && !(anchor && !point && anchor.contains(e.target))) closeMoreMenu(); };
   state.moreMenuKey = e => { if (e.key === 'Escape') { closeMoreMenu(); if (anchor && anchor.focus) anchor.focus(); } };
   setTimeout(() => { document.addEventListener('pointerdown', state.moreMenuOutside); document.addEventListener('keydown', state.moreMenuKey); }, 0);
+}
+// 输入框右键菜单：不依赖 Electron 原生菜单（部分环境右键不出现编辑项），
+// 统一提供撤销/剪切/复制/粘贴/全选，剪贴板走 preload 暴露的窄 API。
+function textEditMenuItems(el) {
+  const value = String(el.value ?? '');
+  const start = Number.isInteger(el.selectionStart) ? el.selectionStart : value.length;
+  const end = Number.isInteger(el.selectionEnd) ? el.selectionEnd : value.length;
+  const hasSelection = end > start;
+  const readOnly = Boolean(el.readOnly || el.disabled);
+  const replaceRange = (text, from, to) => {
+    el.value = value.slice(0, from) + text + value.slice(to);
+    const caret = from + text.length;
+    if (typeof el.setSelectionRange === 'function') { try { el.setSelectionRange(caret, caret); } catch {} }
+    if (typeof el.dispatchEvent === 'function' && typeof Event === 'function') el.dispatchEvent(new Event('input', { bubbles: true }));
+    if (typeof el.focus === 'function') el.focus();
+  };
+  const copyText = () => { const text = hasSelection ? value.slice(start, end) : value; api.copy(text); return text; };
+  return [
+    ['撤销', () => { if (typeof el.focus === 'function') el.focus(); try { document.execCommand('undo'); } catch {} }, readOnly],
+    ['剪切', () => { const text = copyText(); if (!readOnly) replaceRange('', hasSelection ? start : 0, hasSelection ? end : value.length); }, readOnly],
+    ['复制', copyText, false],
+    ['粘贴', async () => { if (readOnly) return; const text = String(await api.readClipboard() || ''); if (text) replaceRange(text, start, end); }, readOnly],
+    ['全选', () => { if (typeof el.focus === 'function') el.focus(); if (typeof el.select === 'function') el.select(); }, !value]
+  ];
+}
+function installInputContextMenu() {
+  document.addEventListener('contextmenu', event => {
+    const el = event.target;
+    if (!el || (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA')) return;
+    if (['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color'].includes(el.type)) return;
+    event.preventDefault(); event.stopPropagation();
+    // 弹窗(<dialog>)处于 top layer、抽屉层级也高于普通菜单：菜单必须挂到同一容器才不会被遮挡。
+    const host = el.closest?.('dialog[open]') || el.closest?.('#drawer:not([hidden])') || document.body;
+    openPopover(null, textEditMenuItems(el), { x: event.clientX, y: event.clientY }, host);
+  }, true);
 }
 // 侧栏右键菜单：分组上可直接新建子分组/同级分组、改名、移动、删除；空白处新建顶级分组。
 function groupContextMenu(event, name) {
@@ -994,6 +1210,8 @@ function groupContextMenu(event, name) {
     const parent = group.parent;
     items.push([parent ? `新建同级分组（在「${groupLabel(parent)}」下）…` : '新建顶级分组…', () => createGroupUnder(parent || null)]);
     items.push(['重命名分组…', () => editGroup(name)]);
+    if (!String(name).startsWith('画师') && name !== '整合串') items.push(['批量修正译名…', () => retranslateGroupNotes(name)]);
+    if (!parent && name !== '整合串') items.push(['更改归属目录…', () => changeSectionDialog(name)]);
     items.push(['移动到分组…', () => moveGroupDialog(name)]);
     if (parent) items.push(['移到顶级', () => moveGroupTo(name, null)]);
     items.push(['删除分组', () => deleteGroup(name), false, true]);
@@ -1007,14 +1225,15 @@ function tagMenu(group, tag, anchor) {
   closeMoreMenu();
   const menu = document.createElement('div'); menu.className = 'more-menu'; menu.setAttribute('role', 'menu');
   const names = Object.keys(state.groups).filter(n => n !== group);
-  const choices = [['combo', '加入组合'], ['fav', tag.favorite ? '★ 取消收藏' : '☆ 收藏（我的偏好）'], ['danbooru', '在 Danbooru 搜索'], ['copyZh', '复制中文翻译'], ['translate', '生成中文翻译'], ['edit', '编辑记录'], ['images', '导入图片'], ['open', '打开图片文件夹'], ['move', '移动到分组'], ['copy', '复制到分组'], ['clear', '清除图片'], ['delete', '删除记录']];
+  const artist = isArtistGroup(group);
+  const choices = [['combo', '加入组合'], ['fav', tag.favorite ? '★ 取消收藏' : '☆ 收藏（我的偏好）'], [artist ? 'danbooru' : 'dictSearch', artist ? '搜索该画师的作品' : '在 Danbooru 标签词典中查找'], ['copyZh', '复制中文说明'], ...(!artist ? [['translate', '补全中文说明（本地优先，缺失时用 Google）']] : []), ['edit', '编辑记录'], ['images', '导入图片'], ['open', '打开图片文件夹'], ['move', '移动到分组'], ['copy', '复制到分组'], ['clear', '清除图片'], ['delete', '删除记录']];
   if (group === '整合串') choices.splice(1, 0, ['viewRaw', '块视图 / 重新解析']);
   for (const [action, label] of choices) {
     const button = document.createElement('button');
     button.type = 'button'; button.setAttribute('role', 'menuitem'); button.textContent = label;
     if (action === 'delete') button.classList.add('danger-item');
     if ((action === 'open' || action === 'clear') && !tag.folder) button.disabled = true;
-    if (action === 'copyZh' || action === 'translate' || action === 'danbooru') button.disabled = !tag.text;
+    if (['copyZh', 'translate', 'danbooru', 'dictSearch'].includes(action)) button.disabled = !tag.text;
     if ((action === 'move' || action === 'copy') && !names.length) button.disabled = true;
     button.onclick = () => { closeMoreMenu(); performTagAction(group, tag, action); };
     menu.append(button);
@@ -1032,12 +1251,19 @@ async function performTagAction(group, tag, action) {
   if (action === 'combo') return addCombo(group, tag);
   if (action === 'fav') return toggleFavorite(group, tag);
   if (action === 'viewRaw') return openBlockEditor(group, tag);
-  if (action === 'danbooru') return openDanbooruDrawer(tag.text, { group, tag });
+  if (action === 'danbooru') return openDanbooruDrawer(String(tag.text).replace(/^artist\s*[:：]\s*/i, ''), { group, tag });
+  if (action === 'dictSearch') return openDictDrawer({ title: `Danbooru 标签词典 · ${tag.text}`, query: tag.text, onAdd: item => { if (normKey(item.tag) !== normKey(tag.text)) return announce('请点选完全匹配的词条以写入释义'); tag.note = item.zh || ''; persist().then(() => announce(tag.note ? '已从 Danbooru 词典更新中文说明' : '这个词条没有词典释义')); } });
   if (action === 'edit') return editTag(group, tag);
   if (action === 'images') return importImagesForTag(group, tag, null, true);
   if (action === 'open') return api.openFolder(tag.folder);
   if (action === 'copyZh') { const zh = tag.note?.trim() || await suggestedTranslation(group, tag); if (!zh) return announce('没有可用的中文翻译'); api.copy(zh); return announce('中文翻译已复制'); }
-  if (action === 'translate') { const zh = await suggestedTranslation(group, tag); if (!zh) return announce('内置词典暂无该词条翻译'); tag.note = zh; await persist(); return announce('已生成中文翻译'); }
+  if (action === 'translate') {
+    try {
+      const source = await translateTagNote(group, tag);
+      announce(source === 'exists' ? '已有中文说明，请通过「编辑记录」修改' : source === 'local' ? '已使用本地词典补全中文说明' : source === 'google' ? '本地词典未覆盖，已用 Google 翻译补全' : source === 'missing' ? '没有可用的翻译结果' : '先配置 Google 翻译后可补全词典未覆盖的词条');
+    } catch (e) { announce(`翻译失败：${e.message}`); }
+    return;
+  }
   if (action === 'move' || action === 'copy') {
     const target = await chooseTargetGroup(action === 'move' ? '移动到分组' : '复制到分组');
     if (!target) return;
@@ -1065,6 +1291,28 @@ async function performTagAction(group, tag, action) {
   if (action === 'clear' && tag.folder && confirm('清除该记录的图片？')) { clearThumbCache(tag.folder); await api.clearImages(tag.folder); tag.folder = ''; await persist(); }
 }
 function copyTag(g, t) { api.copy(format(g, t)); announce(`已复制 ${num(t.weight)} ${(t.text || '').slice(0, 20)}`); }
+function copyCurrentGroup() {
+  const items = currentItems();
+  if (!items.length) return announce('当前分组没有词条');
+  const sep = $('#separator').value.replaceAll('\\n', '\n');
+  api.copy(items.map(({ group, tag }) => format(group, tag)).join(sep));
+  announce(`已复制「${groupLabel(state.current)}」的 ${items.length} 条词条`);
+}
+function bindTagDrag(element, group, tag) {
+  element.draggable = !state.selecting;
+  element.ondragstart = event => {
+    if (state.selecting || !state.groups[group]) { event.preventDefault(); return; }
+    state.tagDragFrom = { group, tag };
+    element.classList.add('drag-source');
+    event.dataTransfer.effectAllowed = 'move';
+    try { event.dataTransfer.setData('text/plain', 'artist-tag-move'); } catch {}
+  };
+  element.ondragend = () => {
+    state.tagDragFrom = null;
+    element.classList.remove('drag-source');
+    document.querySelectorAll('.drop-target').forEach(node => node.classList.remove('drop-target'));
+  };
+}
 // 使用次数只在「成功加入组合」时 +1；点名字复制不算。
 function bumpUses(tag) {
   tag.uses = tagUses(tag) + 1;
@@ -1154,17 +1402,63 @@ async function createSubgroupAndMoveSelected() {
   await persist();
   await moveSelected(key);
 }
+// 按分组批量修正译名：词典优先、Google 补漏、强制覆盖；覆盖前主进程已备份，这里记录撤回凭据。
+async function retranslateGroupNotes(group = state.current) {
+  const data = group ? state.groups[group] : null;
+  if (!data || !Array.isArray(data.tags) || !data.tags.length) return announce('请先选择一个有词条的分组');
+  if (String(group).startsWith('画师') || group === '整合串') return announce('画师分组和整串留档不做译名修正');
+  const count = data.tags.filter(t => t && String(t.text || '').trim()).length;
+  if (!count) return announce('该分组没有可修正的词条');
+  const confirmDialog = await new Promise(resolve => {
+    const dlg = $('#modal');
+    dlg.onclose = null;
+    dlg.returnValue = '';
+    dlg.innerHTML = `<div class="form"><h2>批量修正译名</h2><p class="pi-hint">将重译「${esc(groupLabel(group))}」的 <b>${count}</b> 条词条：词典优先、Google 补漏，<b>覆盖现有中文说明</b>。修正前会自动备份，完成后可一键撤回。翻译内容会发送给 Google（如词典未覆盖），请留意费用。</p><div class="form-buttons"><button type="button" class="form-cancel">取消</button><button type="button" class="primary rt-confirm">开始修正</button></div></div>`;
+    dlg.querySelector('.form-cancel').onclick = () => { dlg.close(); resolve(false); };
+    dlg.querySelector('.rt-confirm').onclick = () => { dlg.close(); resolve(true); };
+    dlg.showModal();
+  });
+  if (!confirmDialog) return;
+  announce('正在修正译名…');
+  try {
+    const result = await api.retranslateGroup(group);
+    if (result?.changed) {
+      state.lastRetranslate = { backup: result.backup, group, notes: result.notes };
+      await reloadAfterImport();
+      announce(`已修正 ${result.changed} 条（词典 ${result.byDictionary} · Google ${result.byGoogle}），可点「⋯ → 撤回上次译名修正」回退`);
+    } else announce('没有需要修正的译名');
+  } catch (e) { announce(`修正失败：${e.message}`); }
+}
+async function undoRetranslateNotes() {
+  const last = state.lastRetranslate;
+  if (!last) return announce('本次会话还没有可撤回的译名修正');
+  try {
+    const result = await api.undoRetranslate(last);
+    state.lastRetranslate = null;
+    await reloadAfterImport();
+    announce(`已撤回 ${result.restored} 条译名`);
+  } catch (e) { announce(`撤回失败：${e.message}`); }
+}
 async function translateSelectedNotes() {
   const items = selectedEntries().filter(({ group }) => !String(group).startsWith('画师'));
   if (!items.length) return announce('所选记录中没有可翻译的提示词');
-  const status = await api.translationStatus();
-  if (!status.configured) return openTranslationSettings();
   const button = $('#select-translate'); button.disabled = true; button.textContent = '翻译中…';
   try {
-    const translated = await translateGoogleBatch(items.map(({ tag }) => tag.text));
-    items.forEach(({ tag }, index) => { if (translated[index]) tag.note = translated[index]; });
+    const pending = [];
+    for (let start = 0; start < items.length; start += 16) {
+      const batch = items.slice(start, start + 16);
+      const local = await Promise.all(batch.map(({ group, tag }) => tag.note ? '' : localTranslation(group, tag)));
+      local.forEach((zh, index) => { if (zh) items[start + index].tag.note = zh; else if (!items[start + index].tag.note) pending.push(items[start + index]); });
+    }
+    let onlineCount = 0;
+    if (pending.length) {
+      const status = await api.translationStatus();
+      if (!status.configured) { await persist(); await openTranslationSettings(); return; }
+      const translated = await translateGoogleBatch(pending.map(({ tag }) => tag.text));
+      pending.forEach(({ tag }, index) => { if (translated[index] && translated[index] !== tag.text) { tag.note = translated[index]; onlineCount++; } });
+    }
     await persist();
-    announce(`已翻译并保存 ${translated.filter(Boolean).length} 条说明`);
+    announce(`已补全 ${items.filter(({ tag }) => Boolean(tag.note)).length} 条说明（Google 在线 ${onlineCount} 条）`);
   } catch (e) { announce(`在线翻译失败：${e.message}`); }
   finally { button.disabled = false; button.textContent = '翻译说明'; }
 }
@@ -1188,7 +1482,10 @@ function chooseTargetGroup(title) {
   return new Promise(resolve => {
     const dlg = $('#modal');
     dlg.onclose = null;
-    const folders = displayFolders().filter(folder => folderRows(folder.key).length);
+    const folders = state.sections
+      .filter(section => folderRows(section.key).length)
+      .map(section => ({ key: section.key, label: section.label }));
+    if (unsectionedGroups().length) folders.push({ key: UNSECTIONED_KEY, label: '独立顶级' });
     if (!folders.length) return resolve(null);
     dlg.innerHTML = `<form method="dialog" class="form"><h2>${esc(title)}</h2><div class="mv-levels"></div><div class="form-buttons"><button type="button" class="mv-cancel">取消</button><button value="ok" class="primary" disabled>确定</button></div></form>`;
     const levels = dlg.querySelector('.mv-levels');
@@ -1243,67 +1540,76 @@ function selectedEntries() {
   }
   return entries;
 }
+async function moveEntriesToGroup(items, target, { exitSelecting = false } = {}) {
+  if (!state.groups[target]) return announce('目标分组不存在');
+  const pending = items.filter(item => item.group !== target && state.groups[item.group]?.tags?.includes(item.tag));
+  if (!pending.length) return;
+  // 一次 IPC 批量搬图；单条拖放和批量移动共用同一条落盘、图片迁移与撤回路径。
+  const withFolder = pending.filter(item => item.tag.folder);
+  let mapping = new Map();
+  if (withFolder.length) {
+    try {
+      const results = await api.moveImagesMany(withFolder.map(item => ({ rel: item.tag.folder, target })));
+      mapping = new Map(results.map(result => [result.rel, result.moved]));
+    } catch (e) { announce(`搬图失败：${e.message}`); }
+  }
+  const moved = [];
+  for (const item of pending) {
+    const list = state.groups[item.group]?.tags || [];
+    const index = list.indexOf(item.tag);
+    if (index < 0) continue;
+    list.splice(index, 1);
+    const oldFolder = item.tag.folder;
+    const newFolder = oldFolder ? (mapping.get(oldFolder) || oldFolder) : '';
+    item.tag.folder = newFolder;
+    clearThumbCache(oldFolder, newFolder);
+    state.groups[target].tags.push(item.tag);
+    moved.push({ tag: item.tag, from: item.group, to: target, index, oldFolder, newFolder });
+  }
+  if (!moved.length) return;
+  state.items = state.items.map(entry => {
+    const movedEntry = moved.find(item => item.tag === entry.tag);
+    return movedEntry ? { ...entry, group: target } : entry;
+  });
+  if (exitSelecting) setSelecting(false);
+  announce(`已移动 ${moved.length} 条到「${groupLabel(target)}」（可撤回）`);
+  pushUndo(`移动 ${moved.length} 条词条`, async () => {
+    const back = moved.filter(entry => entry.newFolder && entry.newFolder !== entry.oldFolder);
+    let backMap = new Map();
+    if (back.length) {
+      try {
+        const results = await api.moveImagesMany(back.map(entry => ({ rel: entry.newFolder, target: entry.from })));
+        backMap = new Map(results.map(result => [result.rel, result.moved]));
+      } catch {}
+    }
+    for (const entry of [...moved].reverse()) {
+      const toList = state.groups[entry.to]?.tags || [];
+      const at = toList.indexOf(entry.tag);
+      if (at >= 0) toList.splice(at, 1);
+      if (entry.newFolder && backMap.get(entry.newFolder)) entry.tag.folder = backMap.get(entry.newFolder);
+      clearThumbCache(entry.newFolder, entry.tag.folder);
+      const fromList = state.groups[entry.from]?.tags;
+      if (fromList) fromList.splice(Math.min(entry.index, fromList.length), 0, entry.tag);
+    }
+    state.items = state.items.map(entry => {
+      const movedEntry = moved.find(item => item.tag === entry.tag);
+      return movedEntry ? { ...entry, group: movedEntry.from } : entry;
+    });
+    await persist();
+  });
+  await persist({ render: !exitSelecting });
+}
 async function moveSelected(targetOverride = null) {
   const items = selectedEntries();
   if (!items.length) return;
-  // 这个函数既会被按钮直接调用，也会被测试用分组名调用；onclick 传进来的是 MouseEvent，
-  // 只有字符串且确实存在的分组才当作目标，否则一律走「选择目标分组」弹窗。
+  // 只有有效的分组名才作为显式目标，否则走目标分组选单。
   const explicit = typeof targetOverride === 'string' && state.groups[targetOverride] ? targetOverride : '';
   const target = explicit || await chooseTargetGroup(`移动 ${items.length} 条词条`);
   if (!target) return;
-  if (!state.groups[target]) return announce('目标分组不存在，请重新选择');
   const button = $('#select-move');
   button.disabled = true; button.textContent = '移动中…';
-  try {
-    const pending = items.filter(item => item.group !== target);
-    // 一次 IPC 批量搬图，避免 71 次逐个往返造成的长时间等待。
-    const withFolder = pending.filter(item => item.tag.folder);
-    let mapping = new Map();
-    if (withFolder.length) {
-      try {
-        const results = await api.moveImagesMany(withFolder.map(item => ({ rel: item.tag.folder, target })));
-        mapping = new Map(results.map(result => [result.rel, result.moved]));
-      } catch (e) { announce(`搬图失败：${e.message}`); }
-    }
-    const moved = [];
-    for (const item of pending) {
-      const list = state.groups[item.group]?.tags || [];
-      const index = list.indexOf(item.tag);
-      if (index < 0) continue;
-      list.splice(index, 1);
-      const oldFolder = item.tag.folder;
-      const newFolder = oldFolder ? (mapping.get(oldFolder) || oldFolder) : '';
-      item.tag.folder = newFolder;
-      state.groups[target].tags.push(item.tag);
-      moved.push({ tag: item.tag, from: item.group, to: target, index, oldFolder, newFolder });
-    }
-    // 先更新本地并重绘，再后台落盘；toast 和界面同一时刻生效。
-    setSelecting(false);
-    announce(`已移动 ${moved.length} 条到「${groupLabel(target)}」（可撤回）`);
-    pushUndo(`移动 ${moved.length} 条词条`, async () => {
-      const back = moved.filter(entry => entry.newFolder && entry.newFolder !== entry.oldFolder);
-      let backMap = new Map();
-      if (back.length) {
-        try {
-          const results = await api.moveImagesMany(back.map(entry => ({ rel: entry.newFolder, target: entry.from })));
-          backMap = new Map(results.map(result => [result.rel, result.moved]));
-        } catch {}
-      }
-      for (const entry of [...moved].reverse()) {
-        const toList = state.groups[entry.to]?.tags || [];
-        const at = toList.indexOf(entry.tag);
-        if (at >= 0) toList.splice(at, 1);
-        if (entry.newFolder && backMap.get(entry.newFolder)) entry.tag.folder = backMap.get(entry.newFolder);
-        const fromList = state.groups[entry.from]?.tags;
-        if (fromList) fromList.splice(Math.min(entry.index, fromList.length), 0, entry.tag);
-      }
-      await persist();
-    });
-    await persist({ render: false });
-  } finally {
-    button.disabled = false;
-    button.textContent = '移动到…';
-  }
+  try { await moveEntriesToGroup(items, target, { exitSelecting: true }); }
+  finally { button.disabled = false; button.textContent = '移动到…'; }
 }
 async function deleteSelected() {
   const items = selectedEntries();
@@ -1621,6 +1927,7 @@ async function commitImport(payload) {
 async function reloadAfterImport() {
   const snap = await api.snapshot();
   state.groups = snap.groups;
+  if (snap.sections) state.sections = snap.sections;
   state.current = state.current && state.groups[state.current] ? state.current : pickCurrent();
   state.virtualKey = null;
   refreshGroups(); renderCards(true); renderCombo();
@@ -1695,6 +2002,8 @@ async function openPasteMatch(prefill = {}) {
   const entries = allEntries.filter(entry => !entry.negative);
   if (!entries.length) return announce(negativeCount ? '只解析到负面提示词，已忽略' : '没有解析到词条');
   const { matches, unmatched } = findLibraryMatches(entries);
+  const directTarget = String(prefill.target || state.current || '');
+  const canQuickImport = Boolean(directTarget && state.groups[directTarget] && !unmatched.length && matches.length === entries.length && matches.every(match => match.group === directTarget));
   // 按分类分块：解析结果更像图 2 的 tag 块，而不是一整片 chips。
   const entryGroups = new Map();
   for (const entry of entries) {
@@ -1718,7 +2027,7 @@ async function openPasteMatch(prefill = {}) {
   const missing = unmatched.map(entry => `<span class="pm-chip ghost" title="库内没有：${esc(entry.text)}"><span class="pm-name">${esc(entry.text)}</span></span>`).join('');
   const dlg = $('#modal');
   dlg.onclose = null;
-  dlg.innerHTML = `<div class="import-step paste-match"><h2>粘贴匹配 <small class="pi-sum">${entries.length} 条 · 库内匹配 ${matches.length} 条 · 未匹配 ${unmatched.length} 条${negativeCount ? ` · 已忽略负面 ${negativeCount} 条` : ''}</small></h2><p class="pi-hint">上面是解析后的词条（按分类分块）；下面是库里已有（带图会显示预览图）的条目。点卡片可取消，选中项可以加入组合或入库。</p><section class="pm-pane"><div class="pm-pane-head"><span>解析结果</span><span class="pm-count">${entries.length} 条 · ${entryGroups.size} 类</span></div><div class="pm-blocks">${blocks}</div></section>${matches.length ? `<section class="pm-pane"><div class="pm-pane-head"><span>库内匹配</span><span class="pm-count">${matches.length} 条 · ${matchGroups.size} 组</span><span class="pm-grow"></span><button type="button" class="pm-mini" id="pm-select-all">全选</button><button type="button" class="pm-mini" id="pm-select-none">全不选</button></div><div class="pm-match-blocks">${matchBlocks}</div></section>` : '<div class="empty-hint">库里没有匹配的条目，可以直接入库。</div>'}${unmatched.length ? `<details class="pm-missing-box"><summary>库内没有（${unmatched.length}）</summary><div class="pm-chip-wrap">${missing}</div></details>` : ''}<div class="pm-footer"><span id="pm-state"></span><div class="form-buttons"><button id="pm-close">关闭</button><button id="pm-copy">复制匹配</button><button id="pm-import">去入库确认…</button><button class="primary" id="pm-combo">加入组合</button></div></div></div>`;
+  dlg.innerHTML = `<div class="import-step paste-match"><h2>粘贴匹配 <small class="pi-sum">${entries.length} 条 · 库内匹配 ${matches.length} 条 · 未匹配 ${unmatched.length} 条${negativeCount ? ` · 已忽略负面 ${negativeCount} 条` : ''}</small></h2><p class="pi-hint">上面是解析后的词条（按分类分块）；下面是库里已有（带图会显示预览图）的条目。点卡片可取消，选中项可以加入组合或入库。</p><section class="pm-pane"><div class="pm-pane-head"><span>解析结果</span><span class="pm-count">${entries.length} 条 · ${entryGroups.size} 类</span></div><div class="pm-blocks">${blocks}</div></section>${matches.length ? `<section class="pm-pane"><div class="pm-pane-head"><span>库内匹配</span><span class="pm-count">${matches.length} 条 · ${matchGroups.size} 组</span><span class="pm-grow"></span><button type="button" class="pm-mini" id="pm-select-all">全选</button><button type="button" class="pm-mini" id="pm-select-none">全不选</button></div><div class="pm-match-blocks">${matchBlocks}</div></section>` : '<div class="empty-hint">库里没有匹配的条目，可以直接入库。</div>'}${unmatched.length ? `<details class="pm-missing-box"><summary>库内没有（${unmatched.length}）</summary><div class="pm-chip-wrap">${missing}</div></details>` : ''}<div class="pm-footer"><span id="pm-state"></span><div class="form-buttons"><button id="pm-close">关闭</button><button id="pm-copy">复制匹配</button>${canQuickImport ? '<button id="pm-quick-import" class="primary">确认当前分组</button>' : ''}<button id="pm-import">去入库确认…</button><button class="primary" id="pm-combo">加入组合</button></div></div></div>`;
   dlg.showModal();
   const cardsEl = [...dlg.querySelectorAll('.pm-card')];
   const selectedIndexes = () => new Set(cardsEl.filter(card => card.classList.contains('selected')).map(card => Number(card.dataset.i)));
@@ -1761,6 +2070,21 @@ async function openPasteMatch(prefill = {}) {
   dlg.querySelector('#pm-import').onclick = () => {
     dlg.close();
     openPromptImport({ raw, mode: prefill.mode, target: prefill.target, save: prefill.save });
+  };
+  const quickImport = dlg.querySelector('#pm-quick-import');
+  if (quickImport) quickImport.onclick = async () => {
+    quickImport.disabled = true;
+    try {
+      const result = await commitImport({
+        name: '', raw: '', mode: prefill.mode || 'merge', saveRaw: false, skipDuplicates: true,
+        entries: entries.map(entry => ({ ...entry, target: directTarget }))
+      });
+      dlg.close();
+      announce(result.added ? `已加入「${groupLabel(directTarget)}」${result.added} 条词条` : `这些词条已在「${groupLabel(directTarget)}」中，无需重复入库`);
+    } catch (error) {
+      quickImport.disabled = false;
+      announce(`入库失败：${error.message}`);
+    }
   };
   dlg.querySelector('#pm-combo').onclick = () => {
     const picked = pickedMatches();
@@ -1873,13 +2197,24 @@ async function addDictTag(entry) {
   announce(`已加入「${groupLabel(name)}」：${entry.tag}`);
 }
 function defaultDictCopy(item) { api.copy(item.tag); announce(`已复制 ${item.tag}`); }
+// 临时组合文本：按勾选顺序拼接，分隔符沿用组合面板的设置。纯函数便于测试。
+function tempComboText(picked, separator) {
+  const sep = separator === undefined ? ', ' : String(separator).replaceAll('\\n', '\n');
+  return (picked || []).map(item => String(item?.tag || '').trim()).filter(Boolean).join(sep);
+}
 function renderDictResults(list, box, handlers = {}) {
   box.innerHTML = '';
   if (!list.length) { box.innerHTML = '<div class="empty-hint">没有匹配的 tag</div>'; return; }
   for (const item of list) {
     const row = document.createElement('div');
     row.className = `dict-row ${catClass(item.cat)}`;
-    row.innerHTML = `<span class="dict-tag">${esc(item.tag)}</span><span class="dict-zh">${esc(item.zh || '')}</span><span class="dict-cat">${esc(item.cat || '')}</span><button class="dict-add" title="加入">＋</button><button class="dict-copy" title="复制 tag">⧉</button>`;
+    const picked = Boolean(handlers.isPicked?.(item));
+    row.innerHTML = `${handlers.pick ? `<input type="checkbox" class="dict-pick" ${picked ? 'checked' : ''} title="勾选到临时组合">` : ''}<span class="dict-tag">${esc(item.tag)}</span><span class="dict-zh">${esc(item.zh || '')}</span><span class="dict-cat">${esc(item.cat || '')}</span><button class="dict-add" title="加入">＋</button><button class="dict-copy" title="复制 tag">⧉</button>`;
+    const pick = row.querySelector('.dict-pick');
+    if (pick) {
+      pick.onclick = e => e.stopPropagation();
+      pick.onchange = e => handlers.pick(item, e.target.checked);
+    }
     row.querySelector('.dict-add').onclick = e => { e.stopPropagation(); (handlers.add || defaultDictCopy)(item); };
     row.querySelector('.dict-copy').onclick = e => { e.stopPropagation(); defaultDictCopy(item); };
     row.onclick = () => (handlers.add || defaultDictCopy)(item);
@@ -1888,21 +2223,36 @@ function renderDictResults(list, box, handlers = {}) {
 }
 // 可复用的词典面板：全局右侧抽屉和块视图里的小抽屉共用同一套检索 UI。
 function renderDictPanel(host, options = {}) {
-  const { label = '', onAdd, onClose, showTitle = true } = options;
-  host.innerHTML = `<div class="dict-panel">${showTitle ? `<div class="dict-panel-head"><span class="dict-panel-title">${esc(label || 'Danbooru 词典')}</span>${onClose ? '<button class="dict-close icon-button" title="关闭">×</button>' : ''}</div>` : ''}<input class="dict-input" placeholder="输入中文或英文：长发 / long hair / 猫耳" autocomplete="off"><p class="pi-hint dict-status"></p><div class="dict-list"></div><div class="dict-panel-foot"><button class="dict-download">下载词典</button><button class="dict-import">导入文件</button><button class="dict-copy-url">复制地址</button><button class="dict-translate-settings">Google 翻译设置</button></div></div>`;
+  const { label = '', onAdd, onClose, showTitle = true, onBatchCreate = null } = options;
+  host.innerHTML = `<div class="dict-panel">${showTitle ? `<div class="dict-panel-head"><span class="dict-panel-title">${esc(label || 'Danbooru 词典')}</span>${onClose ? '<button class="dict-close icon-button" title="关闭">×</button>' : ''}</div>` : ''}<input class="dict-input" placeholder="输入中文或英文：长发 / long hair / 猫耳" autocomplete="off"><div class="dict-status-line"><p class="pi-hint dict-status"></p>${onBatchCreate ? '<button class="dict-make-group primary" title="把当前搜索结果整体建成一个新分组">用搜索结果建组</button>' : ''}</div><div class="dict-list"></div><div class="dict-temp" hidden><div class="dict-temp-head"><span>临时组合（<span class="dict-temp-count">0</span>）</span><button class="dict-temp-clear" title="清空勾选">清空</button></div><textarea class="dict-temp-text" rows="2" spellcheck="false" title="可直接编辑顺序、权重"></textarea><div class="dict-temp-foot"><span class="pi-hint">可直接改顺序/权重，不入词库</span><button class="dict-temp-copy primary">复制组合</button></div></div><div class="dict-panel-foot"><button class="dict-download">下载词典</button><button class="dict-import">导入文件</button><button class="dict-copy-url">复制地址</button><button class="dict-translate-settings">Google 翻译设置</button></div></div>`;
   const input = host.querySelector('.dict-input');
   const list = host.querySelector('.dict-list');
   const status = host.querySelector('.dict-status');
   status.textContent = dictStatusText();
-  let timer = null, token = 0, downloading = false;
+  let timer = null, token = 0, downloading = false, currentResults = [], currentQuery = '', picked = [];
+  const sep = () => { const el = $('#separator'); return el ? String(el.value || ', ').replaceAll('\\n', '\n') : ', '; };
+  const tempBox = host.querySelector('.dict-temp'), tempText = host.querySelector('.dict-temp-text'), tempCount = host.querySelector('.dict-temp-count');
+  const refreshTemp = () => {
+    tempBox.hidden = !picked.length;
+    tempCount.textContent = String(picked.length);
+    if (picked.length) tempText.value = tempComboText(picked, sep());
+  };
+  const pickItem = (item, checked) => {
+    const exists = picked.some(x => x.tag === item.tag);
+    if (checked && !exists) picked.push(item);
+    else if (!checked && exists) picked = picked.filter(x => x.tag !== item.tag);
+    refreshTemp();
+  };
   const run = async () => {
     const q = input.value.trim(), mine = ++token;
-    if (!q) { list.innerHTML = ''; status.textContent = dictStatusText(); return; }
+    currentQuery = q;
+    if (!q) { currentResults = []; list.innerHTML = ''; status.textContent = dictStatusText(); return; }
     try {
       const results = await api.dictSearch(q, 30);
       if (mine !== token) return;
-      renderDictResults(results, list, { add: onAdd });
-      status.textContent = `${results.length} 条匹配 · 点一行加入，⧉ 复制`;
+      currentResults = results;
+      renderDictResults(results, list, { add: onAdd, pick: pickItem, isPicked: item => picked.some(x => x.tag === item.tag) });
+      status.textContent = `${results.length} 条匹配 · 点一行加入，⧉ 复制，☑ 临时组合${onBatchCreate ? '，或「用搜索结果建组」' : ''}`;
     } catch (e) { if (mine === token) status.textContent = `检索失败：${e.message}`; }
   };
   // 本地没有词典时自动下载一次；失败后不再每次打开都重试（4 个镜像逐个试很慢），留给按钮手动重试。
@@ -1928,6 +2278,19 @@ function renderDictPanel(host, options = {}) {
     } finally { downloading = false; }
   };
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 120); });
+  host.querySelector('.dict-temp-clear').onclick = () => { picked = []; for (const el of list.querySelectorAll('.dict-pick')) el.checked = false; refreshTemp(); };
+  host.querySelector('.dict-temp-copy').onclick = () => {
+    const text = String(tempText.value || '').trim();
+    if (!text) return announce('临时组合是空的');
+    api.copy(text);
+    announce(`已复制临时组合（${picked.length} 条），未写入词库`);
+  };
+  const makeGroupButton = host.querySelector('.dict-make-group');
+  if (makeGroupButton) makeGroupButton.onclick = () => {
+    if (!currentQuery) return announce('先输入搜索词，再把结果建成分组');
+    if (!currentResults.length) return announce('当前没有搜索结果，无法建组');
+    onBatchCreate(currentQuery, currentResults.slice());
+  };
   host.querySelector('.dict-download').onclick = downloadDictionary;
   host.querySelector('.dict-translate-settings').onclick = openTranslationSettings;
   host.querySelector('.dict-copy-url').onclick = async () => {
@@ -2067,10 +2430,11 @@ async function addDanbooruTags(tags, kind, silent = false) {
 async function openDanbooruDrawer(query = '', source = null) {
   const drawer = $('#drawer'), backdrop = $('#drawer-backdrop');
   clearTimeout(drawerTimer);
+  const initialQuery = String(query || '').replace(/^artist\s*[:：]\s*/i, '').trim().replaceAll(' ', '_');
   // 搜索结果是图墙，用比词典更宽的抽屉，缩略图才有空间放大。
   drawer.classList.add('db-wide');
-  $('#drawer-title').textContent = 'Danbooru 搜索';
-  $('#drawer-body').innerHTML = `<div class="db-panel"><div class="db-search"><input class="db-input" placeholder="画师或标签：artist:xxx / xxx_(yyy)" value="${esc(query)}"><button class="primary db-go">搜索</button></div><p class="pi-hint db-status"></p><div class="db-grid"></div></div>`;
+  $('#drawer-title').textContent = 'Danbooru 画师作品搜索';
+  $('#drawer-body').innerHTML = `<div class="db-panel"><div class="db-search"><input class="db-input" placeholder="画师 tag 名，例如 chrysa_(sa0ru)" value="${esc(initialQuery)}"><button class="primary db-go">搜索画师作品</button></div><p class="pi-hint db-status">按 Danbooru 画师 tag 名搜索作品；普通 tag 请用标签词典查找。</p><div class="db-grid"></div></div>`;
   backdrop.hidden = false; drawer.hidden = false;
   requestAnimationFrame(() => { drawer.classList.add('open'); backdrop.classList.add('open'); });
   const body = $('#drawer-body');
@@ -2099,8 +2463,9 @@ async function openDanbooruDrawer(query = '', source = null) {
   };
   const panel = body.querySelector('.db-panel');
   const search = async () => {
-    const keyword = input.value.trim();
+    let keyword = input.value.trim().replace(/^artist\s*[:：]\s*/i, '').trim();
     if (!keyword) return;
+    keyword = keyword.replaceAll(' ', '_');
     status.textContent = '搜索中…';
     try {
       const posts = await api.danbooruSearch(keyword, 24);
@@ -2143,6 +2508,9 @@ async function openDanbooruDetail(post, onBack, source = null) {
       try {
         const result = await api.danbooruImport({ group: source.group, tag: { text: source.tag.text }, url: post.file || post.preview });
         source.tag.folder = result.folder;
+        // Main 已经把新文件设为 preview_file；同步到 renderer，避免紧接着 persist() 用旧值覆盖。
+        source.tag.preview_file = result.file;
+        clearThumbCache(result.folder);
         await persist();
         announce(`已设为「${source.tag.text}」的预览图`);
       } catch (e) {
@@ -2176,14 +2544,48 @@ async function openDanbooruDetail(post, onBack, source = null) {
 
 // 全局词典抽屉：从页面右侧滑出，主界面不被弹窗盖住。
 let drawerTimer = null;
+// 词典搜索结果 → 词库词条：按 tag 大小写不敏感去重，中文说明写入 note。纯函数便于测试。
+function dictResultsToTags(results) {
+  const seen = new Set(), tags = [];
+  for (const item of results || []) {
+    const text = String(item?.tag || '').trim();
+    if (!text || seen.has(text.toLowerCase())) continue;
+    seen.add(text.toLowerCase());
+    tags.push({ text, weight: 1, link: '', folder: '', display_name: '', labels: [], note: String(item.zh || '').trim() });
+  }
+  return tags;
+}
+// 把词典搜索结果整体建成一个新分组：组名默认用搜索词，可改；归属目录可选；词条带词典中文说明。
+async function createGroupFromDictSearch(query, results) {
+  const out = await formDialog('用搜索结果建组', [
+    { name: 'name', label: '分组名称', required: true },
+    { name: 'section', label: '归属目录', type: 'select', options: sectionOptions() }
+  ], { name: String(query || '').trim().slice(0, 60), section: state.sections[0]?.key || '' });
+  if (!out) return;
+  const name = String(out.name || '').trim();
+  if (!name) return announce('分组名称不能为空');
+  if (name === '整合串' || state.groups[name]) return announce('该分组名已存在，请换一个');
+  const group = { prefix: '', suffix: '', sort_mode: 'asc', dir: '', tags: [] };
+  if (out.section && state.sections.some(s => s.key === out.section)) group.section = out.section;
+  const tags = dictResultsToTags(results);
+  if (!tags.length) return announce('搜索结果里没有可写入的词条');
+  group.tags = tags;
+  state.groups[name] = group;
+  state.current = name;
+  await persist();
+  expandGroupPath(name);
+  closeDictDrawer();
+  announce(`已建分组「${name}」，写入 ${tags.length} 条词条`);
+}
 function openDictDrawer(options = {}) {
   const drawer = $('#drawer'), backdrop = $('#drawer-backdrop');
   clearTimeout(drawerTimer);
   drawer.classList.remove('db-wide');
   $('#drawer-title').textContent = options.title || 'Danbooru 词典';
-  renderDictPanel($('#drawer-body'), { showTitle: false, onAdd: options.onAdd || (item => addDictTag(item)), onClose: closeDictDrawer });
+  const panel = renderDictPanel($('#drawer-body'), { showTitle: false, onAdd: options.onAdd || (item => addDictTag(item)), onClose: closeDictDrawer, onBatchCreate: (query, results) => createGroupFromDictSearch(query, results) });
   backdrop.hidden = false; drawer.hidden = false;
   requestAnimationFrame(() => { drawer.classList.add('open'); backdrop.classList.add('open'); });
+  if (options.query) { panel.input.value = options.query; panel.run(); }
 }
 function closeDictDrawer() {
   const drawer = $('#drawer'), backdrop = $('#drawer-backdrop');
@@ -2216,7 +2618,7 @@ function showPromptReview(payload, parsed, opts) {
   const auto = entries.filter(e => e.suggested).length;
   const rows = entries.map((e, i) => {
     const en = e.enSuggestion ? `<button type="button" class="pi-en" data-i="${i}" title="改用英文提示词建议">→ ${esc(e.enSuggestion)}</button>` : '';
-    return `<div class="pi-row" data-i="${i}"><input type="checkbox" class="pi-pick" aria-label="选择该词条"><input class="pi-weight" type="number" step="0.1" min="-10" max="10" value="${num(e.weight)}"><div class="pi-main"><div class="pi-text" title="${esc(e.text)}">${esc(e.text)}</div><div class="pi-sub"><span class="pi-note"></span>${en}</div></div><input class="pi-zh" value="${esc(e.zh || '')}" placeholder="中文翻译 / 说明（可编辑）"><button type="button" class="pi-translate-one" title="在线翻译此词条">译</button><select class="pi-target"${pinned ? ' disabled' : ''}>${piOptions(e.suggested, opts)}</select></div>`;
+    return `<div class="pi-row" data-i="${i}"><input type="checkbox" class="pi-pick" aria-label="选择该词条"><input class="pi-weight" type="number" step="0.1" min="-10" max="10" value="${num(e.weight)}"><div class="pi-main"><div class="pi-text" title="${esc(e.text)}">${esc(e.text)}</div><div class="pi-sub"><span class="pi-note"></span>${en}</div></div><input class="pi-zh" value="${esc(e.zh || '')}" placeholder="本地释义 / Google 译文（可编辑）"><button type="button" class="pi-translate-one" title="明确调用 Google 在线翻译并替换当前译文">Google</button><select class="pi-target"${pinned ? ' disabled' : ''}>${piOptions(e.suggested, opts)}</select></div>`;
   }).join('');
   const list = rows || `<div class="empty-hint">${existing.length} 条词条都已在目标分组里，无需重复入库。</div>`;
   dlg.innerHTML = `<div class="import-step"><h2>确认入库${pinned ? ` <span class="pi-pinned">→ ${esc(groupLabel(pinned))}</span>` : ''} <small class="pi-sum"></small></h2><div class="pi-toolbar${pinned ? ' pinned' : ''}"><span class="pi-toolbar-extra"><label class="pi-check"><input type="checkbox" id="pi-filter-unmatched"> 只看待归类</label></span><span class="pi-excluded" title="这些词条在目标分组里已经存在，已从列表排除">已自动排除库中已存在 ${existing.length} 条</span><span class="pi-toolbar-extra"><span class="pi-batch"><select id="pi-batch-target">${piOptions('', opts)}</select><button type="button" id="pi-batch-apply">归类所选</button></span><button type="button" id="pi-pick-pending">选中待归类</button><button type="button" id="pi-translate-selected">翻译所选</button><button type="button" id="pi-translation-settings" title="配置 Google Cloud Translation">翻译设置</button></span><label class="pi-check"><input type="checkbox" id="pi-pick-all"> 全选可见</label><button type="button" id="pi-en-all" hidden>中文词条改用英文</button></div><div class="pi-list">${list}</div><div class="pi-footer${pinned ? ' pinned' : ''}"><span id="pi-state"></span><div class="form-buttons"><button id="pi-back">返回</button><span class="pi-footer-extra"><button id="pi-alt">冲突改用关键词</button><button id="pi-all-other">待确认→其他</button></span><button class="primary" id="pi-commit">确认入库</button></div></div></div>`;
@@ -2225,7 +2627,12 @@ function showPromptReview(payload, parsed, opts) {
   const selects = rowsEl.map(row => row.querySelector('.pi-target'));
   rowsEl.forEach((row, i) => { row.querySelector('.pi-translate-one').onclick = async event => {
     const button = event.currentTarget; button.disabled = true;
-    try { const [translated] = await api.translateGoogle([entries[i].text]); if (translated) row.querySelector('.pi-zh').value = translated; }
+    try {
+      const status = await api.translationStatus();
+      if (!status.configured) { await openTranslationSettings(); return; }
+      const [translated] = await api.translateGoogle([entries[i].text]);
+      if (translated) row.querySelector('.pi-zh').value = translated;
+    }
     catch (e) { announce(`在线翻译失败：${e.message}`); }
     finally { button.disabled = false; }
   }; });
@@ -2278,16 +2685,19 @@ function showPromptReview(payload, parsed, opts) {
   };
   dlg.querySelector('#pi-pick-pending').onclick = () => { rowsEl.forEach((row, i) => { if (!selects[i].value) picks[i].checked = true; }); refresh(); };
   dlg.querySelector('#pi-translation-settings').onclick = openTranslationSettings;
+  dlg.querySelector('#pi-translate-selected').textContent = 'Google 翻译所选';
   dlg.querySelector('#pi-translate-selected').onclick = async () => {
     const indexes = rowsEl.map((row, i) => picks[i].checked ? i : -1).filter(i => i >= 0);
     if (!indexes.length) return announce('先勾选要翻译的词条');
+    const status = await api.translationStatus();
+    if (!status.configured) return openTranslationSettings();
     const button = dlg.querySelector('#pi-translate-selected'); button.disabled = true; button.textContent = '翻译中…';
     try {
       const translated = await translateGoogleBatch(indexes.map(i => entries[i].text));
       indexes.forEach((i, n) => { if (translated[n]) rowsEl[i].querySelector('.pi-zh').value = translated[n]; });
       announce(`已翻译 ${translated.filter(Boolean).length} 条`);
     } catch (e) { announce(`在线翻译失败：${e.message}`); }
-    finally { if (button.isConnected) { button.disabled = false; button.textContent = '翻译所选'; } }
+    finally { if (button.isConnected) { button.disabled = false; button.textContent = 'Google 翻译所选'; } }
   };
   dlg.querySelector('#pi-batch-apply').onclick = () => {
     const target = dlg.querySelector('#pi-batch-target').value;
@@ -2345,6 +2755,7 @@ async function init() {
   loadModule();
   const snap = await api.snapshot();
   state.groups = snap.groups;
+  state.sections = snap.sections || [];
   if (snap.migrated) announce('已自动合并重复分组（原文件已备份为 .before-*.bak）');
   state.current = pickCurrent();
   state.history = await api.loadHistory();
@@ -2353,6 +2764,7 @@ async function init() {
   setupResizers();
   refreshGroups(); renderCards(true); renderCombo();
   applyModule();
+  installInputContextMenu();
   document.addEventListener('pointermove', e => { state.lastPointer = { clientX: e.clientX, clientY: e.clientY }; }, { passive: true });
   window.addEventListener('blur', hidePreview);
   document.addEventListener('visibilitychange', () => { if (document.hidden) hidePreview(); });
@@ -2361,9 +2773,15 @@ async function init() {
   $('#sort').onchange = async e => { if (currentGroup()) { currentGroup().sort_mode = normalizeSort(e.target.value); await persist(); } };
   $('#new-group').onclick = e => openPopover(e.currentTarget, [['新建子分组（当前分组下）…', () => createSubgroup(), !state.current || state.current === '整合串'], ['新建顶级分组…', () => createGroupUnder(null)]]);
   $('#data-menu').onclick = e => openPopover(e.currentTarget, [['导入旧数据…', () => importLegacyData()], ['导出数据…', () => exportLibrary()]]);
+  const groupTitle = $('#group-title');
+  groupTitle.title = '点击复制当前分组的全部词条';
+  groupTitle.setAttribute('role', 'button');
+  groupTitle.tabIndex = 0;
+  groupTitle.onclick = copyCurrentGroup;
+  groupTitle.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); copyCurrentGroup(); } };
   $('#edit-group').onclick = () => editGroup(state.current);
   $('#delete-group').onclick = () => deleteGroup();
-  $('#more-actions').onclick = e => openPopover(e.currentTarget, [['手动输入 / 从图片…', () => openPromptImport()], ['新增记录', () => editTag(state.current), !state.current || currentHasChildren()], ['批量添加', () => batchAdd(), !state.current || currentHasChildren()], ['批量选择', () => setSelecting(true)]]);
+  $('#more-actions').onclick = e => openPopover(e.currentTarget, [['手动输入 / 从图片…', () => openPromptImport()], ['新增记录', () => editTag(state.current), !state.current || currentHasChildren()], ['批量添加', () => batchAdd(), !state.current || currentHasChildren()], ['批量选择', () => setSelecting(true)], ['批量修正译名…', () => retranslateGroupNotes(state.current), !state.current || String(state.current).startsWith('画师') || state.current === '整合串'], ['撤回上次译名修正', () => undoRetranslateNotes(), !state.lastRetranslate]]);
   $('#dict-open').onclick = () => {
     try {
       openDictDrawer();
@@ -2398,16 +2816,18 @@ async function init() {
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'v') { e.preventDefault(); pasteAndImport(); }
     else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'i') { e.preventDefault(); openPromptImport(); }
   });
+  $('#sections-manage').onclick = () => openSectionsManager();
   $('#groups-toggle').onclick = () => { state.listCollapsed = !state.listCollapsed; saveSidebarState(); refreshGroups(); };
   $('#groups-expand-all').onclick = () => {
     if (state.folders.size) state.folders.clear();
     else {
-      for (const folder of FOLDERS) if (folderRows(folder.key).length) state.folders.add(`folder:${folder.key}`);
+      for (const section of state.sections) state.folders.add(`folder:${section.key}`);
       for (const [name, g] of Object.entries(state.groups)) if (Object.values(state.groups).some(x => x.parent === name)) state.folders.add(`group:${name}`);
     }
     saveSidebarState(); refreshGroups();
   };
   $('#topmost').onchange = e => api.topmost(e.target.checked);
+  $('#quick-palette-open').onclick = () => api.openQuickPalette();
   document.querySelectorAll('.module-tabs button').forEach(button => button.onclick = () => setModule(button.dataset.module));
   $('#gen-settings').onclick = openGenSettings;
   $('#gen-settings-2').onclick = openGenSettings;

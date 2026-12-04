@@ -4,12 +4,12 @@
   <header class="topbar">
     <div class="brand"><span class="brand-mark">画</span><span class="brand-text">画师串管理器</span></div>
     <nav class="module-tabs" role="tablist"><button type="button" data-module="library" class="active">词库</button><button type="button" data-module="generate">生图</button></nav>
-    <div class="topbar-right"><button id="undo-btn" class="icon-button" title="撤回上一步" disabled>↶ 撤回</button><label class="switch"><input type="checkbox" id="topmost"> 窗口置顶</label></div>
+    <div class="topbar-right"><button id="quick-palette-open" type="button">提示词小窗</button><button id="undo-btn" class="icon-button" title="撤回上一步" disabled>↶ 撤回</button><label class="switch"><input type="checkbox" id="topmost"> 窗口置顶</label></div>
   </header>
   <div class="workspace">
     <aside class="sidebar">
       <div id="library-side" class="side-section">
-        <div class="side-title"><span>我的分组</span><div class="side-title-btns"><button id="groups-expand-all" class="icon-button" title="展开/折叠全部目录">▸</button><button id="groups-toggle" class="icon-button" title="收起/展开分组列表">⌄</button></div></div>
+        <div class="side-title"><span>我的分组</span><div class="side-title-btns"><button id="sections-manage" class="icon-button" title="管理目录（新增/改名/删除）">⚙</button><button id="groups-expand-all" class="icon-button" title="展开/折叠全部目录">▸</button><button id="groups-toggle" class="icon-button" title="收起/展开分组列表">⌄</button></div></div>
         <nav id="group-list" class="group-list"></nav>
         <div class="side-actions"><button class="primary" id="new-group" title="新建顶级分类 / 子分类">＋ 新建分类</button><button id="data-menu" title="导入旧数据 / 导出数据">数据…</button></div>
       </div>

@@ -1,0 +1,48 @@
+/* ===== 生图：历史分组 / 大图预览 / 种子操作 ===== */
+.group-filter, .new-group-input { max-width: 150px; }
+
+.history-rename { display: flex; gap: var(--gap-2); margin: 2px 0 var(--gap-3); }
+.history-rename input { max-width: 200px; }
+
+.shot.as-button { padding: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--panel-2); cursor: zoom-in; }
+.viewer-mask { position: fixed; inset: 0; background: rgba(42,38,32,.5); z-index: 95; display: grid; place-items: center; }
+.viewer-panel {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 24px 60px rgba(42,38,32,.24); width: min(920px, 94vw); max-height: 92vh;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.viewer-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.viewer-image { position: relative; display: grid; place-items: center; background: var(--panel-2); min-height: 320px; }
+.viewer-image img { max-width: 100%; max-height: 58vh; object-fit: contain; }
+.viewer-nav {
+  position: absolute; top: 50%; transform: translateY(-50%); left: 10px;
+  width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border);
+  background: var(--panel); font-size: 18px; opacity: .9;
+}
+.viewer-nav.right { left: auto; right: 10px; }
+.viewer-nav:disabled { opacity: .25; }
+
+/* ===== img2img 参考图 / 读图回填 ===== */
+.ref-dropzone {
+  border: 1px dashed var(--border); border-radius: 8px; padding: 8px;
+  display: flex; align-items: center; gap: 8px; min-height: 64px;
+}
+.ref-dropzone.is-drag { border-color: var(--accent); background: rgba(178,59,46,.08); }
+.ref-thumb { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
+.ref-empty { color: var(--muted); font-size: 11.5px; flex: 1; }
+.meta-panel { width: min(620px, 92vw); }
+.meta-body { padding: 12px 14px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.meta-line { margin: 0; font-size: 12px; }
+.meta-prompt {
+  margin: 0; font-family: var(--font-mono); font-size: 11.5px;
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px; max-height: 160px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+}
+
+/* 历史回收站：记录带 trashed 标记，图片还在磁盘，恢复即整包回写。 */
+.trash-list { display: flex; flex-direction: column; gap: var(--gap-2); }
+.trash-row { display: flex; align-items: center; gap: var(--gap-2); padding: var(--gap-2); border: 1px solid var(--border); border-radius: var(--r-sm); }
+.trash-thumb { width: 44px; height: 34px; flex: none; overflow: hidden; border-radius: 4px; background: var(--surface-2); display: grid; place-items: center; color: var(--faint); }
+.trash-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.trash-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.trash-main small { color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

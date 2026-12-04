@@ -1,0 +1,462 @@
+/* ============================================================
+   朱砂档案 · 版式重排
+   颜色令牌见 :root。这一块只改结构 / 形态 / 间距 / 对齐，
+   不改业务逻辑，也不改交互行为。放在最后，靠顺序覆盖前面的旧规则。
+   ============================================================ */
+
+/* ---------- 顶栏：书脊式索引 ---------- */
+.topbar {
+  gap: 0;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border-strong);
+  box-shadow: none;
+}
+.brand {
+  gap: 12px;
+  padding-right: 18px;
+  border-right: 1px solid var(--border);
+  letter-spacing: 3px;
+}
+.brand::before {
+  width: 30px; height: 30px;
+  border-radius: 3px;
+  font-size: 15px;
+  letter-spacing: 0;
+}
+/* 副题：把「工具」读成「档案」，字号极小、字距极大，只作气质不抢焦点 */
+.brand::after {
+  content: "颜料档案";
+  margin-left: 2px;
+  padding-left: 16px;
+  border-left: 1px solid var(--border);
+  font-family: var(--font-sans);
+  font-size: 10px; font-weight: 400;
+  letter-spacing: .24em;
+  color: var(--faint);
+}
+.tabs {
+  align-items: stretch;
+  height: 100%;
+  gap: 0;
+  margin-left: 20px;
+}
+/* Tab 从「胶囊」改成「书页下划线」：选中靠朱砂短线，不靠色块 */
+.tab {
+  height: 100%;
+  margin: 0 14px;
+  padding: 0 1px;
+  border: 0; border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  font-size: 13px; font-weight: 500;
+  color: var(--muted);
+}
+.tab:hover { background: transparent; color: var(--text); }
+.tab.is-active {
+  background: transparent;
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.topbar-actions { gap: 8px; }
+
+/* ---------- 左栏：档案抽屉 ---------- */
+.library-view { grid-template-columns: 268px minmax(0, 1fr); }
+.library-side {
+  background: var(--surface-2);
+  border-right: 1px solid var(--border);
+}
+/* 标题栏改成档案盒标签：小号、大写感字距 */
+.side-head {
+  padding: 16px 18px 10px;
+  border-bottom: 0;
+  font-size: 10px; font-weight: 500;
+  letter-spacing: .18em;
+  color: var(--faint);
+}
+.tree { padding: 0 0 28px; }
+.tree-section { margin-top: 2px; }
+.tree-folder {
+  padding: 15px 18px 6px;
+  font-size: 10px; letter-spacing: .16em;
+  color: var(--faint);
+}
+/* 分组行：4px 色卡条贴左缘 + 固定行高 + 等宽计数 */
+.tree-row {
+  height: 34px;
+  padding-right: 16px;
+  gap: 9px;
+  border: 0;
+  border-left: 4px solid var(--cat, transparent);
+  border-radius: 0;
+  font-size: 12.5px;
+  color: var(--text-2);
+  transition: background .14s ease, color .14s ease;
+}
+.tree-row:hover { background: var(--surface); color: var(--text); }
+.tree-row.is-active {
+  background: var(--surface);
+  border-left-color: var(--accent);
+  color: var(--accent-down);
+  font-weight: 600;
+}
+.tree-row.is-active .tree-count { color: var(--accent); }
+.tree-count {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.tree-merge { margin: 0; }
+
+/* ---------- 中栏：标本卡墙 ---------- */
+.library-toolbar {
+  gap: 10px;
+  padding: 12px 20px;
+  min-height: 62px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.library-stats {
+  min-height: 34px;
+  padding: 0 20px;
+  background: transparent;
+  border-bottom: 1px dashed var(--border);
+  font-size: 11px;
+  letter-spacing: .02em;
+}
+.library-cards { padding: 18px 20px 56px; }
+.tag-grid {
+  grid-template-columns: repeat(auto-fill, minmax(252px, 1fr));
+  gap: 10px;
+}
+/* 标本卡：4px 分类色条 + 44 缩略图 + 两行文字（名称 / 中文）+ 圆形加入键 */
+.tag-card {
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 68px;
+  padding: 11px 10px 11px 13px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--cat, var(--border-strong));
+  border-radius: 10px;
+  transition: border-color .16s ease, background .16s ease, transform .16s ease;
+}
+.tag-card:hover {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  border-left-color: var(--cat, var(--accent));
+  transform: translateY(-1px);
+}
+.tag-card.is-selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.tag-thumb {
+  width: 44px; height: 44px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.tag-card-body {
+  display: flex; flex-direction: column; gap: 3px;
+  min-width: 0;
+}
+.tag-card-name { gap: 6px; }
+.tag-card-text {
+  font-size: 13px; font-weight: 600;
+  letter-spacing: .005em;
+}
+/* 中文释义：卡面的第二行，等宽感的小字，承担「标本标签」的信息 */
+.tag-card-note {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tag-card-actions { gap: 2px; }
+/* 加入组合：默认就画成朱砂圆环，未悬停也可见（静止态唯一的圆形控件） */
+.tag-card-actions .card-act:first-child {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  border-radius: 999px;
+}
+.tag-card-actions .card-act:first-child:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.card-act { border-radius: 999px; }
+
+/* 紧凑列表：保留密度，但加色条与呼吸 */
+.tag-grid.is-compact { gap: 2px; }
+.tag-row {
+  padding: 7px 12px;
+  border-left-width: 4px;
+  border-radius: 0;
+  font-size: 12.5px;
+}
+.tag-row:hover { background: var(--surface); }
+.tag-row.is-selected { background: var(--accent-softer); box-shadow: inset 0 0 0 1px var(--accent-line); }
+
+/* 分组标题：像档案分类标签 */
+.group-heading {
+  padding: 4px 2px 12px;
+  font-size: 11px; font-weight: 600;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+/* ---------- 组合抽屉：调色盘 ---------- */
+.drawer-head { border-bottom: 1px solid var(--border-strong); }
+
+/* 空缩略图：用分类色描边与符号，让它成为「色卡样张」而不是空方框 */
+.tag-card .tag-thumb.is-empty {
+  background: var(--surface);
+  border-color: var(--cat, var(--border-strong));
+  border-style: dashed;
+}
+.tag-card .tag-thumb.is-empty .tag-thumb-empty {
+  color: var(--cat, var(--faint));
+  font-size: 15px;
+  opacity: .7;
+}
+/* 标本卡：色条再加一道内衬，深色分类（如整合串的墨黑）也能看出「这是一条色标」 */
+.tag-card {
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, .55);
+}
+
+/* 标本编号：CSS 计数器生成两位序号，强化「档案标本」的阅读感，不依赖后端数据 */
+.tag-grid { counter-reset: specimen; }
+.tag-card { counter-increment: specimen; min-height: 64px; padding: 10px 10px 10px 13px; }
+.tag-card-name::before {
+  content: counter(specimen, decimal-leading-zero);
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: .02em;
+  color: var(--accent);
+  opacity: .7;
+}
+/* 抽屉标题回到 600，符合字重纪律；副标题用极小字距撑开「调色盘」气质 */
+.drawer-head strong {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .04em;
+}
+.drawer-count {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--accent);
+}
+
+/* 色条改用伪元素：贴边矩形色条 + 卡片 overflow 裁切，消除 border-radius 处的弧形缺口 */
+.tag-card {
+  position: relative;
+  overflow: hidden;
+  border-left: 1px solid var(--border);
+  padding-left: 16px;
+}
+.tag-card::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 4px;
+  background: var(--cat, var(--border-strong));
+}
+.tag-card:hover::before { background: var(--cat, var(--accent)); }
+
+/* 计数改回无衬线 + 等宽数字，避免等宽字体把小数字拉成「1 9 5」 */
+.tree-count {
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+}
+
+/* 父文件夹的「本级 / 含子」：含子部分弱化，避免和本级数字抢注意力 */
+.tree-count em { font-style: normal; opacity: .55; }
+
+/* 紧凑视图也走「档案条目」语言：编号 + 色条 + 圆环，不再是裸文字行 */
+.tag-grid.is-compact { counter-reset: specimen; gap: 0; }
+.tag-row {
+  counter-increment: specimen;
+  height: 38px;
+  padding: 0 12px 0 14px;
+  gap: 10px;
+  border-left-width: 4px;
+  border-radius: 0;
+  box-shadow: inset 0 -1px 0 var(--border);
+  font-size: 12.5px;
+}
+.tag-row:last-child { box-shadow: none; }
+.tag-row:hover { background: var(--surface); }
+.tag-row::before {
+  content: counter(specimen, decimal-leading-zero);
+  flex: none;
+  width: 18px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--accent);
+  opacity: .65;
+}
+.tag-row .card-act:first-of-type {
+  width: 22px; height: 22px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  color: var(--accent);
+}
+.tag-row .card-act:first-of-type:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.tag-row.is-selected { background: var(--accent-softer); box-shadow: inset 0 0 0 1px var(--accent-line); }
+
+/* 工具栏收紧，避免常用按钮被挤到第二行 */
+.library-toolbar { gap: 8px; }
+.library-toolbar .search-input { max-width: 360px; }
+.tb-group + .tb-group { margin-left: 2px; padding-left: 10px; }
+
+/* 色条自身带圆角，确保与卡片 10px 圆角贴合（不依赖 overflow 裁切） */
+.tag-card { overflow: hidden; border-radius: 10px; }
+.tag-card::before {
+  border-radius: 9px 0 0 9px;
+}
+
+/* ===== 可搜索下拉：分组 / 词条这类长清单 ===== */
+.search-select { position: relative; }
+.ss-trigger {
+  display: flex; align-items: center; gap: 6px; width: 100%; height: var(--h-sm);
+  padding: 0 9px; border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  background: var(--surface); color: var(--text); font-size: 12px; text-align: left;
+}
+.ss-trigger:hover:not(:disabled) { border-color: var(--accent-line); }
+.ss-trigger.is-open { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
+.ss-trigger:disabled { opacity: .55; cursor: not-allowed; }
+.ss-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-value.is-empty { color: var(--muted); }
+.ss-caret { flex: none; font-size: 9px; color: var(--muted); }
+.ss-pop {
+  position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 12;
+  display: flex; flex-direction: column; gap: 5px; padding: 6px;
+  background: var(--surface); border: 1px solid var(--border-strong);
+  border-radius: var(--r-md); box-shadow: 0 14px 32px rgba(42,38,32,.16);
+}
+.ss-search { height: 26px; font-size: 12px; }
+.ss-list { max-height: 208px; overflow: auto; display: flex; flex-direction: column; gap: 1px; }
+.ss-opt {
+  display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 5px 7px;
+  border: 0; border-radius: 5px; background: transparent; color: var(--text);
+  font-size: 12px; text-align: left;
+}
+.ss-opt:hover { background: var(--accent-softer); }
+.ss-opt.is-active { background: var(--accent-soft); color: var(--accent-down); font-weight: 600; }
+.ss-opt-label { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-opt-hint { flex: 1; min-width: 0; color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-empty { margin: 6px; font-size: 11px; color: var(--muted); }
+
+/* 确认入库：跨分组重复的「移入本组 / 去重跳过」开关 */
+.review-row { grid-template-columns: 28px minmax(0,1.5fr) 76px minmax(0,1.2fr) 160px 172px; }
+.review-match { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
+.review-match .mini { flex: none; height: 20px; padding: 0 6px; font-size: 10px; white-space: nowrap; }
+.review-match .mini.is-active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-down); font-weight: 600; }
+
+/* ===== 生图历史与素材：两列卡片（对齐 Langbai 参考） ===== */
+.history-filter-row { display: flex; gap: var(--gap-3); margin: var(--gap-3) 0 var(--gap-2); }
+.history-filter-row .group-filter { flex: 1; min-width: 0; max-width: none; }
+.history-toolbar { display: flex; align-items: center; gap: var(--gap-3); margin: var(--gap-3) 0; flex-wrap: wrap; }
+.history-toolbar .danger:not(:disabled) { color: var(--danger, #b23b2e); }
+.history-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap-3); }
+.history-grid > .empty { grid-column: 1 / -1; }
+.history-card {
+  position: relative; min-width: 0; overflow: hidden;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+}
+.history-card:hover { border-color: var(--accent-line); }
+.history-card-img {
+  position: relative; display: block; width: 100%; aspect-ratio: 4 / 3;
+  padding: 0; border: 0; background: var(--panel-2); overflow: hidden; cursor: pointer;
+}
+.history-card-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.history-card-img .no-thumb { width: 100%; height: 100%; display: grid; place-items: center; color: var(--muted); font-size: 11px; }
+.history-card-star { position: absolute; top: 5px; right: 6px; color: #d8a531; font-size: 13px; text-shadow: 0 1px 2px rgba(0,0,0,.35); }
+.history-card-multi {
+  position: absolute; top: 5px; left: 6px; padding: 1px 5px; border-radius: 8px;
+  background: rgba(0,0,0,.55); color: #fff; font-size: 10px; font-variant-numeric: tabular-nums;
+}
+.history-card-foot { position: relative; height: 26px; display: flex; align-items: center; padding: 0 8px; }
+.history-card-model {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 10.5px; color: var(--muted); transition: opacity .12s ease;
+}
+.history-card-group {
+  position: absolute; inset: 3px 6px; max-width: none; font-size: 10.5px; padding: 1px 4px;
+  opacity: 0; pointer-events: none; transition: opacity .12s ease;
+}
+.history-card:hover .history-card-group,
+.history-card:focus-within .history-card-group { opacity: 1; pointer-events: auto; }
+.history-card:hover .history-card-model { opacity: 0; }
+
+/* 版本接续：操作条上的胶囊 + 历史卡片的接续点标记 */
+.gen-parent {
+  display: inline-flex; align-items: center; gap: 3px; flex: none;
+  height: 22px; padding: 0 3px 0 9px; border-radius: 999px;
+  background: var(--accent-softer); color: var(--accent-down);
+  font-size: 11px; white-space: nowrap;
+}
+.gen-parent button {
+  width: 16px; height: 16px; display: grid; place-items: center; padding: 0;
+  border: 0; border-radius: 50%; background: transparent; color: inherit;
+  font-size: 12px; line-height: 1;
+}
+.gen-parent button:hover { background: var(--accent-line); }
+.history-card.is-parent { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-softer); }
+.history-card.is-parent .history-card-model { color: var(--accent-down); }
+
+/* ============================================================
+   窄容器对齐修复（画布窗口 220–320px 宽）
+   规则：按钮文字不换行；一行放不下就整行换行，不允许把字挤断或切掉。
+   ============================================================ */
+button, .mini, .ghost, .linklike { white-space: nowrap; }
+button { flex-shrink: 0; }
+.inline-actions > *, .history-toolbar > button, .history-group-create > button { flex: 0 0 auto; }
+.inline-actions .grow, .history-toolbar .grow { flex: 1 1 auto; min-width: 0; }
+
+/* 历史与素材：标题独占一行，操作按钮另起一行且不被压扁 */
+.result-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.result-head h2 { flex: 1 1 100%; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; }
+.result-head > .inline-actions { flex: 0 0 auto; }
+.result-head .inline-actions .mini { min-width: 0; padding: 0 8px; }
+.history-filter-row { display: flex; flex-wrap: wrap; gap: var(--gap-3); align-items: center; }
+.history-filter-row .group-filter { flex: 1 1 96px; min-width: 96px; max-width: none; }
+.history-filter-row > .mini { flex: 0 0 auto; }
+.history-group-create { display: flex; align-items: center; gap: var(--gap-3); }
+.history-group-create input { flex: 1 1 auto; min-width: 48px; max-width: none; }
+.history-group-create .mini { flex: 0 0 auto; }
+.history-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-3); }
+.history-card-group {
+  left: 6px; right: 6px; top: 3px; bottom: 3px;
+  width: calc(100% - 12px); max-width: none; margin: 0; box-sizing: border-box;
+}
+
+/* 账户与连接：状态行按空间换行，余额右对齐，不把「测试连接」挤到 Key 上 */
+.account-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 8px; }
+.account-pick { flex: 1 1 100%; min-width: 0; }
+.account-pick select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.account-manage { flex: 0 0 auto; margin-left: auto; }
+.account-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.account-meta > * { flex: 0 0 auto; }
+.account-meta .anlas-line { flex: 1 1 auto; min-width: 84px; margin-left: auto; text-align: right; }
+
+/* 风格提示词：矮窗口里只保留输入框，其余控件由模块坞打开正常尺寸窗口后再用 */
+.cw-window[data-module='style'].is-compact .param-label,
+.cw-window[data-module='style'].is-compact .inline-actions,
+.cw-window[data-module='style'].is-compact .style-name { display: none; }
+.cw-window[data-module='style'].is-compact .style-prompt { height: 100%; min-height: 0; }
+.cw-window[data-module='account'].is-compact .anlas-line,
+.cw-window[data-module='prompts'].is-compact .pseg-foot { display: none; }
+.cw-window.is-compact .cw-win-badge { display: none; }

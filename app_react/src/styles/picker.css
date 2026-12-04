@@ -1,0 +1,58 @@
+/* 无遮罩侧栏：只占右侧一条，左侧应用保持可点击。 */
+.picker-mask {
+  position: fixed; inset: 0; pointer-events: none;
+  display: flex; justify-content: flex-end; z-index: 20;
+}
+.picker {
+  width: min(460px, 92vw); height: 100%;
+  pointer-events: auto;
+  background: var(--panel); border-left: 1px solid var(--border);
+  display: flex; flex-direction: column;
+  box-shadow: -12px 0 30px rgba(0, 0, 0, .16);
+}
+.picker-head, .picker-tools, .picker-foot { padding: 12px 14px; }
+.picker-head {
+  display: flex; align-items: center; justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+}
+.picker-head h2, .modal-head h2 {margin: 0; font-size: 14px;}
+.picker-tools { display: flex; flex-direction: column; gap: 8px; }
+.picker-list {
+  flex: 1; overflow: auto; padding: 4px 8px 8px;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.picker-row {
+  display: flex; align-items: center; gap: var(--gap-2); width: 100%;
+  text-align: left; background: transparent;
+  border: 1px solid transparent; border-radius: 7px;
+  padding: var(--gap-2);
+}
+.picker-row:hover { background: var(--accent-softer); }
+.picker-row.is-picked { border-color: var(--accent); background: var(--accent-soft); }
+.picker-thumb {
+  width: 36px; height: 36px; flex: none; display: block; overflow: hidden;
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2);
+}
+.picker-thumb img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.picker-thumb-empty { width: 100%; height: 100%; display: grid; place-items: center; color: var(--faint); font-size: 13px; }
+.picker-check {
+  width: 15px; height: 15px; border: 1px solid var(--border);
+  border-radius: 4px; display: grid; place-items: center;
+  font-size: 11px; color: var(--accent); flex: none;
+}
+.picker-text, .tag-card-text, .combo-text {
+  flex: 1; font-family: var(--font-mono); font-size: 12px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.picker-note {
+  color: var(--muted); font-size: 11px; max-width: 42%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.picker-weight {
+  font-size: 10px; color: var(--accent-2);
+  border: 1px solid var(--border); border-radius: 8px; padding: 0 5px;
+}
+.picker-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  border-top: 1px solid var(--border);
+}

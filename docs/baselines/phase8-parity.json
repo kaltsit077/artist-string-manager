@@ -1,0 +1,50 @@
+{
+  "generatedAt": "2026-11-30T08:42:29.814Z",
+  "old": {
+    "groups": 21,
+    "tags": 703
+  },
+  "new": {
+    "groups": 21,
+    "tags": 703
+  },
+  "checks": [
+    {
+      "name": "目录 key/label",
+      "pass": true
+    },
+    {
+      "name": "目录树结构",
+      "pass": true
+    },
+    {
+      "name": "载入后的 groups 快照",
+      "pass": true
+    },
+    {
+      "name": "全部词条格式化输出",
+      "pass": true
+    },
+    {
+      "name": "组合样例选取",
+      "pass": true
+    },
+    {
+      "name": "组合输出（带分类）",
+      "pass": true
+    },
+    {
+      "name": "组合输出（纯提示词）",
+      "pass": true
+    },
+    {
+      "name": "入库结果",
+      "pass": true
+    },
+    {
+      "name": "入库后 groups",
+      "pass": true
+    }
+  ],
+  "pass": true
+}

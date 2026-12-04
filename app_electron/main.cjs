@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, clipboard, shell, net, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, clipboard, shell, net, safeStorage, Menu } = require('electron');
 const { pathToFileURL } = require('node:url');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -15,8 +15,10 @@ const SORT_MODES = ['asc', 'desc', 'uses', 'fav'];
 const SORT_ALIASES = { manual: 'asc', name_asc: 'asc', name_desc: 'desc', weight_asc: 'asc', weight_desc: 'desc', shuffle: 'asc' };
 const CATEGORY_DEFS = new Map(parser.CATEGORY_TREE.map(item => [item.key, item]));
 let win;
+let quickPaletteWin;
 let rootDir;
 let groups = {};
+let sections = [];
 let migrated = false;
 let dict = dictionary.empty();
 let dictMeta = { loaded: false, count: 0, source: '', fileName: '', importedAt: '', format: '' };
@@ -40,6 +42,7 @@ function logError(error) {
   try { fs.appendFileSync(path.join(app.getPath('userData'), 'artist-manager-startup.log'), `${new Date().toISOString()}\n${message}\n\n`, 'utf8'); } catch {}
 }
 const dataPath = () => path.join(rootDir, 'artist_group_tags.json');
+const sectionsPath = () => path.join(rootDir, 'sections.json');
 const imageRoot = () => path.join(rootDir, 'images');
 const safeName = (s, max = 40) => {
   let name = String(s).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().replace(/[ .]+$/g, '') || 'unnamed';
@@ -166,6 +169,32 @@ function normalize(seedCategories = false) {
     const beforeClean = g.tags.length;
     g.tags = g.tags.filter(tag => !(tag && typeof tag === 'object' && parser.isSectionMarker(tag.text)));
     if (g.tags.length !== beforeClean) migrated = true;
+    // 画师分组的 artist: 由分组前缀统一输出，词条名不再保留；旧数据在这里就地清洗。
+    const artistGroup = name.startsWith('画师') || /artist/i.test(g.prefix || '') || /artist/i.test(g.suffix || '');
+    if (artistGroup) {
+      for (const t of g.tags) {
+        if (!t || typeof t.text !== 'string') continue;
+        const m = t.text.match(/^\s*artist\s*[:：]\s*(.+)$/i);
+        if (m) { t.text = m[1].trim(); migrated = true; }
+      }
+      // 去掉 artist: 后可能出现同名副本，合并成一条，别让清洗制造重复。
+      const seen = new Map();
+      const kept = [];
+      for (const t of g.tags) {
+        if (!t || typeof t !== 'object') continue;
+        const key = String(t.text || '').trim().toLowerCase();
+        const prev = key ? seen.get(key) : null;
+        if (!key || !prev) { if (key) seen.set(key, t); kept.push(t); continue; }
+        if (!prev.folder && t.folder) prev.folder = t.folder;
+        if (!prev.note && t.note) prev.note = t.note;
+        if (!prev.display_name && t.display_name) prev.display_name = t.display_name;
+        if (!prev.link && t.link) prev.link = t.link;
+        if (t.favorite) prev.favorite = true;
+        if ((Number(t.uses) || 0) > (Number(prev.uses) || 0)) prev.uses = t.uses;
+        migrated = true;
+      }
+      if (kept.length !== g.tags.length) g.tags = kept;
+    }
     if (name.includes('/')) g.parent ??= name.slice(0, name.indexOf('/'));
     if (g.parent) g.label ??= name.slice(name.indexOf('/') + 1);
     if (g.category && !g.layout) g.layout = (CATEGORY_DEFS.get(name) || {}).layout || (g.parent ? 'cards' : 'compact');
@@ -215,6 +244,50 @@ function save() {
   writeJsonFile(dataPath(), groups);
 }
 
+// 目录是可自定义实体：{key,label}。key 稳定，改名只动 label；删除目录后其下分组变独立顶级。
+function normalizeSections(value) {
+  if (!Array.isArray(value)) return null;
+  const seen = new Set();
+  const out = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue;
+    const key = safeName(item.key, 60);
+    const label = String(item.label ?? key).trim().slice(0, 60) || key;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ key, label });
+  }
+  return out;
+}
+function loadSections() {
+  let value = null;
+  try { value = JSON.parse(fs.readFileSync(sectionsPath(), 'utf8')); } catch {}
+  sections = normalizeSections(value) || parser.DEFAULT_SECTIONS.map(s => ({ ...s }));
+  saveSections();
+}
+function saveSections() { writeJsonFile(sectionsPath(), sections); }
+
+// 首次给没有 section 的顶级分组补归属（沿用旧 FOLDER_OF 名字映射），老数据外观不变。
+// 未知名字的顶级分组保持无 section —— 它们会作为独立顶级分组显示，不再塞进「其他」。
+function migrateGroupSections() {
+  const legacy = {
+    '画师': '画师',
+    '画质': '画面与风格', '画风': '画面与风格', '肌肤与材质': '画面与风格', '光影': '画面与风格', '色彩': '画面与风格',
+    '人物与角色': '主体与场景', '动作与姿势': '主体与场景', '服装': '主体与场景', '表情': '主体与场景', '背景': '主体与场景', '构图与镜头': '主体与场景',
+    '其他': '其他与留档', '整合串': '其他与留档'
+  };
+  const keys = new Set(sections.map(s => s.key));
+  for (const [name, group] of Object.entries(groups)) {
+    if (!group || name.includes('/')) continue;
+    if (group.section === undefined && legacy[name]) {
+      group.section = legacy[name];
+      migrated = true;
+    }
+    // 清掉指向已删除目录的归属，让它变回独立顶级分组。
+    if (group.section && !keys.has(group.section)) { delete group.section; migrated = true; }
+  }
+}
+
 function load() {
   fs.mkdirSync(imageRoot(), { recursive: true });
   let rawText = '';
@@ -227,9 +300,11 @@ function load() {
     groups = {};
   }
   migrated = false;
+  loadSections();
   const marker = path.join(rootDir, '.initialized');
   const seed = Object.keys(groups).length === 0 && !fs.existsSync(marker);
   normalize(seed);
+  migrateGroupSections();
   try { fs.writeFileSync(marker, new Date().toISOString(), 'utf8'); } catch {}
   // 分类迁移前留一份原始快照，避免改名/合并无法回退。
   if (migrated && rawText) {
@@ -289,15 +364,41 @@ function itemFolder(group, tag) {
   folder = uniqueDir(groupDir(group), safeName(tag.text)); fs.mkdirSync(folder, { recursive: true });
   tag.folder = path.relative(rootDir, folder).replaceAll('\\', '/'); return folder;
 }
-function snapshot() { return { groups, rootDir, migrated }; }
+function snapshot() { return { groups, rootDir, migrated, sections }; }
+// 右键「粘贴/复制/剪切/全选」由应用菜单的编辑角色提供；没有应用菜单时在 Windows/Linux 上
+// 输入框右键只有「检查」等项，粘贴不可用。这里补一份标准编辑菜单，保持原生粘贴可用。
+function installEditMenu() {
+  const template = [
+    { role: 'editMenu' },
+    ...(process.platform === 'darwin' ? [{ role: 'windowMenu' }] : []),
+    { role: 'help', submenu: [{ label: '关于', role: 'about' }] }
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
 function createWindow() {
-  win = new BrowserWindow({ width: 1500, height: 920, minWidth: 1120, minHeight: 650, title: '画师串管理器', backgroundColor: '#0b1117', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  win = new BrowserWindow({ width: 1500, height: 920, minWidth: 1120, minHeight: 650, title: '画师串管理器', backgroundColor: '#0b1117', autoHideMenuBar: true, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   win.webContents.on('did-fail-load', (_event, code, description, url) => { const error = new Error(`Renderer load failed (${code}): ${description}; ${url}`); logError(error); dialog.showErrorBox('画师串管理器启动失败', error.message); });
   win.webContents.on('console-message', (_event, details) => { if (details.level >= 2) logError(new Error(`Renderer: ${details.message} (${details.sourceId}:${details.lineNumber})`)); });
   win.loadFile(path.join(__dirname, 'index.html'));
 }
+function openQuickPalette() {
+  if (quickPaletteWin && !quickPaletteWin.isDestroyed()) {
+    quickPaletteWin.show();
+    quickPaletteWin.focus();
+    return quickPaletteWin;
+  }
+  quickPaletteWin = new BrowserWindow({
+    width: 520, height: 760, minWidth: 380, minHeight: 480,
+    title: '提示词小窗', backgroundColor: '#181818', alwaysOnTop: true,
+    autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'quick-preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true }
+  });
+  quickPaletteWin.on('closed', () => { quickPaletteWin = null; });
+  quickPaletteWin.loadFile(path.join(__dirname, 'quick-palette.html'));
+  return quickPaletteWin;
+}
 process.on('uncaughtException', error => { logError(error); dialog.showErrorBox('画师串管理器启动失败', error?.message || String(error)); });
-// 数据放在 userData 下，与打包目录分离：重新打包不会连带删掉词库和图片。开发态另用一个隔离目录。
+// 开发态把 userData 留作旧数据迁移源；正式数据放在 app 文件夹旁，便于便携使用。
 if (!app.isPackaged) app.setPath('userData', path.join(__dirname, '.dev-data'));
 function migrateLegacyData(target) {
   const candidates = [
@@ -316,6 +417,18 @@ function migrateLegacyData(target) {
   if (fs.existsSync(images)) fs.cpSync(images, path.join(target, 'images'), { recursive: true });
   return source;
 }
+function migrateUserData(target) {
+  const source = path.join(app.getPath('userData'), 'data');
+  if (path.resolve(source) === path.resolve(target) || !fs.existsSync(path.join(source, 'artist_group_tags.json'))) return false;
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.mkdirSync(target, { recursive: true });
+  for (const entry of fs.readdirSync(source)) {
+    const from = path.join(source, entry);
+    const to = path.join(target, entry);
+    if (!fs.existsSync(to)) fs.cpSync(from, to, { recursive: true, errorOnExist: true, force: false });
+  }
+  return true;
+}
 
 const singleInstance = typeof app.requestSingleInstanceLock === 'function' ? app.requestSingleInstanceLock() : true;
 if (!singleInstance) {
@@ -325,19 +438,35 @@ if (!singleInstance) {
     if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
   });
   app.whenReady().then(() => {
-    rootDir = path.join(app.getPath('userData'), 'data');
+    // 开发版和项目内打包版共用项目根目录的 data 文件夹，避免每个 release 目录各自生成数据库。
+    const projectRoot = app.isPackaged
+      ? path.resolve(path.dirname(app.getPath('exe')), '..', '..')
+      : path.resolve(__dirname, '..');
+    rootDir = path.join(projectRoot, 'data');
     fs.mkdirSync(rootDir, { recursive: true });
-    if (!fs.existsSync(path.join(rootDir, 'artist_group_tags.json'))) migrateLegacyData(rootDir);
+    if (!fs.existsSync(path.join(rootDir, 'artist_group_tags.json')) && !migrateUserData(rootDir)) migrateLegacyData(rootDir);
     loadDictionary();
     loadGenSettings();
     loadTranslationSettings();
     pruneTrash();
-    load(); createWindow(); app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
+    load(); installEditMenu(); createWindow(); app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
   }).catch(error => { logError(error); dialog.showErrorBox('画师串管理器启动失败', error?.message || String(error)); app.quit(); });
 }
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 ipcMain.handle('data:snapshot', () => snapshot());
+ipcMain.handle('sections:save', (_e, value) => {
+  const normalized = normalizeSections(value);
+  if (!normalized) throw new Error('目录数据无效');
+  sections = normalized;
+  saveSections();
+  return snapshot();
+});
+ipcMain.handle('quick:groups-save', (event, next) => {
+  if (!quickPaletteWin || event.sender !== quickPaletteWin.webContents) throw new Error('无权修改词库');
+  if (!next || typeof next !== 'object' || Array.isArray(next) || JSON.stringify(next).length > 20_000_000) throw new Error('词库数据无效');
+  groups = next; normalize(); save(); return snapshot();
+});
 ipcMain.handle('groups:save', (_e, next) => { groups = next; normalize(); save(); return snapshot(); });
 // 删除不直接抹掉图片：先挪到 .trash，撤回时再挪回来。
 const trashRoot = () => path.join(rootDir, '.trash');
@@ -459,11 +588,16 @@ ipcMain.handle('dialog:import', async () => {
   save(); return { addedGroups, addedTags, snapshot: snapshot() };
 });
 ipcMain.handle('dialog:export', async () => { const r = await dialog.showSaveDialog(win, { defaultPath: 'artist_group_tags.json', filters: [{ name: 'JSON 数据', extensions: ['json'] }] }); if (r.canceled) return false; fs.writeFileSync(r.filePath, JSON.stringify(groups, null, 2), 'utf8'); return true; });
-ipcMain.handle('dialog:open-folder', (_e, rel) => { if (!rel) return; const p = path.resolve(rootDir, rel); if (p.startsWith(`${imageRoot()}${path.sep}`) && fs.existsSync(p)) shell.openPath(p); });
+ipcMain.handle('dialog:open-folder', async (_e, rel) => { if (!rel) return false; const p = path.resolve(rootDir, rel); if (!p.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(p)) return false; return (await shell.openPath(p)) === ''; });
 ipcMain.handle('dialog:open-link', (_e, url) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); });
 ipcMain.handle('clipboard:write', (_e, text) => clipboard.writeText(text));
 ipcMain.handle('clipboard:read', () => clipboard.readText());
 ipcMain.handle('window:topmost', (_e, value) => win?.setAlwaysOnTop(Boolean(value)));
+ipcMain.handle('window:quick-open', () => { openQuickPalette(); return true; });
+ipcMain.handle('window:quick-topmost', (event, value) => {
+  const senderWindow = BrowserWindow.fromWebContents(event.sender);
+  if (senderWindow && senderWindow === quickPaletteWin && !senderWindow.isDestroyed()) senderWindow.setAlwaysOnTop(Boolean(value));
+});
 ipcMain.handle('store:root', () => rootDir);
 ipcMain.handle('history:load', () => { try { return JSON.parse(fs.readFileSync(path.join(rootDir, 'artist_combo_history.json'), 'utf8')); } catch { return []; } });
 ipcMain.handle('history:save', (_e, items) => { writeJsonFile(path.join(rootDir, 'artist_combo_history.json'), items); return true; });
@@ -621,7 +755,7 @@ async function fetchDanbooru(url, headers, timeoutMs = 20000, preferNode = true)
   return fetchOnce(url, headers, timeoutMs, preferNode);
 }
 ipcMain.handle('danbooru:search', async (_e, query, limit = 24) => {
-  const q = String(query || '').trim();
+  const q = String(query || '').trim().replace(/^artist\s*[:：]\s*/i, '').trim();
   if (!q) return [];
   const url = `https://danbooru.donmai.us/posts.json?tags=${encodeURIComponent(q)}&limit=${Math.min(48, Number(limit) || 24)}`;
   const response = await fetchDanbooru(url, danbooruJsonHeaders, 12000);
@@ -744,6 +878,61 @@ ipcMain.handle('translation:google', async (_e, texts) => {
   const fetchImpl = net?.fetch ? net.fetch.bind(net) : fetch;
   return translationService.translateGoogle(texts, translationKey, fetchImpl);
 });
+// 按分组批量修正译名：词典优先、Google 补漏、强制覆盖旧 note（不再因"已有说明"跳过）。
+// 覆盖前整库备份，返回旧 note 快照供一键撤回。画师分组与整串不动。
+ipcMain.handle('notes:retranslate', async (_e, groupName) => {
+  const g = groups[groupName];
+  if (!g || !Array.isArray(g.tags) || groupName.startsWith('画师') || groupName === parser.MERGE_STRING) throw new Error('该分组不支持批量修正译名');
+  const tags = g.tags.filter(t => t && typeof t === 'object' && String(t.text || '').trim());
+  if (!tags.length) return { changed: 0, byDictionary: 0, byGoogle: 0, backup: '', notes: {} };
+  // 覆盖前备份整库（沿用现有 .bak 约定，pruneTrash 不管它，永久保留）。
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  const backup = `${dataPath()}.notes-${stamp}.bak`;
+  try { fs.copyFileSync(dataPath(), backup); } catch (e) { throw new Error(`备份失败，已中止：${e.message}`); }
+  const oldNotes = Object.fromEntries(tags.map(t => [t.text, String(t.note ?? '')]));
+  const hasZh = value => /[\u4e00-\u9fff]/.test(String(value || ''));
+  const results = new Array(tags.length).fill('');
+  const pending = [];
+  tags.forEach((t, i) => {
+    const zh = String(dict?.zh?.(t.text) || '').trim();
+    if (zh && zh !== t.text && hasZh(zh)) results[i] = zh;
+    else pending.push(i);
+  });
+  let byDictionary = tags.length - pending.length;
+  let byGoogle = 0;
+  if (pending.length) {
+    if (!translationKey) throw new Error('词典未覆盖的词需要 Google 翻译，但尚未配置密钥；请在「在线翻译设置」里配置后重试');
+    const fetchImpl = net?.fetch ? net.fetch.bind(net) : fetch;
+    let translated = [];
+    for (let i = 0; i < pending.length; i += 128) translated.push(...await translationService.translateGoogle(pending.slice(i, i + 128).map(j => tags[j].text), translationKey, fetchImpl));
+    pending.forEach((tagIndex, n) => { const zh = String(translated[n] || '').trim(); if (zh && zh !== tags[tagIndex].text && hasZh(zh)) { results[tagIndex] = zh; byGoogle++; } });
+  }
+  let changed = 0;
+  tags.forEach((t, i) => { if (results[i] && results[i] !== String(t.note ?? '')) { t.note = results[i]; changed++; } });
+  if (changed) save();
+  return { changed, byDictionary, byGoogle, backup, notes: oldNotes };
+});
+// 撤回批量修正：只把备份里该分组各词条的 note 还原，不动备份之后的其它改动。
+ipcMain.handle('notes:undo', (_e, { backup, group, notes }) => {
+  if (!backup || typeof backup !== 'string' || !/^artist_group_tags\.json\.notes-\d+\.bak$/.test(path.basename(backup))) throw new Error('无效的备份文件');
+  const abs = path.resolve(path.dirname(dataPath()), path.basename(backup));
+  if (!abs.startsWith(`${path.dirname(dataPath())}${path.sep}`) || !fs.existsSync(abs)) throw new Error('备份文件不存在');
+  const saved = JSON.parse(fs.readFileSync(abs, 'utf8'));
+  const g = groups[group];
+  if (!g || !Array.isArray(g.tags) || !saved?.[group] || !notes || typeof notes !== 'object') throw new Error('撤回数据无效');
+  // 以调用方传来的旧 note 为准还原（back up 里的同名字段也核对，防止备份被换）。
+  let restored = 0;
+  for (const t of g.tags) {
+    if (!t || !Object.prototype.hasOwnProperty.call(notes, t.text)) continue;
+    const old = notes[t.text];
+    const inBackup = (saved[group].tags || []).find(x => x && x.text === t.text);
+    if (!inBackup || String(inBackup.note ?? '') !== String(old)) continue;
+    t.note = old;
+    restored++;
+  }
+  if (restored) save();
+  return { restored, snapshot: snapshot() };
+});
 // 入库：粘贴来的内容可以「只解析入库」「只留档整串」「两者都要」，由渲染层的两个勾选决定。
 ipcMain.handle('prompt:commit', (_e, payload) => {
   const data = payload && typeof payload === 'object' ? payload : {};
@@ -762,11 +951,11 @@ ipcMain.handle('prompt:commit', (_e, payload) => {
     const target = String(item && item.target || '');
     if (!text || !groups[target] || parser.isSectionMarker(text)) { skipped++; continue; }
     const g = groups[target];
-    const hasArtistPrefixInGroup = /artist/i.test(g.prefix || '');
-    if (hasArtistPrefixInGroup) {
-      text = text.replace(/^artist\s*[:：]\s*/i, '').trim();
-    } else if (item.isArtistPrefix && !/^artist\s*[:：]/i.test(text)) {
-      text = `artist:${text}`;
+    // 画师名只存名字本身：artist: 由分组前缀（或输出时）统一补，不再写进词条名。
+    const isArtistTarget = String(target).startsWith('画师') || /artist/i.test(g.prefix || '') || /artist/i.test(g.suffix || '');
+    if (isArtistTarget) {
+      text = text.replace(/^\s*artist\s*[:：]\s*/i, '').trim();
+      if (!text) { skipped++; continue; }
     }
     const w = cleanWeight(item.weight);
     const normKey = parser.normalizeTextKey(text);

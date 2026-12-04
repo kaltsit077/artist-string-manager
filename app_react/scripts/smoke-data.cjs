@@ -1,0 +1,172 @@
+#!/usr/bin/env node
+// 阶段 4：数据层冒烟。用 data 核心 JSON 的副本启动新主进程逻辑（electron stub），
+// 验证：rootDir 指向副本、load() 完整执行、data:snapshot 结构、关键 IPC 往返、原子写入、
+// 真实 data 哈希不变。全程不碰真实 data。
+// 用法：npm run build 后 node scripts/smoke-data.cjs
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const Module = require('node:module');
+
+const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
+const DATA_DIR = path.join(PROJECT_ROOT, 'data');
+const NEW_MAIN = path.resolve(__dirname, '..', 'dist-electron', 'main.js');
+const TMP_BASE = path.join(PROJECT_ROOT, '_migration-tmp');
+const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+const COPY_DIR = path.join(TMP_BASE, `smoke-${stamp}`);
+
+const fail = (msg) => { console.error('SMOKE_DATA: FAIL'); console.error(msg); process.exit(1); };
+if (!fs.existsSync(NEW_MAIN)) fail(`缺少 ${NEW_MAIN}，请先 npm run build`);
+
+// 1. 复制核心 JSON（跳过 images/cache/dictionary 等大目录，避免冒烟开销）
+fs.mkdirSync(COPY_DIR, { recursive: true });
+for (const name of ['artist_group_tags.json', 'sections.json', 'prompt_imports.json', 'artist_combo_history.json', '.initialized']) {
+  const src = path.join(DATA_DIR, name);
+  if (fs.existsSync(src)) fs.copyFileSync(src, path.join(COPY_DIR, name));
+}
+// 不复制真实 generate/settings.json（含 API Key）；写入空配置，验证默认分支即可
+fs.mkdirSync(path.join(COPY_DIR, 'generate'), { recursive: true });
+fs.writeFileSync(path.join(COPY_DIR, 'generate', 'settings.json'), JSON.stringify({ apiKey: '', model: 'nai-diffusion-5-full', endpoint: '' }, null, 2), 'utf8');
+
+// 2. 真实 data 守卫哈希
+const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const guards = ['artist_group_tags.json', 'sections.json', 'prompt_imports.json']
+  .map(n => path.join(DATA_DIR, n)).filter(f => fs.existsSync(f));
+const before = new Map(guards.map(f => [f, sha(f)]));
+
+// 3. electron stub：收集 IPC handler，whenReady 立即 resolve
+const handlers = new Map();
+const winStub = {
+  webContents: { on: () => {} }, loadFile: () => {}, loadURL: () => {},
+  isMinimized: () => false, restore: () => {}, show: () => {}, focus: () => {},
+  isDestroyed: () => false, setAlwaysOnTop: () => {}, on: () => {}
+};
+const electronStub = {
+  app: {
+    isPackaged: false,
+    getPath: () => path.join(TMP_BASE, 'userdata'),
+    setPath: () => {},
+    whenReady: () => Promise.resolve(),
+    on: () => {},
+    quit: () => {},
+    requestSingleInstanceLock: () => true,
+    getVersion: () => '0.0.0'
+  },
+  BrowserWindow: class { constructor() { return winStub; } static getAllWindows() { return [winStub]; } static fromWebContents() { return winStub; } },
+  ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
+  dialog: {
+    showErrorBox: (title, message) => { throw new Error(`主进程弹错：${title} — ${message}`); },
+    showOpenDialog: async () => ({ canceled: true }), showSaveDialog: async () => ({ canceled: true })
+  },
+  clipboard: { writeText: () => {}, readText: () => '' },
+  shell: { openPath: async () => '', openExternal: () => {} },
+  net: { fetch: undefined },
+  safeStorage: { isEncryptionAvailable: () => false },
+  Menu: { setApplicationMenu: () => {}, buildFromTemplate: () => ({}) }
+};
+
+// 4. 指向副本并加载新主进程
+process.env.ARTIST_DATA_DIR = COPY_DIR;
+const m = new Module(NEW_MAIN, module);
+m.filename = NEW_MAIN;
+m.paths = Module._nodeModulePaths(path.dirname(NEW_MAIN));
+const origLoad = Module._load;
+Module._load = function (request, parent, isMain) {
+  if (request === 'electron') return electronStub;
+  return origLoad.call(this, request, parent, isMain);
+};
+try { m._compile(fs.readFileSync(NEW_MAIN, 'utf8'), NEW_MAIN); }
+finally { Module._load = origLoad; }
+
+(async () => {
+  const results = [];
+  const check = (name, fn) => { fn(); results.push(name); console.log(`  PASS ${name}`); };
+
+  // 等 app.whenReady().then(...) 完成（load 为同步执行）
+  await new Promise(r => setTimeout(r, 600));
+
+  // 旧契约 55 通道 + 8 新增（images:list / images:show-in-folder / gen:save-history / image:base64 / gen:quote / gen:export-zip / gen:convert-index / gen:copy-image）
+  check('注册 IPC 通道 = 63（55 基线 + 8 新增）', () => assert.equal(handlers.size, 63));
+  check('store:root 指向副本目录', () => {
+    const root = handlers.get('store:root')();
+    assert.equal(path.resolve(root), path.resolve(COPY_DIR));
+  });
+
+  const snap = handlers.get('data:snapshot')({});
+  check('data:snapshot 返回 {groups, rootDir, migrated, sections}', () => {
+    assert.ok(snap && typeof snap === 'object');
+    assert.equal(path.resolve(snap.rootDir), path.resolve(COPY_DIR));
+    assert.ok(snap.groups && typeof snap.groups === 'object');
+    assert.ok(Object.keys(snap.groups).length > 0);
+    assert.ok(Array.isArray(snap.sections) && snap.sections.length > 0);
+    assert.equal(typeof snap.migrated, 'boolean');
+  });
+  check('副本 artist_group_tags.json 为有效 JSON 且分组数一致', () => {
+    const saved = JSON.parse(fs.readFileSync(path.join(COPY_DIR, 'artist_group_tags.json'), 'utf8'));
+    assert.equal(Object.keys(saved).length, Object.keys(snap.groups).length);
+  });
+  check('无 .tmp 残留（原子写入清理）', () => {
+    const left = fs.readdirSync(COPY_DIR).filter(n => n.endsWith('.tmp'));
+    assert.equal(left.length, 0, `残留：${left.join(', ')}`);
+  });
+  check('prompt:parse 解析多词条', () => {
+    const parsed = handlers.get('prompt:parse')({}, 'masterpiece, 1girl, smile');
+    assert.ok(Array.isArray(parsed.entries) && parsed.entries.length >= 3);
+  });
+  check('prompt:translate 返回 {zh, en}', () => {
+    const t = handlers.get('prompt:translate')({}, 'smile', '表情');
+    assert.equal(typeof t.zh, 'string'); assert.equal(typeof t.en, 'string');
+  });
+  check('gen:options 返回 models/samplers/sizes', () => {
+    const o = handlers.get('gen:options')({});
+    assert.ok(o.models && o.samplers && o.sizes);
+  });
+  check('dict:status 返回 loaded 字段', () => {
+    const s = handlers.get('dict:status')({});
+    assert.equal(typeof s.loaded, 'boolean');
+  });
+  check('history:load 返回数组', () => assert.ok(Array.isArray(handlers.get('history:load')({}))));
+  check('sections:save 往返', () => {
+    const r = handlers.get('sections:save')({}, snap.sections.slice());
+    assert.ok(Array.isArray(r.sections));
+  });
+  check('groups:save 往返（写副本）', () => {
+    const r = handlers.get('groups:save')({}, JSON.parse(JSON.stringify(snap.groups)));
+    assert.ok(r.groups && Object.keys(r.groups).length > 0);
+  });
+  check('sections.json 已写回且有效', () => {
+    const value = JSON.parse(fs.readFileSync(path.join(COPY_DIR, 'sections.json'), 'utf8'));
+    assert.ok(Array.isArray(value) && value.length > 0);
+  });
+  check('gen:save-history 保留版本关系（workId / parentId / number）', () => {
+    handlers.get('gen:save-history')({}, [
+      { id: 'lin-1', createdAt: '2026/12/4 00:00:01', files: [], workId: 'lin-1', parentId: null, number: 1, branchId: 'lin-1', branchNumber: 0, operation: { kind: 'generate' } },
+      { id: 'lin-2', createdAt: '2026/12/4 00:00:02', files: [], workId: 'lin-1', parentId: 'lin-1', number: 2, branchId: 'lin-1', branchNumber: 0, operation: { kind: 'img2img' } }
+    ]);
+    const got = handlers.get('gen:history')({});
+    assert.equal(got.length, 2);
+    assert.equal(got[0].workId, 'lin-1');
+    assert.equal(got[1].parentId, 'lin-1');
+    assert.equal(got[1].branchId, 'lin-1');
+    assert.equal(got[1].number, 2);
+  });
+  check('gen:delete 删根后子版提升为新作品的第 1 版', () => {
+    handlers.get('gen:delete')({}, 'lin-1');
+    const got = handlers.get('gen:history')({});
+    assert.equal(got.length, 1);
+    assert.equal(got[0].parentId, null);
+    assert.equal(got[0].workId, 'lin-2');
+    assert.equal(got[0].number, 1);
+  });
+
+  check('真实 data 三个核心 JSON 哈希不变', () => {
+    for (const f of guards) assert.equal(sha(f), before.get(f), `${path.relative(PROJECT_ROOT, f)} 被改动`);
+  });
+
+  console.log(`\nSMOKE_DATA: PASS (${results.length} 项)`);
+  console.log(`  副本目录: ${path.relative(PROJECT_ROOT, COPY_DIR)}`);
+  process.exit(0);
+})().catch(e => fail(e && e.stack || String(e)));

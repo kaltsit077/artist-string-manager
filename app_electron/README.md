@@ -7,6 +7,6 @@ npm install
 npm start
 ```
 
-开发运行时优先读取旧版 `artist_manager/artist_group_tags.json`；若该文件不存在，则使用本目录的 `data` 目录。打包后从 exe 同目录读取 `artist_group_tags.json` 和 `images/`，可以直接沿用旧版便携包的数据布局。
+开发版和项目内打包版都使用仓库根目录的 `data/`。打包时排除此目录，切换版本不会产生第二份活动数据库。双击仓库根目录的 `不打包启动.bat` 可直接运行源码版本。
 
 数据和组合历史仍保存为 `artist_group_tags.json`、`artist_combo_history.json`。图片继续使用 `images/<分组目录>/<条目目录>/` 布局。原 Python 源码保留为迁移期间的回退版本。

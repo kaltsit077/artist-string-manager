@@ -5,12 +5,16 @@
 # Generated application bundles
 /build/
 /dist/
+app_react/dist/
+app_react/dist-electron/
 /release*/
 **/release/
 *.spec
 
 # Python environments and generated files
 **/.dev-data/
+/app_electron/data/
+/data/
 /.venv/
 /.dotnet-cli/
 __pycache__/
@@ -20,10 +24,17 @@ __pycache__/
 artist_group_tags.json
 artist_combo_history.json
 prompt_imports.json
+sections.json
+dictionary.json
+translation-settings.json
 *.bak
 *.before-*.bak
 images/
 **/images/
+/.trash/
+/cache/
+/generate/
+/.initialized
 *.log
 *.tmp
 
@@ -35,6 +46,7 @@ images/
 *.key
 *credentials*
 *token*
+!app_electron/styles/tokens.css
 
 # OS/editor files
 .DS_Store
@@ -42,5 +54,13 @@ Thumbs.db
 .idea/
 .vscode/
 
+# 本地工作区数据与归档截图不入库
+.workbuddy/
+/*.exe
+docs/screenshots/
+docs/screenshots.bak-before-cinnabar/
+
 # External reference checkout is not part of this project
 /_ref_check/
+_migration-backup/
+_migration-tmp/

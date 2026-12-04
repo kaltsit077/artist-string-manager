@@ -1,0 +1,274 @@
+import { useMemo, useState } from 'react';
+import { ContextMenu, Modal, type MenuItem } from './ui/Modal';
+import { VersionLine } from './gen/VersionLine';
+import { BranchMap } from './gen/BranchMap';
+import { VersionCompare } from './gen/VersionCompare';
+
+const UNGROUPED = '未分组';
+const groupOf = (record: any) => String(record?.group || '').trim() || UNGROUPED;
+const dayOf = (record: any) => String(record?.createdAt || '').slice(0, 10) || '未知日期';
+
+type CardItem = { rec: any; img: any; index: number };
+
+// 历史与素材：日期/分组筛选 + 新增分组 + 两列卡片网格。
+// 一张图一张卡；分组、收藏、删除按「记录」联动。悬浮出分组下拉，右键出操作菜单。
+export function GenResult(props: {
+  result: any;
+  history: any[];
+  genGroups: string[];
+  favorites: string[];
+  onDelete: (id: string) => void;
+  onTrash: (id: string) => void;
+  trash: any[];
+  onRestore: (id: string) => void;
+  onOpenFolder: () => void;
+  onBackfill: (record: any) => void;
+  onMove: (id: string, group: string) => void;
+  onCreateGroup: (name: string) => void;
+  onRenameGroup: (from: string, to: string) => void;
+  onDeleteGroup: (name: string) => void;
+  onUseAsReference: (file: string) => void;
+  onToggleFavorite: (id: string) => void;
+  onExportZip: (ids: string[]) => void;
+  onConvertIndex: () => void;
+  onShowRecord: (record: any, index: number) => void;
+  onCopyImage: (file: string) => void;
+  /** 以这一版为父继续生成 */
+  onContinue: (record: any) => void;
+  /** 当前接续点，卡片上打标记 */
+  lineageParentId?: string;
+}) {
+  const { result, history, genGroups, favorites, onDelete, onTrash, trash, onRestore, onOpenFolder, onBackfill, onMove,
+    onCreateGroup, onRenameGroup, onDeleteGroup, onUseAsReference, onToggleFavorite, onExportZip,
+    onConvertIndex, onShowRecord, onCopyImage, onContinue, lineageParentId } = props;
+  const images = Array.isArray(result?.images) ? result.images : [];
+
+  const [dateFilter, setDateFilter] = useState('');
+  const [filter, setFilter] = useState('');
+  const [newGroup, setNewGroup] = useState('');
+  const [renaming, setRenaming] = useState<{ from: string; value: string } | null>(null);
+  const [onlyFav, setOnlyFav] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number; rec: any; index: number } | null>(null);
+  const [view, setView] = useState<'cards' | 'versions'>('cards');
+  const [branchOpen, setBranchOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [modelFilter, setModelFilter] = useState('');
+
+  const dates = useMemo(
+    () => [...new Set(history.map(dayOf))].sort().reverse(),
+    [history]
+  );
+  const models = useMemo(
+    () => [...new Set(history.map(rec => String(rec.model || '').trim()).filter(Boolean))],
+    [history]
+  );
+  const filtered = useMemo(
+    () => history.filter(rec =>
+      (!dateFilter || dayOf(rec) === dateFilter)
+      && (!filter || groupOf(rec) === filter)
+      && (!modelFilter || String(rec.model || '') === modelFilter)
+      && (!query || String(rec.prompt || '').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+      && (!onlyFav || favorites.includes(String(rec.id)))),
+    [history, dateFilter, filter, modelFilter, query, favorites, onlyFav]
+  );
+  // 按图拆卡；没有图片的记录保留一张占位卡，仍可右键/删除。
+  const cards = useMemo<CardItem[]>(
+    () => filtered.flatMap(rec => (rec.images?.length
+      ? rec.images.map((img: any, index: number) => ({ rec, img, index }))
+      : [{ rec, img: null, index: 0 }])),
+    [filtered]
+  );
+  const filteredIds = useMemo(() => [...new Set(filtered.map(rec => String(rec.id)))], [filtered]);
+  const groupIsReal = Boolean(filter) && filter !== UNGROUPED;
+  const comparePair = useMemo(() => {
+    const list = [...history].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    const after = list[0] || null;
+    const before = after?.parentId
+      ? list.find(rec => String(rec.id) === String(after.parentId)) || null
+      : list.find(rec => String(rec.workId || rec.id) === String(after?.workId || after?.id) && String(rec.id) !== String(after?.id)) || null;
+    return { before, after };
+  }, [history]);
+
+  const menuItems: MenuItem[] = menu ? [
+    { key: 'copy', label: '复制图片' },
+    { key: 'fav', label: favorites.includes(String(menu.rec.id)) ? '取消收藏' : '收藏图片' },
+    { key: 'load', label: '加载参数' },
+    { key: 'continue', label: '以此版继续' },
+    { key: 'sep', label: '', separator: true },
+    { key: 'ref', label: '设为参考图' },
+    { key: 'delete', label: '删除记录', danger: true }
+  ] : [];
+
+  const onMenuPick = (key: string) => {
+    const ctx = menu;
+    setMenu(null);
+    if (!ctx) return;
+    const { rec, index } = ctx;
+    if (key === 'copy') { const rel = rec.images?.[index]?.file; if (rel) onCopyImage(rel); }
+    else if (key === 'fav') onToggleFavorite(String(rec.id));
+    else if (key === 'load') onBackfill(rec);
+    else if (key === 'continue') onContinue(rec);
+    else if (key === 'ref') { const img = rec.images?.[index] || rec.images?.[0]; if (img?.file) onUseAsReference(img.file); }
+    else if (key === 'delete') onTrash(rec.id);
+  };
+
+  return (
+    <section className="result">
+      <header className="result-head">
+        <h2>历史与素材（{filtered.length} 条）</h2>
+        <div className="inline-actions">
+          <button type="button" className={`mini${view === 'cards' ? ' is-active' : ''}`} onClick={() => setView('cards')}>图片</button>
+          <button type="button" className={`mini${view === 'versions' ? ' is-active' : ''}`} onClick={() => setView('versions')}>版本线</button>
+          <button type="button" className="mini" onClick={() => setBranchOpen(true)}>分支总览</button>
+          <button type="button" className="mini" disabled={!comparePair.before} onClick={() => setCompareOpen(true)}>对比</button>
+          <button type="button" className="mini" onClick={onConvertIndex}>恢复转换图片索引</button>
+          <button type="button" className="mini" onClick={onOpenFolder}>打开目录</button>
+        </div>
+      </header>
+
+      {images.length > 0 && (
+        <div className="result-strip">
+          <span className="muted small-text">本次生成 {images.length} 张</span>
+          <div className="result-grid">
+            {images.map((img: any, index: number) => (
+              <button key={img.file} type="button" className="shot as-button" onClick={() => onShowRecord(result, index)} title="放大预览">
+                <img src={img.url} alt={img.file} loading="lazy" />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="history-filter-row">
+        <select className="group-filter" value={dateFilter} onChange={e => setDateFilter(e.target.value)} aria-label="按日期筛选">
+          <option value="">全部日期</option>
+          {dates.map(day => <option key={day} value={day}>{day}</option>)}
+        </select>
+        <select className="group-filter" value={filter} onChange={e => setFilter(e.target.value)} aria-label="按分组筛选">
+          <option value="">全部分组</option>
+          <option value={UNGROUPED}>{UNGROUPED}</option>
+          {genGroups.map(name => <option key={name} value={name}>{name}</option>)}
+        </select>
+        <select className="group-filter" value={modelFilter} onChange={e => setModelFilter(e.target.value)} aria-label="按模型筛选">
+          <option value="">全部模型</option>
+          {models.map(model => <option key={model} value={model}>{model}</option>)}
+        </select>
+        <button type="button" className={`mini${onlyFav ? ' is-active' : ''}`} onClick={() => setOnlyFav(prev => !prev)}>收藏</button>
+      </div>
+      <div className="history-group-create">
+        <input className="new-group-input" value={query} aria-label="按 Tag 或提示词搜索"
+          placeholder="按 Tag / 提示词搜索" onChange={e => setQuery(e.target.value)} />
+        <button type="button" className="mini" onClick={() => setTrashOpen(true)}>回收站 {trash.length || ''}</button>
+      </div>
+
+      <div className="history-group-create">
+        <input className="new-group-input" value={newGroup} placeholder="新建分组名"
+          onChange={e => setNewGroup(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') { onCreateGroup(newGroup); setNewGroup(''); } }} />
+        <button type="button" className="mini" onClick={() => { onCreateGroup(newGroup); setNewGroup(''); }}>创建</button>
+      </div>
+
+      <div className="history-toolbar">
+        <button type="button" className="mini" disabled={!filteredIds.length} onClick={() => onExportZip(filteredIds)}>导出 ZIP</button>
+        <button type="button" className="mini" disabled={!groupIsReal} onClick={() => setRenaming({ from: filter, value: filter })}>重命名</button>
+        <button type="button" className="mini danger" disabled={!groupIsReal} onClick={() => onDeleteGroup(filter)}>删除</button>
+        <span className="grow" />
+        <span className="muted small-text">{dateFilter || '全部日期'} · {filter || '全部分组'} · {cards.length} 张</span>
+      </div>
+
+      {renaming && (
+        <div className="history-rename">
+          <input value={renaming.value} autoFocus onChange={e => setRenaming({ from: renaming.from, value: e.target.value })}
+            onKeyDown={e => {
+              if (e.key === 'Enter') { onRenameGroup(renaming.from, renaming.value); setRenaming(null); }
+              if (e.key === 'Escape') setRenaming(null);
+            }} />
+          <button type="button" className="mini" onClick={() => { onRenameGroup(renaming.from, renaming.value); setRenaming(null); }}>保存</button>
+          <button type="button" className="mini" onClick={() => setRenaming(null)}>取消</button>
+        </div>
+      )}
+
+      {view === 'versions' ? (
+        <VersionLine history={history} currentId={lineageParentId}
+          onSelect={rec => onShowRecord(rec, 0)} onContinue={onContinue} onBackfill={onBackfill} />
+      ) : <div className="history-grid">
+        {cards.map(({ rec, img, index }) => {
+          const id = String(rec.id);
+          const fav = favorites.includes(id);
+          const group = groupOf(rec);
+          const multi = (rec.images?.length || 0) > 1;
+          return (
+            <article
+              key={`${id}-${index}`}
+              className={`history-card${lineageParentId === id ? ' is-parent' : ''}`}
+              title={rec.prompt || ''}
+              onContextMenu={event => {
+                event.preventDefault();
+                setMenu({ x: event.clientX, y: event.clientY, rec, index });
+              }}
+            >
+              <button type="button" className="history-card-img" onClick={() => onShowRecord(rec, index)} title="放大预览">
+                {img?.url
+                  ? <img src={img.url} alt={id} loading="lazy" />
+                  : <span className="no-thumb">无图</span>}
+                {fav && <span className="history-card-star" title="已收藏">★</span>}
+                {multi && <span className="history-card-multi">{index + 1}/{(rec.images?.length || 0)}</span>}
+              </button>
+              <div className="history-card-foot">
+                <span className="history-card-model" title={rec.model || ''}>
+                  {rec.number ? `第 ${rec.number} 版 · ` : ''}{rec.model || '—'}
+                </span>
+                <select
+                  className="history-card-group"
+                  value={group === UNGROUPED ? '' : group}
+                  onClick={event => event.stopPropagation()}
+                  onChange={event => onMove(rec.id, event.target.value)}
+                  title="移动到分组"
+                  aria-label="移动到分组"
+                >
+                  <option value="">{UNGROUPED}</option>
+                  {genGroups.map(name => <option key={name} value={name}>{name}</option>)}
+                </select>
+              </div>
+            </article>
+          );
+        })}
+        {!cards.length && <p className="empty">暂无历史记录</p>}
+      </div>}
+
+      <Modal open={trashOpen} title="回收站" subtitle="移入回收站的记录仍保留图片，恢复后可继续生成" size="md"
+        onClose={() => setTrashOpen(false)} footer={<button type="button" className="primary" onClick={() => setTrashOpen(false)}>完成</button>}>
+        {trash.length ? (
+          <div className="trash-list">
+            {trash.map(rec => (
+              <div className="trash-row" key={String(rec.id)}>
+                <span className="trash-thumb">{rec.images?.[0]?.url
+                  ? <img src={rec.images[0].url} alt="" /> : <span>—</span>}</span>
+                <span className="trash-main"><strong>第 {Number(rec.number || 0)} 版</strong>
+                  <small>{String(rec.createdAt || '')} · {String(rec.model || '')}</small></span>
+                <button type="button" className="mini" onClick={() => onRestore(rec.id)}>恢复</button>
+                <button type="button" className="mini danger" onClick={() => onDelete(rec.id)}>永久删除</button>
+              </div>
+            ))}
+          </div>
+        ) : <p className="empty">回收站是空的。</p>}
+      </Modal>
+
+      <BranchMap open={branchOpen} history={history} currentId={lineageParentId}
+        onClose={() => setBranchOpen(false)} onSelect={rec => onShowRecord(rec, 0)} />
+      <VersionCompare open={compareOpen} before={comparePair.before} after={comparePair.after}
+        onClose={() => setCompareOpen(false)} />
+
+      <ContextMenu
+        open={Boolean(menu)}
+        x={menu?.x || 0}
+        y={menu?.y || 0}
+        items={menuItems}
+        onPick={onMenuPick}
+        onClose={() => setMenu(null)}
+      />
+    </section>
+  );
+}

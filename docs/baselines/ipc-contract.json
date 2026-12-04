@@ -1,0 +1,660 @@
+{
+  "schemaVersion": 1,
+  "capturedAt": "2026-11-30T05:44:57.311Z",
+  "note": "TS 重写必须保持 window.artistApp / window.artistQuickApp 的方法名、channel、参数顺序不变。",
+  "main": {
+    "world": "artistApp",
+    "entries": [
+      {
+        "method": "snapshot",
+        "channel": "data:snapshot",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "save",
+        "channel": "groups:save",
+        "params": [
+          "g"
+        ],
+        "forwardedArgs": [
+          "g"
+        ],
+        "registered": true
+      },
+      {
+        "method": "saveSections",
+        "channel": "sections:save",
+        "params": [
+          "s"
+        ],
+        "forwardedArgs": [
+          "s"
+        ],
+        "registered": true
+      },
+      {
+        "method": "deleteGroup",
+        "channel": "groups:delete",
+        "params": [
+          "n"
+        ],
+        "forwardedArgs": [
+          "n"
+        ],
+        "registered": true
+      },
+      {
+        "method": "pickImages",
+        "channel": "images:files",
+        "params": [
+          "m"
+        ],
+        "forwardedArgs": [
+          "m"
+        ],
+        "registered": true
+      },
+      {
+        "method": "importImages",
+        "channel": "images:import",
+        "params": [
+          "g",
+          "t",
+          "f"
+        ],
+        "forwardedArgs": [
+          "g",
+          "t",
+          "f"
+        ],
+        "registered": true
+      },
+      {
+        "method": "firstImage",
+        "channel": "images:first",
+        "params": [
+          "p",
+          "preferred"
+        ],
+        "forwardedArgs": [
+          "p",
+          "preferred"
+        ],
+        "registered": true
+      },
+      {
+        "method": "setPreviewImage",
+        "channel": "images:set-preview",
+        "params": [
+          "p",
+          "file"
+        ],
+        "forwardedArgs": [
+          "p",
+          "file"
+        ],
+        "registered": true
+      },
+      {
+        "method": "clearImages",
+        "channel": "images:clear",
+        "params": [
+          "p"
+        ],
+        "forwardedArgs": [
+          "p"
+        ],
+        "registered": true
+      },
+      {
+        "method": "moveImages",
+        "channel": "images:move",
+        "params": [
+          "p",
+          "g",
+          "c"
+        ],
+        "forwardedArgs": [
+          "p",
+          "g",
+          "c"
+        ],
+        "registered": true
+      },
+      {
+        "method": "moveImagesMany",
+        "channel": "images:move-many",
+        "params": [
+          "m"
+        ],
+        "forwardedArgs": [
+          "m"
+        ],
+        "registered": true
+      },
+      {
+        "method": "importLegacy",
+        "channel": "dialog:import",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "exportData",
+        "channel": "dialog:export",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "openFolder",
+        "channel": "dialog:open-folder",
+        "params": [
+          "p"
+        ],
+        "forwardedArgs": [
+          "p"
+        ],
+        "registered": true
+      },
+      {
+        "method": "openLink",
+        "channel": "dialog:open-link",
+        "params": [
+          "u"
+        ],
+        "forwardedArgs": [
+          "u"
+        ],
+        "registered": true
+      },
+      {
+        "method": "copy",
+        "channel": "clipboard:write",
+        "params": [
+          "t"
+        ],
+        "forwardedArgs": [
+          "t"
+        ],
+        "registered": true
+      },
+      {
+        "method": "readClipboard",
+        "channel": "clipboard:read",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "topmost",
+        "channel": "window:topmost",
+        "params": [
+          "v"
+        ],
+        "forwardedArgs": [
+          "v"
+        ],
+        "registered": true
+      },
+      {
+        "method": "openQuickPalette",
+        "channel": "window:quick-open",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "root",
+        "channel": "store:root",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "loadHistory",
+        "channel": "history:load",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "saveHistory",
+        "channel": "history:save",
+        "params": [
+          "h"
+        ],
+        "forwardedArgs": [
+          "h"
+        ],
+        "registered": true
+      },
+      {
+        "method": "promptParse",
+        "channel": "prompt:parse",
+        "params": [
+          "t"
+        ],
+        "forwardedArgs": [
+          "t"
+        ],
+        "registered": true
+      },
+      {
+        "method": "promptCommit",
+        "channel": "prompt:commit",
+        "params": [
+          "p"
+        ],
+        "forwardedArgs": [
+          "p"
+        ],
+        "registered": true
+      },
+      {
+        "method": "translate",
+        "channel": "prompt:translate",
+        "params": [
+          "t",
+          "c"
+        ],
+        "forwardedArgs": [
+          "t",
+          "c"
+        ],
+        "registered": true
+      },
+      {
+        "method": "retranslateGroup",
+        "channel": "notes:retranslate",
+        "params": [
+          "g"
+        ],
+        "forwardedArgs": [
+          "g"
+        ],
+        "registered": true
+      },
+      {
+        "method": "undoRetranslate",
+        "channel": "notes:undo",
+        "params": [
+          "payload"
+        ],
+        "forwardedArgs": [
+          "payload"
+        ],
+        "registered": true
+      },
+      {
+        "method": "translationStatus",
+        "channel": "translation:status",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "translationSave",
+        "channel": "translation:save",
+        "params": [
+          "key"
+        ],
+        "forwardedArgs": [
+          "key"
+        ],
+        "registered": true
+      },
+      {
+        "method": "translateGoogle",
+        "channel": "translation:google",
+        "params": [
+          "texts"
+        ],
+        "forwardedArgs": [
+          "texts"
+        ],
+        "registered": true
+      },
+      {
+        "method": "listImports",
+        "channel": "prompt:imports",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "dictStatus",
+        "channel": "dict:status",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "dictSearch",
+        "channel": "dict:search",
+        "params": [
+          "q",
+          "l"
+        ],
+        "forwardedArgs": [
+          "q",
+          "l"
+        ],
+        "registered": true
+      },
+      {
+        "method": "dictLookup",
+        "channel": "dict:lookup",
+        "params": [
+          "texts"
+        ],
+        "forwardedArgs": [
+          "texts"
+        ],
+        "registered": true
+      },
+      {
+        "method": "dictImport",
+        "channel": "dict:import",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "dictDownload",
+        "channel": "dict:download",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "dictUrls",
+        "channel": "dict:urls",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "danbooruSearch",
+        "channel": "danbooru:search",
+        "params": [
+          "q",
+          "l"
+        ],
+        "forwardedArgs": [
+          "q",
+          "l"
+        ],
+        "registered": true
+      },
+      {
+        "method": "danbooruImage",
+        "channel": "danbooru:image",
+        "params": [
+          "u"
+        ],
+        "forwardedArgs": [
+          "u"
+        ],
+        "registered": true
+      },
+      {
+        "method": "danbooruImport",
+        "channel": "danbooru:import",
+        "params": [
+          "p"
+        ],
+        "forwardedArgs": [
+          "p"
+        ],
+        "registered": true
+      },
+      {
+        "method": "pngRead",
+        "channel": "png:read",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "promptReadFile",
+        "channel": "prompt:read-file",
+        "params": [
+          "path"
+        ],
+        "forwardedArgs": [
+          "path"
+        ],
+        "registered": true
+      },
+      {
+        "method": "genOptions",
+        "channel": "gen:options",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "genSettings",
+        "channel": "gen:settings",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "genSave",
+        "channel": "gen:save",
+        "params": [
+          "p"
+        ],
+        "forwardedArgs": [
+          "p"
+        ],
+        "registered": true
+      },
+      {
+        "method": "genTest",
+        "channel": "gen:test",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "genRun",
+        "channel": "gen:run",
+        "params": [
+          "p"
+        ],
+        "forwardedArgs": [
+          "p"
+        ],
+        "registered": true
+      },
+      {
+        "method": "genHistory",
+        "channel": "gen:history",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "genDelete",
+        "channel": "gen:delete",
+        "params": [
+          "id"
+        ],
+        "forwardedArgs": [
+          "id"
+        ],
+        "registered": true
+      },
+      {
+        "method": "genOpenFolder",
+        "channel": "gen:open-folder",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "trashImages",
+        "channel": "images:trash",
+        "params": [
+          "rel"
+        ],
+        "forwardedArgs": [
+          "rel"
+        ],
+        "registered": true
+      },
+      {
+        "method": "trashImagesMany",
+        "channel": "images:trash-many",
+        "params": [
+          "rels"
+        ],
+        "forwardedArgs": [
+          "rels"
+        ],
+        "registered": true
+      },
+      {
+        "method": "trashRestore",
+        "channel": "trash:restore",
+        "params": [
+          "trash",
+          "rel"
+        ],
+        "forwardedArgs": [
+          "trash",
+          "rel"
+        ],
+        "registered": true
+      },
+      {
+        "method": "filePath",
+        "channel": null,
+        "special": "webUtils.getPathForFile",
+        "registered": null
+      }
+    ]
+  },
+  "quick": {
+    "world": "artistQuickApp",
+    "entries": [
+      {
+        "method": "snapshot",
+        "channel": "data:snapshot",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "saveGroups",
+        "channel": "quick:groups-save",
+        "params": [
+          "groups"
+        ],
+        "forwardedArgs": [
+          "groups"
+        ],
+        "registered": true
+      },
+      {
+        "method": "copy",
+        "channel": "clipboard:write",
+        "params": [
+          "text"
+        ],
+        "forwardedArgs": [
+          "text"
+        ],
+        "registered": true
+      },
+      {
+        "method": "readClipboard",
+        "channel": "clipboard:read",
+        "params": [],
+        "forwardedArgs": [],
+        "registered": true
+      },
+      {
+        "method": "topmost",
+        "channel": "window:quick-topmost",
+        "params": [
+          "value"
+        ],
+        "forwardedArgs": [
+          "value"
+        ],
+        "registered": true
+      }
+    ]
+  },
+  "registeredChannels": [
+    "clipboard:read",
+    "clipboard:write",
+    "danbooru:image",
+    "danbooru:import",
+    "danbooru:search",
+    "data:snapshot",
+    "dialog:export",
+    "dialog:import",
+    "dialog:open-folder",
+    "dialog:open-link",
+    "dict:download",
+    "dict:import",
+    "dict:lookup",
+    "dict:search",
+    "dict:status",
+    "dict:urls",
+    "gen:delete",
+    "gen:history",
+    "gen:open-folder",
+    "gen:options",
+    "gen:run",
+    "gen:save",
+    "gen:settings",
+    "gen:test",
+    "groups:delete",
+    "groups:save",
+    "history:load",
+    "history:save",
+    "images:clear",
+    "images:files",
+    "images:first",
+    "images:import",
+    "images:move",
+    "images:move-many",
+    "images:set-preview",
+    "images:trash",
+    "images:trash-many",
+    "notes:retranslate",
+    "notes:undo",
+    "png:read",
+    "prompt:commit",
+    "prompt:imports",
+    "prompt:parse",
+    "prompt:read-file",
+    "prompt:translate",
+    "quick:groups-save",
+    "sections:save",
+    "store:root",
+    "translation:google",
+    "translation:save",
+    "translation:status",
+    "trash:restore",
+    "window:quick-open",
+    "window:quick-topmost",
+    "window:topmost"
+  ],
+  "summary": {
+    "mainMethods": 53,
+    "quickMethods": 5,
+    "channelsUsed": 55,
+    "channelsRegistered": 55,
+    "missingInMain": [],
+    "unusedChannels": []
+  }
+}

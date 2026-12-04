@@ -13,6 +13,10 @@ const nai = require(path.join(root, 'nai-api.cjs'));
 const dataFile = path.join(process.env.APPDATA || '', 'artist-string-manager', 'data', 'artist_group_tags.json');
 if (!fs.existsSync(dataFile)) { console.log('SKIP：没有本机词库数据'); process.exit(0); }
 const groups = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+// 模拟 main.cjs 迁移后的目录与归属（smoke 不启动主进程）。
+const smokeSections = parser.DEFAULT_SECTIONS.map(s => ({ ...s }));
+const LEGACY_SECTION = { '画师': '画师', '画质': '画面与风格', '画风': '画面与风格', '肌肤与材质': '画面与风格', '光影': '画面与风格', '色彩': '画面与风格', '人物与角色': '主体与场景', '动作与姿势': '主体与场景', '服装': '主体与场景', '表情': '主体与场景', '背景': '主体与场景', '构图与镜头': '主体与场景', '其他': '其他与留档', '整合串': '其他与留档' };
+for (const [name, group] of Object.entries(groups)) if (!name.includes('/') && !group.section && LEGACY_SECTION[name]) group.section = LEGACY_SECTION[name];
 
 const bySelector = new Map();
 const styleStub = () => ({ _v: {}, setProperty(k, v) { this._v[k] = v; }, getPropertyValue(k) { return this._v[k] || ''; } });
@@ -48,11 +52,14 @@ const commitCalls = [];
 const imageCalls = [];
 let saved = null;
 const api = {
-  snapshot: async () => ({ groups, rootDir: 'stub' }), save: async value => { saved = value; return true; },
+  snapshot: async () => ({ groups, rootDir: 'stub', sections: smokeSections.map(s => ({ ...s })) }), save: async value => { saved = value; return true; },
+  saveSections: async value => { smokeSections.length = 0; smokeSections.push(...value.map(s => ({ ...s }))); return { groups, sections: smokeSections.map(s => ({ ...s })) }; },
   deleteGroup: async () => ({ trash: '', group: {} }), pickImages: async () => [], importImages: async () => ({ count: 0, folder: '' }),
   firstImage: async () => null, clearImages: async () => true, moveImages: async () => '', importLegacy: async () => null,
   exportData: async () => false, openFolder: async () => {}, openLink: async () => {}, copy: () => {}, readClipboard: async () => '',
   topmost: async () => {}, root: async () => 'stub', loadHistory: async () => [], saveHistory: async () => true,
+  retranslateGroup: async () => ({ changed: 2, byDictionary: 1, byGoogle: 1, backup: 'artist_group_tags.json.notes-20261130010000.bak', notes: {} }),
+  undoRetranslate: async () => ({ restored: 2, snapshot: { groups, sections: smokeSections } }),
   promptParse: async text => parser.parsePrompt(text, groups, dictionary.empty()),
   promptCommit: async payload => { commitCalls.push(payload); return { added: payload.entries.length, skipped: 0, mergeSaved: false, breakdown: {} }; }, translate: async () => ({ zh: '', en: '' }),
   listImports: async () => [], filePath: () => '', dictStatus: async () => ({ loaded: true, count: 3 }), dictSearch: async () => [],
@@ -76,6 +83,7 @@ sandbox.window = sandbox;
 sandbox.artistApp = api;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(root, 'renderer.js'), 'utf8'), sandbox, { filename: 'renderer.js' });
+const appState = vm.runInContext('state', sandbox);
 
 const observe = selector => document.querySelector(selector);
 const results = [];
@@ -160,8 +168,9 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   await sleep(10);
   check('取消单个加入不写库', commitCalls.length === beforeSingle);
 
-  check('侧栏没有自定义分组', !sandbox.displayFolders().some(folder => folder.key === '自定义'));
-  check('画师目录只列画师子分类', sandbox.folderRows('画师').every(row => row.name.startsWith('画师/')), sandbox.folderRows('画师').map(row => row.name).join(','));
+  check('目录来自数据默认四项', smokeSections.length === 4 && smokeSections.some(s => s.key === '画师') && smokeSections.some(s => s.key === '其他与留档'), smokeSections.map(s => s.key).join(','));
+  check('归属按 section 字段归入画师目录', sandbox.folderRows('画师').every(row => row.name.startsWith('画师/')), sandbox.folderRows('画师').map(row => row.name).join(','));
+  check('独立顶级分组不塞进其他目录', !sandbox.folderRows('其他与留档').some(row => row.name === '组件'), sandbox.folderRows('其他与留档').map(row => row.name).join(','));
   const sampleEntry = groups['画师/2D']?.tags?.[0] || groups['人物与角色']?.tags?.[0];
   if (sampleEntry) {
     const matchResult = sandbox.findLibraryMatches([{ text: sampleEntry.text }]);
@@ -282,6 +291,91 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     check('重命名分组级联子级', renamed && Boolean(groups[newKey]) && !groups[renameKey] && (groups[newKey].tags || []).length === oldCount, renameKey);
     await sandbox.renameGroup(newKey, renameKey);
   }
+
+  // 自定义目录：新增目录能建立归属；根 section 决定子级归属；无 section 的顶级独立平铺。
+  const beforeSections = smokeSections.length;
+  const addSectionSnap = await api.saveSections([...smokeSections.map(s => ({ ...s })), { key: 'unit_test_section', label: '测试目录' }]);
+  check('可新增自定义目录', addSectionSnap.sections.length === beforeSections + 1 && addSectionSnap.sections.some(s => s.key === 'unit_test_section'), addSectionSnap.sections.map(s => s.key).join(','));
+  appState.sections = addSectionSnap.sections;
+  check('新目录初始为空', sandbox.folderRows('unit_test_section').length === 0 && sandbox.folderCount('unit_test_section') === 0);
+  const testGroup = '单元测试目录分组';
+  appState.groups[testGroup] = { tags: [], sort_mode: 'asc', dir: '', section: 'unit_test_section' };
+  check('分组按 section 归入自定义目录', sandbox.folderRows('unit_test_section').some(row => row.name === testGroup));
+  appState.groups[`${testGroup}/子级`] = { tags: [], parent: testGroup, label: '子级', sort_mode: 'asc', dir: '' };
+  check('子分组跟随根的归属目录', sandbox.rootSectionOf(`${testGroup}/子级`) === 'unit_test_section' && !sandbox.unsectionedGroups().includes(`${testGroup}/子级`));
+  const lone = '单元测试独立顶级';
+  appState.groups[lone] = { tags: [], sort_mode: 'asc', dir: '' };
+  check('无归属顶级分组独立平铺', sandbox.unsectionedGroups().includes(lone) && !sandbox.folderRows('unit_test_section').some(row => row.name === lone));
+  delete appState.groups[testGroup]; delete appState.groups[`${testGroup}/子级`]; delete appState.groups[lone];
+  await api.saveSections(smokeSections.slice(0, beforeSections).map(s => ({ ...s })));
+  appState.sections = smokeSections.map(s => ({ ...s }));
+
+  // 词典临时组合：按勾选顺序拼接、支持自定义分隔符；不写词库。
+  check('词典临时组合按勾选顺序拼接', sandbox.tempComboText([{ tag: 'sidecut' }, { tag: 'sidesaddle' }, { tag: 'side ahoge' }], ', ') === 'sidecut, sidesaddle, side ahoge', sandbox.tempComboText([{ tag: 'sidecut' }, { tag: 'sidesaddle' }, { tag: 'side ahoge' }], ', '));
+  check('词典临时组合支持自定义分隔符', sandbox.tempComboText([{ tag: 'a' }, { tag: 'b' }], '\\n') === 'a\nb', JSON.stringify(sandbox.tempComboText([{ tag: 'a' }, { tag: 'b' }], '\\n')));
+
+  // 词典搜索结果整体建组：词条去重、中文说明写入 note；确认弹窗预填搜索词组名。
+  const dictTags = sandbox.dictResultsToTags([{ tag: 'alpha', zh: '甲' }, { tag: 'alpha', zh: '甲' }, { tag: 'beta', zh: '乙' }, { tag: '  ', zh: '空' }]);
+  check('词典建组词条去重并带中文说明', dictTags.length === 2 && dictTags[0].note === '甲' && dictTags[1].note === '乙', JSON.stringify(dictTags));
+  if (typeof sandbox.createGroupFromDictSearch === 'function') {
+    const cgPromise = sandbox.createGroupFromDictSearch('测试主题组', [{ tag: 'alpha', zh: '甲' }]);
+    await sleep(10);
+    const cgModal = observe('#modal');
+    check('词典建组弹窗预填搜索词组名与目录', String(cgModal.innerHTML).includes('测试主题组') && String(cgModal.innerHTML).includes('归属目录'), String(cgModal.innerHTML).slice(0, 60));
+    const cgCancel = cgModal.querySelector('.form-cancel');
+    if (cgCancel && cgCancel.onclick) { cgCancel.onclick(); await cgPromise; }
+  }
+
+  // 统一搜索：词条路径含目录前缀；组合记录可被搜到并渲染成卡片。
+  check('分组完整路径含目录前缀', sandbox.groupFullPath('画师/2D').includes('画师') && sandbox.groupFullPath('画师/2D').includes('2D'), sandbox.groupFullPath('画师/2D'));
+  appState.history = [{ created: '2026/11/30 01:00:00', title: '赛博夜景组合', text: 'cyberpunk, neon, night, masterpiece' }];
+  const searchEl = observe('#search');
+  searchEl.value = 'combo_unique_token_zz';
+  sandbox.renderCards(true);
+  const gridAfterMiss = observe('#cards-grid');
+  check('无命中时显示空提示', gridAfterMiss.children.some(el => String(el.textContent || '').includes('没有匹配')), gridAfterMiss.children.map(c => c.className).join(','));
+  searchEl.value = '赛博夜景';
+  sandbox.renderCards(true);
+  const gridAfterHit = observe('#cards-grid');
+  const classes = gridAfterHit.children.map(c => c.className).join(',');
+  const historyRows = gridAfterHit.children.filter(c => c.className === 'list-row' && c.children.some(child => child.className.includes('history-card')));
+  check('统一搜索命中组合记录', historyRows.length > 0 && classes.includes('group-heading'), classes.slice(0, 120));
+  searchEl.value = '';
+  sandbox.renderCards(true);
+
+  // 批量修正译名：确认后调用 API 并记录撤回凭据；撤回后清空凭据。
+  const rtGroup = Object.keys(groups).find(k => k !== '整合串' && !k.startsWith('画师') && (groups[k].tags || []).length);
+  if (rtGroup) {
+    const rtPromise = sandbox.retranslateGroupNotes(rtGroup);
+    await sleep(10);
+    const rtBtn = observe('#modal').querySelector('.rt-confirm');
+    check('批量修正弹出确认', typeof rtBtn.onclick === 'function' && String(observe('#modal').innerHTML).includes('覆盖现有中文说明'), String(observe('#modal').innerHTML).slice(0, 60));
+    rtBtn.onclick();
+    await rtPromise;
+    check('批量修正记录撤回凭据', Boolean(appState.lastRetranslate) && appState.lastRetranslate.group === rtGroup && appState.lastRetranslate.backup.includes('.notes-'), JSON.stringify(appState.lastRetranslate || {}).slice(0, 80));
+    await sandbox.undoRetranslateNotes();
+    check('撤回后清空凭据', !appState.lastRetranslate);
+  }
+
+  // 输入框右键菜单：五项齐全，只读框禁用剪切/粘贴。
+  const editEl = { value: 'masterpiece, 1girl', readOnly: false, disabled: false, selectionStart: 0, selectionEnd: 11 };
+  const editItems = sandbox.textEditMenuItems(editEl);
+  check('输入框右键菜单含剪切复制粘贴全选', editItems.length === 5 && ['撤销', '剪切', '复制', '粘贴', '全选'].every((label, i) => editItems[i][0] === label), editItems.map(x => x[0]).join('|'));
+  check('只读输入框禁用剪切与粘贴', (() => { const ro = sandbox.textEditMenuItems({ value: 'x', readOnly: true, disabled: false }); return ro[1][2] === true && ro[3][2] === true && ro[2][2] === false; })());
+
+  // 剪贴板往返：选中片段「复制」后写到 clipboard，「粘贴」替换目标选区。
+  let clipboard = '';
+  const savedCopy = api.copy, savedRead = api.readClipboard;
+  api.copy = text => { clipboard = String(text); };
+  api.readClipboard = async () => clipboard;
+  try {
+    const src = { value: 'alpha BETA gamma', readOnly: false, disabled: false, selectionStart: 6, selectionEnd: 10, focus() {}, dispatchEvent() {} };
+    await sandbox.textEditMenuItems(src)[2][1]();            // 复制 BETA
+    check('右键复制写入剪贴板', clipboard === 'BETA', clipboard);
+    const dst = { value: 'xx target zz', readOnly: false, disabled: false, selectionStart: 3, selectionEnd: 9, focus() {}, dispatchEvent() {}, setSelectionRange() {} };
+    await sandbox.textEditMenuItems(dst)[3][1]();            // 粘贴替换 target
+    check('右键粘贴替换选区', dst.value === 'xx BETA zz', dst.value);
+  } finally { api.copy = savedCopy; api.readClipboard = savedRead; }
 
   let failed = 0;
   for (const item of results) {

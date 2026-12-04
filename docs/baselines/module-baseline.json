@@ -1,0 +1,768 @@
+{
+  "schemaVersion": 1,
+  "capturedAt": "2026-11-30T05:44:10.066Z",
+  "note": "固定输入、无外部文件依赖；TS 迁移后用同一脚本重跑，逐字段比对本文件除 capturedAt 外的所有内容。",
+  "parser": {
+    "parsePrompt": [
+      {
+        "input": "masterpiece, best quality, 1girl, blue eyes",
+        "output": {
+          "entries": [
+            {
+              "raw": "masterpiece",
+              "text": "masterpiece",
+              "rawText": "masterpiece",
+              "isArtistPrefix": false,
+              "weight": 1,
+              "section": "",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "画质",
+              "zh": "杰作"
+            },
+            {
+              "raw": "best quality",
+              "text": "best quality",
+              "rawText": "best quality",
+              "isArtistPrefix": false,
+              "weight": 1,
+              "section": "",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "画质",
+              "zh": "最佳画质"
+            },
+            {
+              "raw": "1girl",
+              "text": "1girl",
+              "rawText": "1girl",
+              "isArtistPrefix": false,
+              "weight": 1,
+              "section": "",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "人物与角色",
+              "zh": "1个女孩"
+            },
+            {
+              "raw": "blue eyes",
+              "text": "blue eyes",
+              "rawText": "blue eyes",
+              "isArtistPrefix": false,
+              "weight": 1,
+              "section": "",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "人物与角色",
+              "zh": "蓝色双眸"
+            }
+          ],
+          "stats": {
+            "total": 4,
+            "markers": 0,
+            "unmatched": 0,
+            "counts": {
+              "画质": 2,
+              "人物与角色": 2
+            }
+          }
+        }
+      },
+      {
+        "input": "<画师>\nartist:tau_(tauart), artist:ask\n<画质>\nbest quality, absurdres\n<场景>\n1girl, outdoors, blue sky",
+        "output": {
+          "entries": [
+            {
+              "raw": "artist:tau_(tauart)",
+              "text": "tau_(tauart)",
+              "rawText": "artist:tau_(tauart)",
+              "isArtistPrefix": true,
+              "weight": 1,
+              "section": "画师",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "画师/2D",
+              "zh": "画师: tau_(tauart)"
+            },
+            {
+              "raw": "artist:ask",
+              "text": "ask",
+              "rawText": "artist:ask",
+              "isArtistPrefix": true,
+              "weight": 1,
+              "section": "画师",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "画师/2D",
+              "zh": "画师: ask"
+            },
+            {
+              "raw": "best quality",
+              "text": "best quality",
+              "rawText": "best quality",
+              "isArtistPrefix": false,
+              "weight": 1,
+              "section": "画质",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "画质",
+              "zh": "最佳画质"
+            },
+            {
+              "raw": "absurdres",
+              "text": "absurdres",
+              "rawText": "absurdres",
+              "isArtistPrefix": false,
+              "weight": 1,
+              "section": "画质",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "画质",
+              "zh": "超高分辨率"
+            },
+            {
+              "raw": "1girl",
+              "text": "1girl",
+              "rawText": "1girl",
+              "isArtistPrefix": false,
+              "weight": 1,
+              "section": "场景",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "背景",
+              "alt": "人物与角色",
+              "zh": "1个女孩"
+            },
+            {
+              "raw": "outdoors",
+              "text": "outdoors",
+              "rawText": "outdoors",
+              "isArtistPrefix": false,
+              "weight": 1,
+              "section": "场景",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "背景",
+              "zh": "室外"
+            },
+            {
+              "raw": "blue sky",
+              "text": "blue sky",
+              "rawText": "blue sky",
+              "isArtistPrefix": false,
+              "weight": 1,
+              "section": "场景",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "背景",
+              "zh": "蓝色天空"
+            }
+          ],
+          "stats": {
+            "total": 7,
+            "markers": 3,
+            "unmatched": 0,
+            "counts": {
+              "画师/2D": 2,
+              "画质": 2,
+              "背景": 3
+            }
+          }
+        }
+      },
+      {
+        "input": "1.5::semi-realistic anime::, 0.5::artist:harin_05::, year 2026",
+        "output": {
+          "entries": [
+            {
+              "raw": "1.5::semi-realistic anime::",
+              "text": "semi-realistic anime",
+              "rawText": "semi-realistic anime",
+              "isArtistPrefix": false,
+              "weight": 1.5,
+              "section": "",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "画风",
+              "zh": "半写实动漫风格"
+            },
+            {
+              "raw": "0.5::artist:harin_05::",
+              "text": "harin_05",
+              "rawText": "artist:harin_05",
+              "isArtistPrefix": true,
+              "weight": 0.5,
+              "section": "",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "画师/2D",
+              "zh": "画师: harin_05"
+            },
+            {
+              "raw": "year 2026",
+              "text": "year 2026",
+              "rawText": "year 2026",
+              "isArtistPrefix": false,
+              "weight": 1,
+              "section": "",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "画质",
+              "zh": "2026年（数据集）"
+            }
+          ],
+          "stats": {
+            "total": 3,
+            "markers": 0,
+            "unmatched": 0,
+            "counts": {
+              "画风": 1,
+              "画师/2D": 1,
+              "画质": 1
+            }
+          }
+        }
+      },
+      {
+        "input": "蓝眼睛, 长发, smile, :d, cat ears",
+        "output": {
+          "entries": [
+            {
+              "raw": "蓝眼睛",
+              "text": "蓝眼睛",
+              "rawText": "蓝眼睛",
+              "isArtistPrefix": false,
+              "weight": 1,
+              "section": "",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "人物与角色",
+              "zh": "蓝眼睛",
+              "enSuggestion": ""
+            },
+            {
+              "raw": "长发",
+              "text": "长发",
+              "rawText": "长发",
+              "isArtistPrefix": false,
+              "weight": 1,
+              "section": "",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "人物与角色",
+              "zh": "英: long hair",
+              "enSuggestion": "long hair"
+            },
+            {
+              "raw": "smile",
+              "text": "smile",
+              "rawText": "smile",
+              "isArtistPrefix": false,
+              "weight": 1,
+              "section": "",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "表情",
+              "zh": "微笑"
+            },
+            {
+              "raw": ":d",
+              "text": ":d",
+              "rawText": ":d",
+              "isArtistPrefix": false,
+              "weight": 1,
+              "section": "",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": null,
+              "zh": ""
+            },
+            {
+              "raw": "cat ears",
+              "text": "cat ears",
+              "rawText": "cat ears",
+              "isArtistPrefix": false,
+              "weight": 1,
+              "section": "",
+              "sectionScope": "block",
+              "marker": false,
+              "negative": false,
+              "suggested": "人物与角色",
+              "zh": "猫耳"
+            }
+          ],
+          "stats": {
+            "total": 5,
+            "markers": 0,
+            "unmatched": 1,
+            "counts": {
+              "人物与角色": 3,
+              "表情": 1
+            }
+          }
+        }
+      }
+    ],
+    "keywordCategory": [
+      {
+        "text": "masterpiece",
+        "output": "画质"
+      },
+      {
+        "text": "absurdres",
+        "output": "画质"
+      },
+      {
+        "text": "1girl",
+        "output": "人物与角色"
+      },
+      {
+        "text": "blue sky",
+        "output": "背景"
+      },
+      {
+        "text": "outdoors",
+        "output": "背景"
+      },
+      {
+        "text": "artist:foo",
+        "output": "画师/2D"
+      },
+      {
+        "text": "smile",
+        "output": "表情"
+      }
+    ],
+    "normalizeTextKey": [
+      {
+        "input": "Blue_Eyes",
+        "output": "blue eyes"
+      },
+      {
+        "input": "  blue   eyes ",
+        "output": "blue eyes"
+      },
+      {
+        "input": "BLUE EYES",
+        "output": "blue eyes"
+      }
+    ]
+  },
+  "naiApi": {
+    "buildPayload": [
+      {
+        "options": {
+          "model": "nai-diffusion-5-full",
+          "prompt": "masterpiece, 1girl",
+          "negative": "lowres",
+          "width": 832,
+          "height": 1216,
+          "seed": 123456,
+          "steps": 28,
+          "scale": 5,
+          "sampler": "k_euler",
+          "count": 1
+        },
+        "output": {
+          "input": "masterpiece, 1girl",
+          "model": "nai-diffusion-5-full",
+          "action": "generate",
+          "parameters": {
+            "width": 832,
+            "height": 1216,
+            "scale": 5,
+            "sampler": "k_euler",
+            "steps": 28,
+            "n_samples": 1,
+            "seed": 123456,
+            "ucPreset": 0,
+            "qualityToggle": true,
+            "sm": false,
+            "sm_dyn": false,
+            "dynamic_thresholding": false,
+            "controlnet_strength": 1,
+            "add_original_image": false,
+            "cfg_rescale": 0,
+            "noise_schedule": "native",
+            "negative_prompt": "lowres",
+            "params_version": 3,
+            "legacy": false,
+            "legacy_v3_extend": false,
+            "use_coords": false,
+            "autoSmea": false,
+            "prefer_brownian": true,
+            "normalize_reference_strength_multiple": true,
+            "v4_prompt": {
+              "caption": {
+                "base_caption": "masterpiece, 1girl",
+                "char_captions": []
+              },
+              "use_coords": false,
+              "use_order": true
+            },
+            "v4_negative_prompt": {
+              "caption": {
+                "base_caption": "lowres",
+                "char_captions": []
+              }
+            }
+          }
+        }
+      },
+      {
+        "options": {
+          "model": "nai-diffusion-4-5-curated",
+          "prompt": "a scene",
+          "width": 1024,
+          "height": 1024,
+          "seed": 0,
+          "steps": 30,
+          "scale": 6,
+          "sampler": "k_euler_ancestral",
+          "count": 2
+        },
+        "output": {
+          "input": "a scene",
+          "model": "nai-diffusion-4-5-curated",
+          "action": "generate",
+          "parameters": {
+            "width": 1024,
+            "height": 1024,
+            "scale": 6,
+            "sampler": "k_euler_ancestral",
+            "steps": 30,
+            "n_samples": 2,
+            "seed": 0,
+            "ucPreset": 0,
+            "qualityToggle": true,
+            "sm": false,
+            "sm_dyn": false,
+            "dynamic_thresholding": false,
+            "controlnet_strength": 1,
+            "add_original_image": false,
+            "cfg_rescale": 0,
+            "noise_schedule": "native",
+            "negative_prompt": "",
+            "params_version": 3,
+            "legacy": false,
+            "legacy_v3_extend": false,
+            "use_coords": false,
+            "autoSmea": false,
+            "prefer_brownian": true,
+            "normalize_reference_strength_multiple": true,
+            "v4_prompt": {
+              "caption": {
+                "base_caption": "a scene",
+                "char_captions": []
+              },
+              "use_coords": false,
+              "use_order": true
+            },
+            "v4_negative_prompt": {
+              "caption": {
+                "base_caption": "",
+                "char_captions": []
+              }
+            }
+          }
+        }
+      },
+      {
+        "options": {
+          "model": "invalid-model",
+          "prompt": "  trimmed  "
+        },
+        "output": {
+          "input": "trimmed",
+          "model": "nai-diffusion-5-full",
+          "action": "generate",
+          "parameters": {
+            "width": 832,
+            "height": 832,
+            "scale": 5,
+            "sampler": "k_euler",
+            "steps": 28,
+            "n_samples": 1,
+            "seed": 0,
+            "ucPreset": 0,
+            "qualityToggle": true,
+            "sm": false,
+            "sm_dyn": false,
+            "dynamic_thresholding": false,
+            "controlnet_strength": 1,
+            "add_original_image": false,
+            "cfg_rescale": 0,
+            "noise_schedule": "native",
+            "negative_prompt": "",
+            "params_version": 3,
+            "legacy": false,
+            "legacy_v3_extend": false,
+            "use_coords": false,
+            "autoSmea": false,
+            "prefer_brownian": true,
+            "normalize_reference_strength_multiple": true,
+            "v4_prompt": {
+              "caption": {
+                "base_caption": "trimmed",
+                "char_captions": []
+              },
+              "use_coords": false,
+              "use_order": true
+            },
+            "v4_negative_prompt": {
+              "caption": {
+                "base_caption": "",
+                "char_captions": []
+              }
+            }
+          }
+        }
+      }
+    ],
+    "constants": {
+      "models": [
+        {
+          "key": "nai-diffusion-5-full",
+          "label": "V5 Full（最新）"
+        },
+        {
+          "key": "nai-diffusion-5-curated",
+          "label": "V5 Curated"
+        },
+        {
+          "key": "nai-diffusion-4-5-full",
+          "label": "V4.5 Full"
+        },
+        {
+          "key": "nai-diffusion-4-5-curated",
+          "label": "V4.5 Curated"
+        },
+        {
+          "key": "nai-diffusion-4-full",
+          "label": "V4 Full"
+        },
+        {
+          "key": "nai-diffusion-4-curated",
+          "label": "V4 Curated"
+        },
+        {
+          "key": "nai-diffusion-3",
+          "label": "V3"
+        },
+        {
+          "key": "nai-diffusion-3-furry",
+          "label": "V3 Furry"
+        }
+      ],
+      "samplers": [
+        "k_euler",
+        "k_euler_ancestral",
+        "k_dpmpp_2m",
+        "k_dpmpp_sde",
+        "k_dpmpp_2s_ancestral",
+        "k_dpmpp_2m_sde",
+        "ddim"
+      ],
+      "sizes": [
+        {
+          "key": "832x1216",
+          "label": "竖 832×1216",
+          "width": 832,
+          "height": 1216
+        },
+        {
+          "key": "1216x832",
+          "label": "横 1216×832",
+          "width": 1216,
+          "height": 832
+        },
+        {
+          "key": "1024x1024",
+          "label": "方 1024×1024",
+          "width": 1024,
+          "height": 1024
+        },
+        {
+          "key": "512x768",
+          "label": "小竖 512×768",
+          "width": 512,
+          "height": 768
+        },
+        {
+          "key": "768x512",
+          "label": "小横 768×512",
+          "width": 768,
+          "height": 512
+        }
+      ],
+      "endpointOf": [
+        {
+          "model": "nai-diffusion-5-full",
+          "output": "https://image.novelai.net"
+        },
+        {
+          "model": "nai-diffusion-4-5-curated",
+          "output": "https://image.novelai.net"
+        }
+      ]
+    }
+  },
+  "dictionary": {
+    "search": [
+      {
+        "query": "blue",
+        "output": [
+          {
+            "tag": "blue sky",
+            "zh": "蓝天",
+            "cat": "",
+            "score": 1
+          },
+          {
+            "tag": "blue eyes",
+            "zh": "蓝眼睛",
+            "cat": "",
+            "score": 1
+          },
+          {
+            "tag": "blue archive",
+            "zh": "蔚蓝档案",
+            "cat": "",
+            "score": 1
+          }
+        ]
+      },
+      {
+        "query": "蓝眼睛",
+        "output": [
+          {
+            "tag": "blue eyes",
+            "zh": "蓝眼睛",
+            "cat": "",
+            "score": 0.5
+          }
+        ]
+      },
+      {
+        "query": "微笑",
+        "output": [
+          {
+            "tag": ";d",
+            "zh": "微笑",
+            "cat": "",
+            "score": 0.5
+          },
+          {
+            "tag": "smile",
+            "zh": "微笑",
+            "cat": "",
+            "score": 0.5
+          }
+        ]
+      },
+      {
+        "query": "eyes",
+        "output": [
+          {
+            "tag": "blue eyes",
+            "zh": "蓝眼睛",
+            "cat": "",
+            "score": 2
+          }
+        ]
+      },
+      {
+        "query": "1girl",
+        "output": [
+          {
+            "tag": "1girl",
+            "zh": "一个女孩",
+            "cat": "",
+            "score": 0
+          }
+        ]
+      },
+      {
+        "query": "不存在的词",
+        "output": []
+      }
+    ],
+    "toEn": [
+      {
+        "input": "蓝眼睛",
+        "output": "blue eyes"
+      },
+      {
+        "input": "微笑",
+        "output": "smile"
+      },
+      {
+        "input": "长发",
+        "output": "long hair"
+      },
+      {
+        "input": "不存在",
+        "output": ""
+      }
+    ],
+    "normalizeKey": [
+      {
+        "input": "Blue_Eyes",
+        "output": "blue eyes"
+      },
+      {
+        "input": "  blue   eyes ",
+        "output": "blue eyes"
+      }
+    ]
+  },
+  "pngMetadata": {
+    "novelaiComment": {
+      "key": "Comment",
+      "value": "{\"prompt\":\"masterpiece, 1girl\",\"negative_prompt\":\"lowres\",\"seed\":42}",
+      "output": {
+        "prompt": "masterpiece, 1girl",
+        "negative": "lowres",
+        "source": "nai",
+        "meta": {
+          "software": "NovelAI",
+          "seed": 42
+        }
+      }
+    },
+    "webuiParameters": {
+      "key": "parameters",
+      "value": "masterpiece, 1girl\nNegative prompt: lowres\nSteps: 28, Size: 512x512, Seed: 7",
+      "output": {
+        "prompt": "masterpiece, 1girl",
+        "negative": "lowres",
+        "source": "a1111",
+        "meta": {
+          "software": "WebUI",
+          "params": "Steps: 28, Size: 512x512, Seed: 7"
+        }
+      }
+    },
+    "noText": {
+      "throws": "这张 PNG 里没找到提示词（读到的文本块：Foo）"
+    }
+  }
+}
