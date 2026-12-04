@@ -42,7 +42,8 @@ for (const line of raw.split('\u001e')) {
   groups[bucket].push({ date, subject });
 }
 
-const title = `## ${version} · ${new Date().toISOString().slice(0, 10)}`;
+const today = new Date().toLocaleDateString('sv-SE'); // 本机日期 YYYY-MM-DD，避免 UTC 跨日
+const title = `## ${version} · ${today}`;
 const sections = [
   ['新增', groups.added], ['改进', groups.improved], ['修复', groups.fixed]
 ].filter(([, items]) => items.length).map(([label, items]) =>
