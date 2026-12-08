@@ -134,10 +134,12 @@
 .pseg-tool.danger:hover:not(:disabled) { color: var(--danger, #b23b2e); border-color: currentColor; }
 .pseg textarea {
   display: block; width: 100%; min-height: 66px; padding: 6px 8px;
+  /* 长文本先随内容增高，到上限后改为框内滚动，避免把后面的分段和页脚顶出可视区。 */
+  max-height: min(360px, 46vh);
   border: 1px solid var(--border); border-radius: var(--r-sm);
   background: var(--panel-2); color: var(--text);
   font-family: var(--font-mono); font-size: 11.5px; line-height: 1.55;
-  resize: none; overflow: hidden;
+  resize: none; overflow-x: hidden; overflow-y: auto;
 }
 .pseg textarea:focus { border-color: var(--accent-line); background: var(--surface); outline: none; }
 .pseg-empty { margin: var(--gap-1) 0; }
