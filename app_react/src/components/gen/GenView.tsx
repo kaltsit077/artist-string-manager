@@ -511,7 +511,10 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
     if (!api || !input) return;
     const base64 = await api.imageBase64(input).catch(() => null);
     if (!base64) { toast('读不出这张图片'); return; }
-    setRefImage(base64); toast('已设置参考图');
+    setRefImage(base64);
+    // 参考图只有在图生图模式下才会参与生成：设图时同步切模式，并明确告诉用户。
+    setTab('image');
+    toast('已设置参考图，已切换到图生图');
   };
   const pickRef = async () => {
     if (!api) return;
