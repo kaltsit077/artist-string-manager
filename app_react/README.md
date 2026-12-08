@@ -1,7 +1,7 @@
 # app_react — React + TypeScript 迁移版
 
 > 这是仓库唯一的实现。旧的原生 JS 版 `app_electron/` 已于 2026-12-05 移除，数据仍用根目录 `../data/`，格式未变。
-> 分组/目录/子文件夹的行为契约见 [`../docs/GROUPING.md`](../docs/GROUPING.md)。
+> 分组/目录/子文件夹的行为契约见 [`../docs/GROUPING.md`](../docs/GROUPING.md)；文件该放哪、`data/` 与图片目录怎么落盘见 [`../docs/REPO-STRUCTURE.md`](../docs/REPO-STRUCTURE.md)。
 
 ## 状态
 
@@ -57,23 +57,23 @@ npm run verify:full        # build + 以上全部（含阶段 3 对照）
 | 文件 | 作用 |
 | --- | --- |
 | `src/App.tsx` | 页面编排、IPC 调用、状态与生成流程 |
-| `src/components/PromptSegments.tsx` | 提示词输入：默认一整框；从光标处拆块、改名、上下移、存/取分段预设，随内容自增高，拼接顺序 = 界面顺序 |
+| `src/components/gen/PromptSegments.tsx` | 提示词输入：默认一整框；从光标处拆块、改名、上下移、逐段启停、整段存入词库、存/取分段预设，随内容自增高，拼接顺序 = 界面顺序 |
 | `src/components/ui/TagSuggestTextarea.tsx` | 打字时按当前词条片段跨全库联想，↑↓ 选择、Enter/Tab 带入、Esc 关闭 |
-| `src/components/LibraryPicker.tsx` | 词库抽屉：默认分类可切换、组内多选、权重原样 |
-| `src/components/GenParams.tsx` | 参数表单：按模块输出（账户/模型/风格/提示词/参考/分辨率/种子/高级采样/批量/参考图），画布每个窗口复用同一套控件 |
-| `src/components/gen/AccountPanel.tsx` | 多账户增删改切 + 代理方式（跟随系统/直连/HTTP/SOCKS5/自定义）+ 测试连接与 Anlas 刷新 |
-| `src/components/GenResult.tsx` | 生成结果网格与最近历史 |
+| `src/components/library/LibraryPicker.tsx` | 词库抽屉：默认分类可切换、组内多选、权重原样 |
+| `src/components/gen/GenParams.tsx` | 参数表单：按模块输出（账户/模型/风格/提示词/参考/分辨率/种子/高级采样/批量/参考图），画布每个窗口复用同一套控件 |
+| `src/components/gen/AccountPanel.tsx` | 多账户增删改切（官方 Token / 第三方中转 Token）+ 中转独立接口地址与可选图片接口地址 + 代理方式（跟随系统/直连/HTTP/SOCKS5/自定义）+ 测试连接与 Anlas 刷新 |
+| `src/components/gen/GenResult.tsx` | 生成结果网格与最近历史 |
 | `src/lib/format.ts` | 输出拼接纯函数（分段顺序即拼接顺序、空段跳过、不去重、不改权重；兼容旧三框数据） |
 | `src/types.d.ts` | `window.artistApp` 类型声明 |
 
-输出规则：新用户先看到一个完整输入框，需要单独调整画师串时才拆成多块；**分段顺序就是发送顺序**；**分段**模式按段换行，**合并**模式把段内换行与段间统一成逗号。块名与结构可存成预设（`settings.json#promptSegmentPresets`）随时切回，打字时直接在框内从词库联想带入词条。不管拆成几段，最终都拼成一条提示词发给 NAI。
+输出规则：新用户先看到一个完整输入框，需要单独调整画师串时才拆成多块；**分段顺序就是发送顺序**；**分段**模式按段换行，**合并**模式把段内换行与段间统一成逗号。块名与结构可存成预设（`settings.json#promptSegmentPresets`）随时切回，打字时直接在框内从词库联想带入词条。每段头部有「启用」勾选：停用的段不拼进提示词、不计入词条数，正文保留，勾回即恢复（存在 `promptSegments[].enabled`）。段头的书签按钮可把整段存入词库：画师分组按词条拆开（自动去掉 `artist:` 前缀，分组自己补），其他分组整段存成一条，同名重复跳过。不管拆成几段，最终都拼成一条提示词发给 NAI。
 
 GUI 真机冒烟（data 副本 + Electron 42.11.18）：
 
 ```bash
 npm run smoke:gui    # 自动找可用 Electron 二进制、清理 ELECTRON_RUN_AS_NODE/NODE_OPTIONS
 # 等价手工命令（需先 build）：
-ARTIST_DATA_DIR=_migration-tmp/gui-xxx \
+ARTIST_DATA_DIR=.scratch/gui-xxx \
   ../app_electron/node_modules/electron/dist/electron.exe scripts/gui-smoke.cjs
 ```
 
@@ -86,7 +86,7 @@ ARTIST_DATA_DIR=_migration-tmp/gui-xxx \
 - **画师预览图搜索**（补回旧版 `tagMenu` 的 danbooru 入口）：词条右键按分组类型二选一 —— 画师分组「搜索该画师的作品」→ 切到词典页，Danbooru 面板自动搜（`artist:` 前缀剥掉、空格转 `_`）并在详情页给「设为「<词条>」预览图」（走 `danbooru:import` 后 `reload` + 缩略图缓存失效）；非画师「在 Danbooru 标签词典中查找」→ 左栏词典预填并检索释义。意图由 `App.tsx` 的 `DictIntent`（含 `at` 时间戳）单次消费，切回页签不会重跑。
 - **Danbooru 网络通道**：`danbooru:search` 只走 Electron `net.fetch`（继承系统代理），不再回退 Node fetch；保留原 `artist-string-manager` UA（浏览器 UA 会被 Cloudflare Challenge 拦成 403）。实测本机 `net.fetch` 约 1.4s 返回 200，Node 直连超时。
 - **生图页：只有自由画布**（经典三栏已移除）。顶部常驻操作条放「文生图 / 图生图 / 增强」+ 恢复图片参数 + 复制提示词 + 分段/合并切换 + 生成；下方是画布：账户/模型/风格/提示词/参考与高级/分辨率/种子/高级采样/批量与费用/参考图/收藏图片/图片预览/历史/词库/词典共 15 个模块，可拖动、八向缩放、折叠/最小化/最大化/关闭、对齐吸附、网格落位、画布平移缩放、模块坞点选或拖放、四种布局预设。「图片预览」替换旧「输出预览」，按生成图原始宽高比自动调整窗口并完整显示；旧布局会自动迁移。布局存 `generate/settings.json#canvasLayout`，规则在纯函数 `lib/canvas-layout.ts`，由 `npm run verify:canvas` 守卫。词库选择器改为无遮罩右侧栏，左侧仍可操作，词条行带预览图。原「可折叠模块工作台」连同 `lib/workbench.ts`、`verify-workbench` 一并删除，布局只由画布负责。
-- **账户与代理**（对照参考项目账户条）：左栏顶部「生成账户」下拉 + 「＋账户管理」，支持多账户增删改切、当前账户 Key 脱敏展示、Anlas 余额/到期、测试连接刷新订阅信息；代理支持自动跟随系统/VPN、直连、手动 HTTP/SOCKS5、自定义地址，用独立 Electron session 设置，不影响 Danbooru 等其它请求。生图请求从 Node fetch 改走注入的 Electron `net.fetch` 链路（国内网络必需），连接失败提示带代理排查建议；`npm run verify:proxy` 守卫注入行为。
+- **账户与代理**（对照参考项目账户条）：左栏顶部「生成账户」下拉 + 「＋账户管理」，支持多账户增删改切、当前账户 Key 脱敏展示、Anlas 余额/到期、测试连接刷新订阅信息；账户分「官方 Token / 第三方中转 Token」两类，中转账户各自保存 API 根地址与可选的图片接口地址（生图走图片地址，订阅/余额仍走 API 地址；未填图片地址即沿用 API 地址），地址可点「从后台链接提取」从剪贴板取站点域名，保存时自动补 `https://` 并去掉尾部斜杠；代理支持自动跟随系统/VPN、直连、手动 HTTP/SOCKS5、自定义地址，用独立 Electron session 设置，不影响 Danbooru 等其它请求。生图请求从 Node fetch 改走注入的 Electron `net.fetch` 链路（国内网络必需），连接失败提示带代理排查建议；`npm run verify:proxy` 守卫注入行为。
   - Effort 档位（`electron/lib/nai-api.ts#applyEffort`，独立纯函数不动 `buildPayload`）：仅 V5 Full 显示，Medium 固定 14 步 / k_euler_ancestral / 清空负向词并锁定控件，High 自由；历史记录存 effort 与用户原始参数。
   - 参考图：`buildPayload` 带 image 时切 `action: img2img` + strength/noise（默认 0.6/0.2）；氛围迁移与 V4.5/V5 精准参考由 `electron/lib/gen-extras.ts#applyGenerateExtras` 在 `buildPayload` 之后追加 `reference_*` / `director_reference_descriptions`，不传时旧 payload 逐字节不变。
   - 批量生成：`gen:run` 内部按张循环（每张可设间隔、种子递增或随机、命名前缀、生成到分组），一次返回全部记录；费用来自 `gen:quote` 的本地公式估算，不代表实际扣费。
@@ -164,8 +164,8 @@ ARTIST_DATA_DIR=_migration-tmp/gui-xxx \
 | 词库 | `components/library/*` | 目录树（可自定义目录、拖拽归目录/改父子，子分组拖进目录会提示先提为顶级并归入；分组右键含新建子分类/同级分组、移到顶级，树空白处右键新建顶级分组或在当前分组下新建子分组）、分组增删改、词条卡片（只显示名称，提示词/说明留右键与编辑器）/紧凑双视图、排序/收藏/使用次数、跨组搜索、跨组多选、批量移动/复制/删除、图片缩略与清理、批量修正译名 + 撤回、整串块视图 |
 | 组合 | `components/combo/ComboDrawer.tsx` | 右侧抽屉（顶栏按钮 / `Alt+C` 呼出、可拖宽、Esc 收起）；当前组合按分类分组、调序/移除、整组加入、分隔符、带分类/纯提示词两种复制、应用到生图、组合记录存取、块视图（块间拖词条、整块 ×0.9/×1.1、词典加词） |
 | 导入 | `components/imports/ImportDialog.tsx`、`PasteMatchPanel.tsx`、`ui/SearchSelect.tsx` | 弹窗两屏（填写 / 确认）、默认归到当前分组、`Ctrl+I` 与 `Ctrl+Shift+V` 打开、打开即读剪贴板、处理方式按当前分组自动决定（不再有整串/画师/质量词模式按钮）、记录形式「记为串 / 记为词组 / 两者都记」+ 各自存放位置（整串不再强制进「整合串」）+「另存为组合记录」、PNG/TXT/JSON 拖放与选择、解析确认表（可改目标分组/权重/中文）、跨分组重复的「去重跳过 / 移入本组」、目标分组可搜索、匹配项加入组合 |
-| 词典 | `components/DictPanel.tsx`、`components/dict/DictView.tsx` | 词典检索、用搜索结果建组、临时组合复制、下载/导入/镜像地址、Google 翻译设置、Danbooru 在线图库按分类整组加入、设为词条预览图（分组与词条都是可搜索下拉）；从词库右键带词进入（画师→搜作品并可直接回设预览图，其他→查词典释义） |
-| 生图 | `components/gen/GenView.tsx`、`GenParams.tsx`、`GenStage.tsx`、`GenResult.tsx`、`components/PromptSegments.tsx`、`components/canvas/CanvasWorkbench.tsx`、`lib/canvas-layout.ts` | 自由画布（唯一布局，经典三栏已删）：15 个模块窗口可拖动/缩放/折叠/最小化/关闭，模块坞增删，对齐与网格，平移缩放，四种预设；顶部常驻操作条（三模式 + 恢复图片参数 + 复制提示词 + 生成）。提示词输入默认**一个完整文本框**，可从光标处拆分、改名、上下移，块名与文字可存成预设（`settings.json#promptSegmentPresets`），打字时在当前词条位置跨全库联想并带入；拼接顺序 = 界面顺序，最终合并成一条发给 NAI；支持旧三框数据回填与分段持久化（`settings.json#promptSegments`）。三模式 + 风格预设/参考图/批量/费用 + 历史与素材两列卡片（日期/分组筛选、新建/重命名/删除分组、悬浮改分组、右键复制图片/收藏/加载参数）+ ZIP 导出 + 从组合页接收提示词 |
+| 词典 | `components/dict/DictPanel.tsx`、`components/dict/DictView.tsx` | 词典检索、用搜索结果建组、临时组合复制、下载/导入/镜像地址、Google 翻译设置、Danbooru 在线图库按分类整组加入、设为词条预览图（分组与词条都是可搜索下拉）；从词库右键带词进入（画师→搜作品并可直接回设预览图，其他→查词典释义） |
+| 生图 | `components/gen/GenView.tsx`、`GenParams.tsx`、`GenStage.tsx`、`GenResult.tsx`、`PromptSegments.tsx`、`components/canvas/CanvasWorkbench.tsx`、`lib/canvas-layout.ts` | 自由画布（唯一布局，经典三栏已删）：15 个模块窗口可拖动/缩放/折叠/最小化/关闭，模块坞增删，对齐与网格，平移缩放，四种预设；顶部常驻操作条（三模式 + 恢复图片参数 + 复制提示词 + 生成）。提示词输入默认**一个完整文本框**，可从光标处拆分、改名、上下移，块名与文字可存成预设（`settings.json#promptSegmentPresets`），打字时在当前词条位置跨全库联想并带入；拼接顺序 = 界面顺序，最终合并成一条发给 NAI；支持旧三框数据回填与分段持久化（`settings.json#promptSegments`）。三模式 + 风格预设/参考图/批量/费用 + 历史与素材两列卡片（日期/分组筛选、新建/重命名/删除分组、悬浮改分组、右键复制图片/收藏/加载参数）+ ZIP 导出 + 从组合页接收提示词 |
 
 纯逻辑集中在 `src/lib/domain.ts`（目录树、排序、格式、匹配、组合输出、块模型），无 DOM 依赖，便于后续单测与阶段 7 去重。输入框右键菜单（撤销/剪切/复制/粘贴/全选）由 `components/ui/InputContextMenu.tsx` 提供，粘贴走主进程剪贴板，不依赖 `execCommand`。
 
@@ -178,7 +178,7 @@ npm run smoke:gui   # 真机 GUI 冒烟（脚本会自动备份并还原 data �
 # node scripts/shot-legacy.cjs             # 旧版基准图
 ```
 
-`scripts/run-smoke.cjs` 会在跑冒烟前把 `data/artist_group_tags.json`、`sections.json`、`prompt_imports.json`、`generate/settings.json` 备份到 `_migration-tmp/`，跑完原样还原——冒烟里的导入、账户、画布布局操作不会残留到真实数据。历史遗留的冒烟数据可用 `node scripts/clean-smoke-residue.cjs` 清一次。
+`scripts/run-smoke.cjs` 会在跑冒烟前把 `data/artist_group_tags.json`、`sections.json`、`prompt_imports.json`、`generate/settings.json` 备份到 `.scratch/`，跑完原样还原——冒烟里的导入、账户、画布布局操作不会残留到真实数据。历史遗留的冒烟数据可用 `node scripts/clean-smoke-residue.cjs` 清一次。
 
 结果（2026-12-01）：GUI 冒烟全 PASS —— 四页签、组合抽屉、导入自动读剪贴板、粘贴匹配、目录树空白右键（新建顶级/当前分组下新建子分组）、分组下拉可搜索、跨组重复默认去重与「移入本组」、生图画布/账户/Effort/img2img、预览图三交互、新建分组写盘。
 
@@ -203,7 +203,7 @@ npm start           # 启动（源码比产物新时自动重建）
 | `node scripts/start.cjs --rebuild` | 强制重建后启动 |
 | `node scripts/start.cjs --data <dir>` | 指定数据目录（等价 `ARTIST_DATA_DIR`，相对路径按 app_react 解析） |
 
-项目根目录的 `启动新版.bat` 和 `启动.bat` 都是双击入口，等价于 `cd app_react && npm start`。
+项目根目录的 `启动新版.bat` 是双击入口，等价于 `cd app_react && npm start`。
 
 开发模式（Vite HMR）：终端 A 跑 `npm run dev`，终端 B 跑 `VITE_DEV_URL=http://localhost:5173 node_modules/.bin/electron .`（需先 `tsc -p tsconfig.electron.json`）。
 
@@ -212,15 +212,35 @@ npm start           # 启动（源码比产物新时自动重建）
 - 数据目录：`../data/`（与旧版完全相同，不复制、不改格式）
 - IPC 契约：`docs/baselines/ipc-contract.json`（55 通道，方法名/参数顺序不可改；该文件与生成脚本已随旧版退休，只作留档）
 - 行为基准：`docs/baselines/module-baseline.json` + `react-module-baseline.json`（迁移前后快照，只作留档，`npm run baseline` 已随旧版移除）
-- 迁移计划：`docs/MIGRATION_AUDIT.md`
-- 去重审计：`docs/DEDUP_AUDIT.md`
-- 去重执行报告：`docs/PHASE7_DEDUP_REPORT.md`
+- 迁移计划：`../docs/archive/MIGRATION_AUDIT.md`
+- 去重审计：`../docs/archive/DEDUP_AUDIT.md`
+- 去重执行报告：`../docs/archive/PHASE7_DEDUP_REPORT.md`
 
 ## 1.0.0 · 对标补齐（2026-12-04）
 
-- **提示词分块**：默认一整框，可从光标拆块、改名、存预设；每块头部可独立收起，块头与按钮保留，另有「全部收起 / 全部展开」。收起状态只在本会话内有效。
+- **提示词分块**：默认一整框，可从光标拆块、改名、存预设；每块头部可独立收起，块头与按钮保留，另有「全部收起 / 全部展开」。收起状态只在本会话内有效。每块可单独停用（不参与拼接但保留正文），也可整段存入词库。
 - **主题**：「朱砂档案」浅色压深一档；设置里可切「跟随系统 / 浅色 / 深色」，偏好存本机 localStorage。样式表拆为 `styles/tokens|chrome|gen|picker|library|ui|combo|dict|gen-extra|version|refinements|identity|canvas.css`，按域管理、删除死规则与重复定义。
 - **设置与关于**：顶栏齿轮打开，含主题切换、版本号（读 `package.json`）和由 `scripts/generate-changelog.cjs` 从 git log 生成的更新说明。版本定为 `1.0.0` 首发。
 - **版本线 / 分支总览 / 两版对比**：历史栏新增「版本线」「分支总览」「对比」。每版写相对上一版的差异摘要（现算，不另写变更日志）；分支总览每条分支一行、按 `parentId` 连线，可缩放点选；对比支持并排与叠图分界线。数据仍是一行一版的 `generate/history.json`。
 - **历史筛选与回收站**：按日期/分组/模型/Tag 提示词/收藏筛选；删除先移入回收站（记录带 `trashed` 标记、图片仍在磁盘），可恢复或永久删除。
 - **仓库规则**：见根目录 `CONTRIBUTING.md` / `AGENTS.md`。提交信息用约定式前缀，`npm run changelog` 生成 `docs/CHANGELOG.md` 与渲染层导入文件。
+
+## 看图窗口合并（2026-12-06）
+
+- 原「收藏图片」（`GenStage`）与「图片预览」（`ImagePreview`）合并为唯一的「图片预览」窗口：顶部收藏星标与翻页、原图比例自适应、设为参考图、适应图片、放大预览都在同一处；三类布局预设各只放一个看图窗。
+- 已保存布局里的 `gallery` / `output` 会在 `normalizeCanvas()` 自动迁移到 `preview`；两个旧窗并存时保留 `preview` 的窗口框。模块坞从 10 项减为 9 项。
+- 自适应改用画布实测尺寸（`.cw-canvas`），按窗口标题栏 + 页眉 + 页脚预留高度，避免底部按钮被画布裁掉。`npm run verify:canvas` 与 GUI 冒烟都覆盖「只有一个看图窗」和「页脚未被裁切」。
+- **关联对照与确认回填**：点历史卡片、本次生成缩略图、版本线、分支总览或右键「对照并回填」，都只把该图挂到画布看图窗的右侧，左图保持当前预览页，并把看图窗叫到最前；生成成功后也只更新看图窗左图，不再弹独立大图。差异条逐词高亮正面/负面提示词增删，列出实际变化的参数与种子（种子单独标注），点「确认回填」才覆盖当前分段与参数。关联只是本次会话状态，点右图上的 X 解除；窄窗改上下叠，放大时两图并排。纯差异逻辑在 `src/lib/diff.ts`，由 `npm run verify` 守卫。
+
+## 选中文字入词库（2026-12-08）
+
+- 在提示词框里选中一段文字后右键，菜单多出「将选中内容添加到词库」；原提示词不变，不必把整个分段导入。弹层选目标分组与入库方式：「作为一条词库内容」完整保留选中文字（含 `1.3::tag::` 权重写法），「按逗号拆成多条」走正常入库拆分、每个 tag 单独入词库且权重跟随对应词条。同名内容自动跳过。
+- 右键菜单项由 `src/components/ui/InputContextMenu.tsx` 暴露注册接口，生图页注册处理器；只有带 `data-prompt-selection` 的输入框且有选区时才出现该菜单项。GUI 冒烟覆盖菜单项、弹层两种方式与原提示词不变。
+
+## 看图窗与画布交互（2026-12-08）
+
+- 撤掉了独立大图查看器：生成完成更新看图窗左图，点历史图片更新右侧关联图，两者都会把看图窗还原/置顶，不再另开弹窗。
+- 看图窗的「放大」仍用原 `viewer-panel`，但标题栏现在是拖动把手，位置可移动且始终留一角在屏幕内；Esc 关闭。
+- 画布窗口的外框（非控件区）也能拖动，标题栏被其它窗口遮住时可以直接抓边框；输入框、图片、链接与缩放把手保持原交互。
+- 模块坞与画布工具条都可折叠/恢复，折起后把宽度还给画布，状态只保留在当前会话。GUI 冒烟覆盖两种折叠、窗口外框拖动与放大窗口拖动。
+- GUI 冒烟在脚本顶部把主进程 `clipboard.readText/writeText` 换成内存桩，所有剪贴板断言都不再读写系统剪贴板，测试期间用户复制的内容不会被覆盖。

@@ -45,6 +45,20 @@ const okResponse = { ok: true, status: 200, arrayBuffer: async () => Buffer.from
     } catch (ae) { fail++; console.log(`  FAIL 无 Key 时仍报「还没有设置 API Key」\n    ${ae.message}`); }
   }
 
+  // 中转账户：生图走独立图片地址，余额/订阅仍走 API 地址；没填图片地址时回落到 API 地址。
+  try {
+    assert.equal(nai.imageEndpointOf({ endpoint: 'https://relay.test/' }), 'https://relay.test');
+    let genUrl = '';
+    try {
+      await nai.generateBuilt({}, {
+        apiKey: 'k', endpoint: 'https://relay.test', imageEndpoint: 'https://img.relay.test/',
+        fetcher: async url => { genUrl = url; return { ok: true, status: 200, arrayBuffer: async () => Buffer.alloc(0) }; }
+      });
+    } catch { /* 空 ZIP 会抛错，这里只看请求地址 */ }
+    assert.equal(genUrl, 'https://img.relay.test/ai/generate-image');
+    pass++; console.log('  PASS 生图走独立图片接口地址（留空回落到 API 地址）');
+  } catch (e) { fail++; console.log(`  FAIL 生图走独立图片接口地址（留空回落到 API 地址）\n    ${e.message}`); }
+
   console.log(`VERIFY_PROXY: ${fail === 0 ? 'PASS' : 'FAIL'} (${pass}/${pass + fail})`);
   process.exit(fail === 0 ? 0 : 1);
 })();

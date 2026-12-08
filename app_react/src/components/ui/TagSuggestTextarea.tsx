@@ -10,6 +10,7 @@ type Suggestion = Entry & { key: string; label: string };
 export function TagSuggestTextarea(props: {
   value: string;
   onChange: (value: string) => void;
+  id?: string;
   ariaLabel?: string;
   placeholder?: string;
   className?: string;
@@ -17,9 +18,10 @@ export function TagSuggestTextarea(props: {
   disabled?: boolean;
   textareaRef?: Ref<HTMLTextAreaElement>;
 }) {
-  const { value, onChange, ariaLabel, placeholder, className, minHeight = 66, disabled, textareaRef } = props;
+  const { value, onChange, id, ariaLabel, placeholder, className, minHeight = 66, disabled, textareaRef } = props;
   const { groups, sections } = useLibrary();
   const localRef = useRef<HTMLTextAreaElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const [caret, setCaret] = useState(value.length);
   const [active, setActive] = useState(0);
   const [anchor, setAnchor] = useState<{ left: number; top: number; width: number } | null>(null);
@@ -73,7 +75,27 @@ export function TagSuggestTextarea(props: {
     setAnchor({ left, top, width });
   };
 
-  useEffect(() => { setActive(0); place(); }, [suggestions]);
+  // 候选变动时重新摆位；但只有本输入框还拿着焦点才允许弹出——
+  // 画布窗口的标题栏拖拽会 preventDefault，焦点不会转移，光靠 blur 会出现
+  // 「点了别的分段 / 别的窗口，旧面板还挂在那儿」的情况。
+  useEffect(() => {
+    setActive(0);
+    if (typeof document !== 'undefined' && document.activeElement === localRef.current) place();
+    else setAnchor(null);
+  }, [suggestions]);
+
+  // 文档级兜底：点面板和本输入框以外的任何地方都收起。
+  useEffect(() => {
+    if (!anchor || typeof document === 'undefined') return;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (localRef.current?.contains(target) || panelRef.current?.contains(target)) return;
+      setAnchor(null);
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [anchor]);
 
   const accept = (item: Suggestion) => {
     const before = value.slice(0, caret);
@@ -110,6 +132,7 @@ export function TagSuggestTextarea(props: {
     <>
       <textarea
         ref={assignRef}
+        id={id}
         className={className}
         value={value}
         disabled={disabled}
@@ -117,6 +140,7 @@ export function TagSuggestTextarea(props: {
         placeholder={placeholder}
         spellCheck={false}
         autoComplete="off"
+        data-prompt-selection="1"
         rows={2}
         onChange={event => { onChange(event.target.value); setCaret(event.target.selectionStart); }}
         onSelect={event => setCaret(event.currentTarget.selectionStart)}
@@ -125,7 +149,7 @@ export function TagSuggestTextarea(props: {
         onBlur={() => setAnchor(null)}
       />
       {anchor && typeof document !== 'undefined' && createPortal(
-        <div className="tag-suggest" role="listbox" aria-label="词库联想"
+        <div ref={panelRef} className="tag-suggest" role="listbox" aria-label="词库联想"
           style={{ left: anchor.left, top: anchor.top, width: anchor.width }}>
           <div className="tag-suggest-head">词库联想 <span className="muted">↑↓ 选择 · Enter 带入 · Esc 关闭</span></div>
           {suggestions.map((item, index) => (

@@ -46,7 +46,7 @@ function buildPayload(options: any = {}): any {
     width, height,
     scale: clampNum(options.scale, 1, 10, 5),
     sampler: SAMPLERS.includes(options.sampler) ? options.sampler : 'k_euler',
-    steps: clampInt(options.steps, 1, 50, 28),
+    steps: clampInt(options.steps, 1, 50, 14),
     n_samples: clampInt(options.count, 1, 4, 1),
     seed,
     ucPreset: 0,
@@ -141,7 +141,11 @@ function describeError(status: any, buffer: Buffer): string {
 function endpointOf(settings: any = {}): string {
   return String(settings.endpoint || 'https://image.novelai.net').trim().replace(/\/+$/, '');
 }
-async function callApi(path: string, settings: any, body?: any): Promise<any> {
+/** 生图专用地址：中转站可能把出图放在另一个域名/前缀，没填就沿用 API 地址。 */
+function imageEndpointOf(settings: any = {}): string {
+  return String(settings.imageEndpoint || '').trim().replace(/\/+$/, '') || endpointOf(settings);
+}
+async function callApi(path: string, settings: any, body?: any, baseUrl?: string): Promise<any> {
   const apiKey = String(settings.apiKey || '').trim();
   if (!apiKey) throw new Error('还没有设置 API Key');
   const request: any = { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${apiKey}`, Accept: body ? 'application/zip' : 'application/json' } };
@@ -150,7 +154,7 @@ async function callApi(path: string, settings: any, body?: any): Promise<any> {
   if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) request.signal = AbortSignal.timeout(timeout);
   // 代理由调用方注入：主进程传 net.fetch（继承系统代理/VPN），纯模块默认仍用全局 fetch。
   const loader = typeof settings.fetcher === 'function' ? settings.fetcher : fetch;
-  const url = `${endpointOf(settings)}${path}`;
+  const url = `${baseUrl || endpointOf(settings)}${path}`;
   let response: any;
   try {
     response = await loader(url, request);
@@ -164,7 +168,7 @@ async function callApi(path: string, settings: any, body?: any): Promise<any> {
 }
 
 async function generateBuilt(payload: any, settings: any): Promise<any> {
-  const { buffer } = await callApi('/ai/generate-image', settings, payload);
+  const { buffer } = await callApi('/ai/generate-image', settings, payload, imageEndpointOf(settings));
   if (!buffer.length) throw new Error('NovelAI 没有返回内容');
   const images = extractZip(buffer).filter(entry => /\.png$/i.test(entry.name) && entry.data.length);
   if (!images.length) throw new Error('返回的 ZIP 里没有 PNG（可能被内容审核拦截）');
@@ -204,4 +208,4 @@ function applyEffort(options: any = {}): any {
   return { ...base, model: mapped.medium, steps: 14, sampler: 'k_euler_ancestral', negative: '' };
 }
 
-export { MODELS, SAMPLERS, SIZES, buildPayload, extractZip, generate, generateBuilt, testConnection, endpointOf, applyEffort, normalizeEffort, EFFORT_MODELS };
+export { MODELS, SAMPLERS, SIZES, buildPayload, extractZip, generate, generateBuilt, testConnection, endpointOf, imageEndpointOf, applyEffort, normalizeEffort, EFFORT_MODELS };

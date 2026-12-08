@@ -43,5 +43,5 @@ npm run baseline     # = node scripts/verify-baseline.cjs
 ## 基准适用场景与边界
 
 - 本基准是**纯函数级**对照，不含 IPC/文件/UI。
-- 迁移完整行为还需 §7.2 的数据测试与集成测试（见 `docs/MIGRATION_AUDIT.md`）。
+- 迁移完整行为还需 §7.2 的数据测试与集成测试（见 `../archive/MIGRATION_AUDIT.md`）。
 - 基准脚本的输入全部硬编码、无外部文件依赖，保证任何机器重跑结果一致。

@@ -35,12 +35,38 @@ function Shell() {
   const lib = useLibrary();
   const [tab, setTab] = useState<TabKey>('library');
   const [prefill, setPrefill] = useState<{ text: string; at: number } | null>(null);
+  const [droppedImage, setDroppedImage] = useState<{ path: string; at: number } | null>(null);
   const [dictIntent, setDictIntent] = useState<DictIntent | null>(null);
   const [undoLabel, setUndoLabel] = useState('');
   const [comboOpen, setComboOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const inputMenu = useInputContextMenu(lib.toast);
+
+  // 应用级拖入图片：阻止浏览器默认打开文件，交给生图页读取 PNG 元数据。
+  useEffect(() => {
+    const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.items || []).some(item => item.kind === 'file');
+    const preventFileDrop = (event: DragEvent) => {
+      if (hasFiles(event)) event.preventDefault();
+    };
+    const onDrop = (event: DragEvent) => {
+      // 组件内的图片目标已经接收此文件时，不再交给生图页的全局元数据导入。
+      if (event.defaultPrevented) return;
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      const file = Array.from(event.dataTransfer?.files || []).find(item => item.type.startsWith('image/'));
+      const path = file && api?.filePath(file);
+      if (!path) { lib.toast('请拖入 PNG 图片'); return; }
+      setDroppedImage({ path, at: Date.now() });
+      setTab('gen');
+    };
+    window.addEventListener('dragover', preventFileDrop);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragover', preventFileDrop);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, [api, lib.toast]);
 
   useEffect(() => {
     // 小窗关闭后主窗需要刷新词库：窗口重新获得焦点时静默同步一次。
@@ -137,10 +163,11 @@ function Shell() {
       </header>
 
       <div className={`shell${tab === 'gen' ? ' is-gen' : ''}`}>
-        {tab === 'gen' && <GenView prefill={prefill} />}
+        {tab === 'gen' && <GenView prefill={prefill} droppedImage={droppedImage} />}
         {tab === 'library' && <LibraryView onOpenImport={() => setImportOpen(true)} onSearchDict={openDictFor} />}
         {tab === 'dict' && <DictView intent={dictIntent} onIntentDone={() => setDictIntent(null)} />}
-        {tab === 'comic' && <ComicCardView />}
+        {/* 图片创作一直挂着，只切换显隐：切去生图/词库再回来，图片、正文、评论都还在。 */}
+        <ComicCardView active={tab === 'comic'} />
       </div>
 
       <ComboDrawer open={comboOpen} onClose={() => setComboOpen(false)} onSendToGen={sendToGen} />

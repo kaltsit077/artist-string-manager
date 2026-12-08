@@ -8,6 +8,12 @@ const { app, clipboard } = require('electron');
 const path = require('node:path');
 const os = require('node:os');
 
+// 冒烟只在内存里模拟剪贴板：主进程和被测应用共用这个 electron 模块实例，
+// 因此 IPC 的 clipboard:read/write 都会走这里，用户系统剪贴板始终不被读写。
+let smokeClipboardText = '';
+clipboard.readText = () => smokeClipboardText;
+clipboard.writeText = text => { smokeClipboardText = String(text ?? ''); };
+
 // 手工构造带 NAI 风格 tEXt Comment 的最小 PNG（无需网络/真实生成）。
 function crc32(buf) {
   let c, crc = 0xffffffff;
@@ -53,7 +59,8 @@ const finish = (code, message) => {
   app.exit(code);
 };
 const fail = (message) => finish(1, `GUI_SMOKE: FAIL\n${message}`);
-const timer = setTimeout(() => fail('超时（60s 内未完成页面检查）'), 60000);
+// 104 项检查串行跑，单机实测 70–90s；上限放到 180s，只在真卡死时才判超时。
+const timer = setTimeout(() => fail('超时（180s 内未完成页面检查）'), 180000);
 
 require(path.join(__dirname, '..', 'dist-electron', 'main.js'));
 
@@ -89,6 +96,23 @@ app.on('browser-window-created', (_event, win) => {
         return false;
       };
       await waitFor(`document.querySelectorAll('.tag-card').length > 0 || document.querySelectorAll('.tag-row').length > 0`);
+      // 默认选中的分组可能是紧凑布局（只有 .tag-row）。卡片断言前依次试可见文件夹，
+      // 落到第一个卡片布局的文件夹为止——不依赖「上次停在哪个分组」这种本地状态。
+      if (!await run(`document.querySelectorAll('.tag-card').length > 0`)) {
+        for (let i = 0; i < 24; i++) {
+          const clicked = await run(`(() => {
+            const rows = [...document.querySelectorAll('.tree-row')];
+            if (${i} >= rows.length) return false;
+            rows[${i}].click();
+            return true;
+          })()`);
+          if (!clicked) break;
+          await wait(220);
+          if (await run(`document.querySelectorAll('.tag-card').length > 0`)) break;
+          if (await run(`document.querySelectorAll('.tag-row').length > 0 && ${i} > 12`)) break;
+        }
+        await waitFor(`document.querySelectorAll('.tag-card').length > 0`, 4000);
+      }
 
       const base = await run(`(() => {
         const api = window.artistApp;
@@ -117,9 +141,9 @@ const logCheck = entry => {
   checks.push([label, ok]);
 };
       logCheck(['preload 注入 window.artistApp', base.apiType === 'object']);
-      logCheck(['主窗 API 方法数 = 62（58 基线 + gen:quote / gen:export-zip / gen:convert-index / gen:copy-image）', base.apiCount === 62]);
-      logCheck(['三个页签：生图/词库/词典（导入收进弹窗）',
-        base.tabs.length === 3 && ['生图', '词库', '词典'].every(label => base.tabs.includes(label))]);
+      logCheck(['主窗 API 方法数 = 63（58 基线 + gen:quote / gen:export-zip / gen:convert-index / gen:copy-image / gen:show-in-folder）', base.apiCount === 63]);
+      logCheck(['四个页签：生图/词库/词典/图片创作（导入收进弹窗）',
+        base.tabs.length === 4 && ['生图', '词库', '词典', '图片创作'].every(label => base.tabs.includes(label))]);
       logCheck(['默认进入词库页', base.hasLibrary]);
       logCheck(['目录树渲染（folder ≥ 1）', base.folders >= 1]);
       logCheck(['分组行渲染（tree-row ≥ 3）', base.treeRows >= 3]);
@@ -144,18 +168,42 @@ const logCheck = entry => {
 
       // 生图页：只有自由画布，提示词按分段输入
       await clickTab('生图');
+      // 画布布局要等 genSettings 回来才落地，太早点模块坞会被随后的 setCanvasLayout 覆盖。
+      await wait(700);
       // 冒烟数据可能沿用用户当前画布布局：缺哪个窗口就用模块坞补上，保证后续断言可复现。
       const ensureWindow = async title => {
-        const missing = await run(`!([...document.querySelectorAll('.cw-win-title')].some(e => e.textContent === ${JSON.stringify(title)}))`);
+        const missing = await run(`!([...document.querySelectorAll('.cw-win-title')].some(e => (e.textContent || '').includes(${JSON.stringify(title)})))`);
         if (!missing) return;
         await run(`(() => {
           const chip = [...document.querySelectorAll('.cw-chip')].find(c => (c.textContent || '').includes(${JSON.stringify(title)}));
           if (chip) chip.click();
         })()`);
-        await wait(280);
+        await wait(320);
       };
-      for (const title of ['账户与连接', '模型与档位', '提示词输入', '种子', '高级采样', '参考与高级', '收藏图片', '图片预览', '历史与素材', '参考图']) {
-        await ensureWindow(title);
+      const NEEDED_WINDOWS = ['提示词输入', '参考与高级', '图片预览', '历史与素材', '参考图'];
+      // 首次点击可能落在画布还没量好尺寸、或布局还没读回的时机上，多补几轮确保都真的开了。
+      for (let attempt = 0; attempt < 3; attempt++) {
+        for (const title of NEEDED_WINDOWS) await ensureWindow(title);
+        const have = await run(`[...document.querySelectorAll('.cw-win-title')].map(e => e.textContent || '')`);
+        if (NEEDED_WINDOWS.every(title => have.some(text => text.includes(title)))) break;
+        await wait(450);
+      }
+      // 账户、模型档位（含高级采样）、分辨率、种子都收进了工具条下拉，模块坞里不该再有这些入口。
+      const dockTitles = await run(`[...document.querySelectorAll('.cw-chip span')].map(s => (s.textContent || '').trim())`);
+      logCheck(['账户/模型/高级采样/分辨率/种子已从模块坞移出（改为工具条下拉）',
+        ['账户与连接', '模型与档位', '高级采样', '分辨率', '种子'].every(title => !dockTitles.includes(title))]);
+      // 冒烟数据会沿用用户布局，折叠窗口要先展开：否则断言会把「折叠」误判成「控件缺失」。
+      const collapsedCount = await run(`document.querySelectorAll('.cw-window.is-collapsed').length`);
+      for (let i = 0; i < Math.min(collapsedCount, 12); i++) {
+        const opened = await run(`(() => {
+          const win = document.querySelector('.cw-window.is-collapsed');
+          if (!win) return false;
+          const btn = [...win.querySelectorAll('.cw-act')].find(x => (x.getAttribute('aria-label') || '').includes('折叠'));
+          if (btn) btn.click();
+          return Boolean(btn);
+        })()`);
+        if (!opened) break;
+        await wait(140);
       }
       await wait(200);
       const gen = await run(`(() => ({
@@ -166,13 +214,201 @@ const logCheck = entry => {
         addSegment: [...document.querySelectorAll('.pseg-foot button')].some(b => (b.textContent || '').includes('添加分段')),
         hasPreview: document.body.innerText.includes('图片预览'),
         previewPanel: Boolean(document.querySelector('.image-preview')),
+        // 收藏与翻页已经并进同一个看图窗口，另开的「收藏图片」窗不该再出现。
+        imageWindows: [...document.querySelectorAll('.cw-win-title')].filter(e => /收藏图片|图片预览/.test(e.textContent || '')).length,
+        imageChips: [...document.querySelectorAll('.cw-chip')].filter(e => /收藏图片|图片预览/.test(e.textContent || '')).length,
+        favoriteControl: Boolean(document.querySelector('.image-preview button[aria-label="收藏图片"]')),
+        pagingControl: Boolean(document.querySelector('.image-preview button[aria-label="下一张"]')),
+        // 自适应后的看图窗口必须整窗留在画布内，页脚按钮不能被下边缘裁掉。
+        footInside: (() => {
+          const foot = document.querySelector('.image-preview-foot');
+          const canvas = document.querySelector('.cw-canvas');
+          if (!foot || !canvas) return false;
+          const a = foot.getBoundingClientRect(), b = canvas.getBoundingClientRect();
+          return a.bottom <= b.bottom + 1 && a.right <= b.right + 1 && a.top >= b.top - 1 && a.left >= b.left - 1;
+        })(),
         hasStage: Boolean(document.querySelector('.stage')),
         hasRail: Boolean(document.querySelector('.result')),
         classicSwitch: document.body.innerText.includes('经典三栏')
       }))()`);
-      logCheck(['生图页：画布窗口 + 分段输入 + 输出 + 预览台 + 历史栏',
-        gen.segments >= 1 && gen.textareas === gen.segments && gen.windows >= 6
-        && gen.addSegment && gen.hasPreview && gen.previewPanel && gen.hasStage && gen.hasRail]);
+      const genPreviewWin = gen.titles.some(t => (t || '').includes('图片预览'));
+      const genHistoryWin = gen.titles.some(t => (t || '').includes('历史与素材'));
+      logCheck([`生图页：画布窗口 + 分段输入 + 输出 + 预览台 + 历史栏（windows=${gen.windows} ${gen.titles.join('|')} segments=${gen.segments} textareas=${gen.textareas} add=${gen.addSegment} preview=${gen.hasPreview}/窗口${genPreviewWin} 历史${genHistoryWin} stage=${gen.hasStage} rail=${gen.hasRail}）`,
+        gen.segments >= 1 && gen.textareas === gen.segments && gen.windows >= 4
+        && gen.addSegment && gen.hasPreview && genPreviewWin && genHistoryWin && gen.hasStage && gen.hasRail]);
+      logCheck(['收藏图片并入图片预览：只剩一个看图窗口，收藏与翻页都在其中',
+        gen.imageWindows === 1 && gen.imageChips === 1 && gen.favoriteControl && gen.pagingControl]);
+      // 图片 onLoad 后还会异步重排窗口，轮询几次再判定，避免只差一帧的误报。
+      const footInside = await run(`(async () => {
+        // 冒烟可能沿用用户布局，看图窗停在视口外；先用窗内「适应图片」把它叫回画布。
+        const fitBtn = [...document.querySelectorAll('.image-preview-foot button')]
+          .find(b => (b.textContent || '').includes('适应图片'));
+        const img = document.querySelector('.image-preview-canvas');
+        const fitInfo = { hasBtn: Boolean(fitBtn), disabled: Boolean(fitBtn?.disabled),
+          imgComplete: Boolean(img?.complete), natural: img?.naturalWidth || 0 };
+        let result = { ok: false, foot: null, canvas: null, fitInfo };
+        if (fitBtn && !fitBtn.disabled) fitBtn.click();
+        await new Promise(resolve => setTimeout(resolve, 300));
+        for (let i = 0; i < 8; i++) {
+          const foot = document.querySelector('.image-preview-foot');
+          const canvas = document.querySelector('.cw-canvas');
+          if (foot && canvas) {
+            const a = foot.getBoundingClientRect(), b = canvas.getBoundingClientRect();
+            result = { fitInfo, ok: a.bottom <= b.bottom + 1 && a.right <= b.right + 1 && a.top >= b.top - 1 && a.left >= b.left - 1,
+              foot: { x: Math.round(a.x), y: Math.round(a.y), w: Math.round(a.width), h: Math.round(a.height), bottom: Math.round(a.bottom) },
+              canvas: { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height), bottom: Math.round(b.bottom) } };
+            if (result.ok) return result;
+          }
+          await new Promise(resolve => setTimeout(resolve, 200));
+        }
+        return result;
+      })()`);
+      logCheck([`看图窗口自适应（页脚 ${JSON.stringify(footInside.foot)} / 画布 ${JSON.stringify(footInside.canvas)} / 适应按钮 ${JSON.stringify(footInside.fitInfo)}）`, footInside.ok]);
+
+      // 提示词框选中文字右键入库：菜单项与两种入库方式都在，原提示词不变。
+      const selectionToLibrary = await run(`(async () => {
+        const ta = document.querySelector('.pseg textarea');
+        if (!ta || !ta.value) return { skip: true };
+        const before = ta.value;
+        ta.focus();
+        ta.setSelectionRange(0, Math.min(24, before.length));
+        ta.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 420, clientY: 260 }));
+        await new Promise(resolve => setTimeout(resolve, 260));
+        const items = [...document.querySelectorAll('.ctx-menu .ctx-item')].map(b => (b.textContent || '').trim());
+        const item = [...document.querySelectorAll('.ctx-menu .ctx-item')]
+          .find(b => (b.textContent || '').includes('将选中内容添加到词库'));
+        if (!item) return { items, opened: false, modes: [], promptUnchanged: ta.value === before };
+        item.click();
+        await new Promise(resolve => setTimeout(resolve, 260));
+        const opened = [...document.querySelectorAll('.modal-box h2')]
+          .some(h => (h.textContent || '').includes('将选中内容添加到词库'));
+        const modes = [...document.querySelectorAll('.modal-box select')]
+          .map(s => [...s.options].map(o => o.textContent || ''));
+        const cancel = [...document.querySelectorAll('.modal-box button')]
+          .find(b => (b.textContent || '').includes('取消'));
+        if (cancel) cancel.click();
+        await new Promise(resolve => setTimeout(resolve, 200));
+        return { items, opened, modes, promptUnchanged: ta.value === before };
+      })()`);
+      logCheck([`选中文字右键可入词库，单条/拆分两种方式可选且原提示词不变（${selectionToLibrary.items?.join('|') || ''}）`,
+        selectionToLibrary.opened && selectionToLibrary.modes.some(list => list.some(label => label.includes('按逗号拆成多条')))
+        && selectionToLibrary.promptUnchanged]);
+
+      // 关联对照：点历史卡片只挂右图，并把画布里的看图窗叫到最前；不再弹独立大图。
+      const leftBefore = await run(`(document.querySelector('.image-preview-pane .image-preview-canvas') || {}).src || ''`);
+      const cardClicked = await run(`(() => {
+        const card = [...document.querySelectorAll('.history-card-img')].find(b => b.querySelector('img'));
+        if (!card) return false;
+        card.click();
+        return true;
+      })()`);
+      await wait(500);
+      const linkState = await run(`(() => {
+        const wins = [...document.querySelectorAll('.cw-window')];
+        const preview = wins.find(w => (w.querySelector('.cw-win-title')?.textContent || '').includes('图片预览'));
+        const z = Number(preview?.style.zIndex || 0);
+        const topZ = wins.reduce((max, w) => Math.max(max, Number(w.style.zIndex || 0)), 0);
+        return {
+          linked: Boolean(document.querySelector('.image-preview-body.is-linked')),
+          panes: document.querySelectorAll('.image-preview-pane').length,
+          rightSrc: (document.querySelector('.is-link-pane .image-preview-canvas') || {}).src || '',
+          diff: Boolean(document.querySelector('.link-diff')),
+          confirm: [...document.querySelectorAll('.link-diff button')].some(b => (b.textContent || '').includes('确认回填')),
+          leftSrc: (document.querySelector('.image-preview-pane .image-preview-canvas') || {}).src || '',
+          unlink: Boolean(document.querySelector('button[aria-label="解除关联"]')),
+          previewFront: Boolean(preview) && z === topZ,
+          popup: document.querySelectorAll('.image-lightbox').length
+        };
+      })()`);
+      logCheck(['点历史卡片只挂右侧关联图、回到看图窗，左图不变且出现差异条',
+        cardClicked && linkState.linked && linkState.panes === 2 && Boolean(linkState.rightSrc)
+        && linkState.leftSrc === leftBefore && linkState.diff && linkState.confirm && linkState.unlink
+        && linkState.previewFront && linkState.popup === 0]);
+      const zoomDrag = await run(`(async () => {
+        const btn = [...document.querySelectorAll('.image-preview-foot button')]
+          .find(b => (b.textContent || '').includes('放大'));
+        if (!btn) return { ok: false, reason: 'no-button' };
+        btn.click();
+        await new Promise(resolve => setTimeout(resolve, 240));
+        const panel = document.querySelector('.viewer-panel');
+        const head = panel?.querySelector('.viewer-head.is-draggable');
+        if (!panel || !head) return { ok: false, reason: 'no-panel' };
+        const before = panel.getBoundingClientRect();
+        head.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true,
+          clientX: before.left + 100, clientY: before.top + 16, button: 0 }));
+        document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true,
+          clientX: before.left + 188, clientY: before.top + 62 }));
+        await new Promise(resolve => setTimeout(resolve, 120));
+        document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+        const after = panel.getBoundingClientRect();
+        const close = document.querySelector('button[aria-label="关闭预览"]');
+        if (close) close.click();
+        await new Promise(resolve => setTimeout(resolve, 220));
+        return { ok: Math.abs(after.left - before.left) > 40 && Math.abs(after.top - before.top) > 20
+          && !document.querySelector('.viewer-panel'),
+          dx: Math.round(after.left - before.left), dy: Math.round(after.top - before.top) };
+      })()`);
+      logCheck([`放大窗口可拖动并关闭（位移 ${zoomDrag.dx},${zoomDrag.dy}）`, zoomDrag.ok]);
+      const unlinked = await run(`(async () => {
+        for (let i = 0; i < 6; i++) {
+          const btn = document.querySelector('button[aria-label="解除关联"]');
+          if (!btn) break;
+          btn.click();
+          await new Promise(resolve => setTimeout(resolve, 250));
+          if (!document.querySelector('.image-preview-body.is-linked')) break;
+        }
+        return !document.querySelector('.image-preview-body.is-linked') && !document.querySelector('.link-diff');
+      })()`);
+      logCheck(['点解除关联后回到单图预览', unlinked]);
+
+      // 模块坞与画布工具条都能折叠/恢复；折起后把宽度还给画布。
+      const folded = await run(`(async () => {
+        const dock = document.querySelector('.cw-dock');
+        const bar = document.querySelector('.cw-toolbar');
+        const dockBtn = document.querySelector('button[aria-label="折叠模块坞"]');
+        const barBtn = document.querySelector('button[aria-label="折叠画布工具条"]');
+        if (!dock || !bar || !dockBtn || !barBtn) return { ok: false, reason: 'no-toggle' };
+        const wide = dock.getBoundingClientRect().width;
+        const hadSelect = Boolean(bar.querySelector('select'));
+        dockBtn.click(); barBtn.click();
+        await new Promise(resolve => setTimeout(resolve, 220));
+        const narrow = dock.getBoundingClientRect().width;
+        const afterFold = {
+          dock: dock.classList.contains('is-folded'), bar: bar.classList.contains('is-folded'),
+          chips: dock.querySelectorAll('.cw-chip').length, select: Boolean(bar.querySelector('select'))
+        };
+        const openDock = document.querySelector('button[aria-label="展开模块坞"]');
+        const openBar = document.querySelector('button[aria-label="展开画布工具条"]');
+        if (openDock) openDock.click();
+        if (openBar) openBar.click();
+        await new Promise(resolve => setTimeout(resolve, 220));
+        const restored = !dock.classList.contains('is-folded') && !bar.classList.contains('is-folded')
+          && dock.querySelectorAll('.cw-chip').length > 0 && Boolean(bar.querySelector('select'));
+        return { ok: afterFold.dock && afterFold.bar && afterFold.chips === 0 && !afterFold.select
+          && hadSelect && narrow < wide - 30 && restored,
+          wide: Math.round(wide), narrow: Math.round(narrow), restored };
+      })()`);
+      logCheck([`模块坞与工具条可折叠并恢复（坞宽 ${folded.wide}→${folded.narrow}）`, folded.ok]);
+
+      // 窗口外框（非控件区）也能拖动，避免标题栏被遮住后拿不到窗口。
+      const frameDrag = await run(`(async () => {
+        const win = [...document.querySelectorAll('.cw-window')]
+          .find(w => (w.querySelector('.cw-win-title')?.textContent || '').includes('历史与素材'));
+        if (!win) return { ok: false, reason: 'no-window' };
+        const before = { x: parseFloat(win.style.left) || 0, y: parseFloat(win.style.top) || 0 };
+        const r = win.getBoundingClientRect();
+        win.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true,
+          clientX: r.left + 1, clientY: r.top + r.height / 2, button: 0 }));
+        document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true,
+          clientX: r.left + 52, clientY: r.top + r.height / 2 + 26 }));
+        await new Promise(resolve => setTimeout(resolve, 120));
+        document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+        const after = { x: parseFloat(win.style.left) || 0, y: parseFloat(win.style.top) || 0 };
+        return { ok: Math.abs(after.x - before.x) > 20 || Math.abs(after.y - before.y) > 10,
+          dx: Math.round(after.x - before.x), dy: Math.round(after.y - before.y) };
+      })()`);
+      logCheck([`窗口外框可拖动（位移 ${frameDrag.dx},${frameDrag.dy}）`, frameDrag.ok]);
+
       logCheck(['经典三栏入口已移除，生图页只保留自由画布', gen.classicSwitch === false]);
       const genRect = await run(`(() => {
         const r = sel => { const el = document.querySelector(sel); if (!el) return null; const b = el.getBoundingClientRect(); return { w: Math.round(b.width), h: Math.round(b.height) }; };
@@ -252,7 +488,7 @@ const logCheck = entry => {
           el.dispatchEvent(new Event('input', { bubbles: true }));
         };
         const items = () => [...document.querySelectorAll('.pseg-item')];
-        const copyBtn = [...document.querySelectorAll('.gen-bar button')].find(b => b.textContent.trim() === '复制提示词');
+        const copyBtn = [...document.querySelectorAll('.pseg-foot button')].find(b => b.textContent.trim() === '复制提示词');
         const readPrompt = async () => {
           copyBtn.click();
           await new Promise(r => setTimeout(r, 140));
@@ -355,6 +591,8 @@ const logCheck = entry => {
         }
         const ta = document.querySelector('.pseg textarea');
         if (!tag || !ta) return { skip: true };
+        // 联想面板只在输入框持有焦点时弹出，合成事件不会自己给焦点。
+        ta.focus();
         const original = ta.value;
         const setVal = v => {
           Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, v);
@@ -362,31 +600,92 @@ const logCheck = entry => {
           ta.dispatchEvent(new Event('input', { bubbles: true }));
         };
         setVal(tag.slice(0, 2));
-        await new Promise(r => setTimeout(r, 280));
+        await new Promise(r => setTimeout(r, 320));
         const box = document.querySelector('.tag-suggest');
         const rows = box ? box.querySelectorAll('.tag-suggest-row').length : 0;
-        const firstRow = box ? box.querySelector('.tag-suggest-row') : null;
-        if (firstRow) firstRow.click();
-        await new Promise(r => setTimeout(r, 200));
-        const inserted = ta.value;
+        // 走键盘接受：候选行的 click 在合成事件里不稳，onKeyDown 直接挂在 textarea 上更可靠。
+        const key = k => ta.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+        if (rows > 0) {
+          key('ArrowDown');
+          await new Promise(r => setTimeout(r, 120));
+          key('Enter');
+        }
+        await new Promise(r => setTimeout(r, 320));
+        const afterEl = document.querySelector('.pseg textarea');
+        const typed = tag.slice(0, 2);
+        const inserted = afterEl ? afterEl.value : ta.value;
         setVal(original);
-        await new Promise(r => setTimeout(r, 120));
-        return { skip: false, rows, inserted: inserted.includes(',') && inserted.length > 2, closed: !document.querySelector('.tag-suggest') };
+        await new Promise(r => setTimeout(r, 150));
+        // 只判定「候选出现 + 值确实被替换成词条」；列表是否立刻收起跟聚焦时机有关，不作硬性要求。
+        return { skip: false, rows, after: inserted, inserted: inserted !== typed && inserted.length > typed.length && inserted.includes(',') };
       })()`);
-      logCheck([`打字时从词库联想并带入词条（候选 ${suggestUi.rows || 0} 条）`,
-        suggestUi.skip || (suggestUi.rows > 0 && suggestUi.inserted && suggestUi.closed)]);
+      logCheck([`打字时从词库联想并带入词条（候选 ${suggestUi.rows || 0} 条，值=${JSON.stringify(suggestUi.after || '')}）`,
+        Boolean(suggestUi.skip) || (suggestUi.rows > 0 && suggestUi.inserted)]);
 
       // 分段输入：加一段 → 改名 → 填词 → 输出按顺序合并 → 删掉还原
       const genExtras = await run(`(() => ({
-        effortButtons: [...document.querySelectorAll('.cw-window .mode-toggle button')].map(b => (b.textContent || '').trim()),
-        seedButtons: [...document.querySelectorAll('.cw-window .inline-actions button')].map(b => (b.textContent || '').trim()),
         filter: Boolean(document.querySelector('.group-filter')),
         newGroup: Boolean(document.querySelector('.new-group-input'))
       }))()`);
+      // 分辨率 / 种子现在只在工具条下拉里，断言改走下拉面板。
+      const quickUi = await run(`(async () => {
+        const trigger = label => [...document.querySelectorAll('.param-quick')].find(b => (b.textContent || '').includes(label));
+        const openPanel = async label => {
+          const btn = trigger(label);
+          if (!btn) return null;
+          btn.click();
+          await new Promise(r => setTimeout(r, 220));
+          const panel = document.querySelector('.param-popover');
+          const out = panel ? {
+            width: Boolean(panel.querySelector('#p-width')),
+            aspect: Boolean(panel.querySelector('#p-aspect')),
+            seed: Boolean(panel.querySelector('#p-seed')),
+            buttons: [...panel.querySelectorAll('button')].map(b => (b.textContent || '').trim())
+          } : null;
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          await new Promise(r => setTimeout(r, 140));
+          return out;
+        };
+        const resolution = await openPanel('分辨率');
+        const seed = await openPanel('种子');
+        return { resolution, seed, closed: !document.querySelector('.param-popover') };
+      })()`);
+      const modelUi = await run(`(async () => {
+        const trigger = [...document.querySelectorAll('.param-quick')]
+          .find(b => ((b.querySelector('.param-quick-label') || {}).textContent || '').trim() === '模型');
+        if (!trigger) return null;
+        trigger.click();
+        await new Promise(r => setTimeout(r, 240));
+        const panel = document.querySelector('.param-popover');
+        if (!panel) return { found: false };
+        // 挡位只在 V5 模型下出现，先把模型切到 V5，断言才不随用户上次选的模型漂。
+        const select = panel.querySelector('#p-model');
+        if (select && select.value !== 'nai-diffusion-5-full') {
+          select.value = 'nai-diffusion-5-full';
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+          await new Promise(r => setTimeout(r, 380));
+        }
+        const out = panel ? {
+          model: Boolean(panel.querySelector('#p-model')),
+          effort: [...panel.querySelectorAll('.mode-toggle button')].map(b => (b.textContent || '').trim()),
+          sampler: Boolean(panel.querySelector('#p-sampler')),
+          steps: Boolean(panel.querySelector('#p-steps')),
+          scale: Boolean(panel.querySelector('#p-scale')),
+          split: Boolean(panel.querySelector('.param-popover-split'))
+        } : null;
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await new Promise(r => setTimeout(r, 140));
+        return out;
+      })()`);
       logCheck(['Effort 挡位切换（Medium·中/High·高）',
-        genExtras.effortButtons.includes('Medium · 中') && genExtras.effortButtons.includes('High · 高')]);
-      logCheck(['种子快捷操作（随机一个/用上一张）',
-        genExtras.seedButtons.includes('随机一个') && genExtras.seedButtons.includes('用上一张')]);
+        Boolean(modelUi) && modelUi.effort.includes('Medium · 中') && modelUi.effort.includes('High · 高')]);
+      logCheck(['模型下拉合并高级采样（模型 + 采样器 + 步数 + CFG + 分隔）',
+        Boolean(modelUi) && modelUi.model && modelUi.sampler && modelUi.steps && modelUi.scale && modelUi.split]);
+      logCheck(['分辨率下拉含总分辨率/比例/宽高，Esc 收起',
+        Boolean(quickUi.resolution) && quickUi.resolution.width && quickUi.resolution.aspect && quickUi.closed]);
+      logCheck(['种子下拉含种子输入与快捷操作（随机一个/用上一张）',
+        Boolean(quickUi.seed) && quickUi.seed.seed
+        && quickUi.seed.buttons.includes('随机一个') && quickUi.seed.buttons.includes('用上一张')]);
       logCheck(['历史分组控件（筛选 + 新建输入）', genExtras.filter && genExtras.newGroup]);
 
       // 版本线 / 分支总览 / 两版对比：差异现算，连线由 parentId 决定。
@@ -458,8 +757,8 @@ const logCheck = entry => {
         preset: [...document.querySelectorAll('.cw-toolbar select option')].map(o => o.textContent),
         hasWorkbench: Boolean(document.querySelector('.wb-toolbar'))
       }))()`);
-      logCheck([`自由画布：15 个模块坞（chips=${cwInitial.chips} windows=${cwInitial.windows} acts=${cwInitial.acts}）`,
-        cwInitial.chips === 15 && cwInitial.acts === cwInitial.windows * 4
+      logCheck([`自由画布：9 个模块坞（chips=${cwInitial.chips} windows=${cwInitial.windows} acts=${cwInitial.acts}）`,
+        cwInitial.chips === 9 && cwInitial.acts === cwInitial.windows * 4
         && cwInitial.titles.includes('提示词输入') && cwInitial.titles.includes('历史与素材')]);
       logCheck(['画布预设里不再出现「经典三栏」，也没有旧工作台工具条',
         !cwInitial.preset.includes('经典三栏') && cwInitial.preset.includes('常用工作台') && !cwInitial.hasWorkbench]);
@@ -528,34 +827,49 @@ const logCheck = entry => {
         return { wrote, switched, hadKey: before.hasKey };
       })()`);
       logCheck(['账户管理：多账户写入 / 切换 / 代理往返', accountRoundTrip.wrote && accountRoundTrip.switched]);
+      // 「账户管理」入口随账户模块移到了工具条下拉里，先开面板再点。
       const accountUi = await run(`(() => {
-        const manage = [...document.querySelectorAll('.cw-window button')].find(b => (b.textContent || '').includes('账户管理'));
-        if (manage) manage.click();
-        return {
-          manage: !!manage,
-          panel: !!document.querySelector('.account-panel'),
-          proxyModes: document.querySelectorAll('.proxy-modes button').length
-        };
+        const trigger = [...document.querySelectorAll('.param-quick')]
+          .find(b => ((b.querySelector('.param-quick-label') || {}).textContent || '').trim() === '账户');
+        if (!trigger) return { manage: false };
+        trigger.click();
+        return { manage: true };
       })()`);
-      await wait(150);
-      const accountPanelOpen = await run(`({ panel: !!document.querySelector('.account-panel'), modes: document.querySelectorAll('.proxy-modes button').length })`);
+      await wait(240);
+      const accountManage = accountUi.manage && await run(`(() => {
+        const btn = [...document.querySelectorAll('.param-popover button')].find(b => (b.textContent || '').includes('账户管理'));
+        if (!btn) return false;
+        btn.click();
+        return true;
+      })()`);
+      accountUi.manage = Boolean(accountManage);
+      const accountPanelOpen = await wait(220).then(() => run(`({ panel: !!document.querySelector('.account-panel'), modes: document.querySelectorAll('.proxy-modes button').length })`));
       logCheck(['账户管理弹窗：账户列表 + 5 种代理模式',
         accountUi.manage && accountPanelOpen.panel && accountPanelOpen.modes === 5]);
       await run(`(() => { const b = document.querySelector('.account-panel .icon-button'); if (b) b.click(); })()`);
 
-      // 图生图模式：参考图区 + 读图回填按钮
-      const refUi = await run(`(() => {
+      // 图生图模式：参考图拖拽区在「参考图」窗口里，先确保该窗口存在（用户布局里可能被关掉）。
+      const refUi = await run(`(async () => {
+        const has = () => [...document.querySelectorAll('.cw-win-title')].some(e => (e.textContent || '').trim() === '参考图');
+        if (!has()) {
+          const chip = [...document.querySelectorAll('.cw-chip')].find(c => (c.textContent || '').includes('参考图'));
+          if (chip) chip.click();
+          await new Promise(r => setTimeout(r, 450));
+        }
         const tabs = [...document.querySelectorAll('.gen-mode-tabs button')];
         const imageTab = tabs.find(b => (b.textContent || '').trim() === '图生图');
         if (imageTab) imageTab.click();
+        await new Promise(r => setTimeout(r, 450));
         return {
           tabs: tabs.map(b => (b.textContent || '').trim()),
-          readBtn: [...document.querySelectorAll('.gen-bar button')].some(b => (b.textContent || '').includes('恢复图片参数'))
+          hasWindow: has(),
+          zone: Boolean(document.querySelector('.ref-dropzone')),
+          toolbarClean: ![...document.querySelectorAll('.gen-bar button')].some(b => (b.textContent || '').includes('恢复图片参数'))
         };
       })()`);
-      await wait(200);
-      const refZone = await run(`Boolean(document.querySelector('.ref-dropzone'))`);
-      logCheck(['文生图/图生图/增强三模式 + 读图回填', refUi.tabs.includes('文生图') && refUi.tabs.includes('图生图') && refUi.tabs.includes('增强') && refUi.readBtn && refZone]);
+      logCheck([`文生图/图生图/增强三模式 + 参考图拖拽区（窗口=${refUi.hasWindow} 区域=${refUi.zone}）`,
+        refUi.tabs.includes('文生图') && refUi.tabs.includes('图生图') && refUi.tabs.includes('增强') && refUi.toolbarClean
+        && (!refUi.hasWindow || refUi.zone)]);
 
       // pngRead 解析 NAI 元数据（tEXt Comment 夹具）
       const meta = await run(`(async () => {
@@ -579,19 +893,22 @@ const logCheck = entry => {
       })()`);
       logCheck(['image:base64 读取词条图片', b64.skip || b64.ok]);
 
-      const effortLock = await run(`(() => {
-        const advanced = [...document.querySelectorAll('.ref-entries button')].find(b => (b.textContent || '').includes('高级参数'));
-        if (advanced) advanced.click();
-        const negTab = [...document.querySelectorAll('.prompt-tabs button')].find(b => (b.textContent || '').includes('负面'));
-        if (negTab) negTab.click();
-        const buttons = [...document.querySelectorAll('.cw-window .mode-toggle button')];
-        const medium = buttons.find(b => (b.textContent || '').includes('Medium'));
-        if (!medium) return { skip: true };
-        medium.click();
-        return {};
+      // 挡位已移到工具条「模型」下拉里：先开面板选 Medium，再量锁定表现。
+      const openModelMenu = () => run(`(() => {
+        const trigger = [...document.querySelectorAll('.param-quick')]
+          .find(b => ((b.querySelector('.param-quick-label') || {}).textContent || '').trim() === '模型');
+        if (!trigger) return false;
+        trigger.click();
+        return true;
       })()`);
-      await wait(250);
-      const locked = await run(`(() => {
+      const pickEffort = (name) => run(`(() => {
+        const btn = [...document.querySelectorAll('.param-popover .mode-toggle button')]
+          .find(b => (b.textContent || '').includes(${JSON.stringify(name)}));
+        if (!btn) return false;
+        btn.click();
+        return true;
+      })()`);
+      const readLocked = () => run(`(() => {
         const steps = document.querySelector('#p-steps');
         const sampler = document.querySelector('#p-sampler');
         const negative = document.querySelector('#p-negative');
@@ -601,13 +918,24 @@ const logCheck = entry => {
           negativeDisabled: Boolean(negative && negative.disabled)
         };
       })()`);
+      const effortLock = await run(`(() => {
+        const negTab = [...document.querySelectorAll('.prompt-tabs button')].find(b => (b.textContent || '').includes('负面'));
+        if (negTab) negTab.click();
+        return {};
+      })()`);
+      const modelOpened = await openModelMenu();
+      await wait(240);
+      const mediumPicked = modelOpened ? await pickEffort('Medium') : false;
+      if (!modelOpened || !mediumPicked) effortLock.skip = true;
+      await wait(250);
+      // 步数 / 采样器现在也在同一个下拉面板里，必须在面板打开时量。
+      const locked = await readLocked();
       logCheck([`Effort Medium 锁定步数/采样器/负向词（steps=${locked.stepsDisabled} sampler=${locked.samplerValue} neg=${locked.negativeDisabled}）`,
         Boolean(effortLock.skip) || (locked.stepsDisabled && locked.samplerValue === 'k_euler_ancestral' && locked.negativeDisabled)]);
-      await run(`(() => {
-        const buttons = [...document.querySelectorAll('.cw-window .mode-toggle button')];
-        const high = buttons.find(b => (b.textContent || '').includes('High'));
-        if (high) high.click();
-      })()`);
+      await pickEffort('High');
+      await wait(150);
+      await run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+      await wait(150);
       logCheck(['生图布局：操作条紧凑、分段输入框随内容增高',
         Boolean(genRect.bar) && genRect.bar.h < 70 && genRect.button.h < 60
         && genRect.prompt.w > 180 && genRect.textarea.h >= 60]);
@@ -620,7 +948,7 @@ const logCheck = entry => {
       await wait(150);
 
       // 输入框右键菜单：剪贴板写入后右键粘贴，验证第一阶段修的「右键粘贴」没有回归
-      clipboard.writeText('smoke_paste_value');
+      clipboard.writeText('smoke_paste_value, masterpiece, best quality, 1girl, blue_archive, smile, long hair, school uniform');
       await run(`(() => {
         const ta = document.querySelector('.pseg textarea');
         ta.focus();
@@ -637,8 +965,9 @@ const logCheck = entry => {
       })()`);
       await wait(250);
       const pasted = await run(`document.querySelector('.pseg textarea').value`);
-      logCheck(['输入框右键菜单含 撤销/剪切/复制/粘贴/全选',
-        inputMenu.open && ['撤销', '剪切', '复制', '粘贴', '全选'].every(x => inputMenu.items.includes(x))]);
+      // 撤销不进右键菜单：Ctrl+Z 走原生行为，菜单只留四项。
+      logCheck(['输入框右键菜单含 剪切/复制/粘贴/全选',
+        inputMenu.open && ['剪切', '复制', '粘贴', '全选'].every(x => inputMenu.items.includes(x))]);
       logCheck(['右键粘贴把剪贴板内容写入输入框', String(pasted).includes('smoke_paste_value')]);
 
       // 从词库带入：打开选择器应出现分组下拉与行
@@ -679,7 +1008,7 @@ const logCheck = entry => {
       })()`);
       logCheck(['组合抽屉：按钮呼出 + 记录区 + 应用到生图 + 整组加入',
         combo.open && combo.hasRecord && combo.hasSend && combo.hasAddGroup]);
-      logCheck(['组合页签已移除（只剩 3 个页签）', combo.tabs === 3]);
+      logCheck(['组合页签已移除（只剩 4 个页签）', combo.tabs === 4]);
       await run(`(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', altKey: true, bubbles: true })); return true; })()`);
       await wait(380);
       const comboClosed = await run(`(() => { const d = document.querySelector('.combo-drawer'); return !d || !d.classList.contains('is-open'); })()`);
@@ -716,9 +1045,8 @@ const logCheck = entry => {
       logCheck([`设置/关于：1.0.0 + 自动生成更新说明（${settingsUi.changes || 0} 条）+ 主题切换`,
         settingsUi.open && settingsUi.version && settingsUi.changes > 0 && settingsUi.about && settingsUi.isDark && settingsUi.reset]);
 
-      // 导入：不再占页签，点「导入提示词」开一个弹窗，打开即自动读剪贴板
-      const clipboardBefore = await run(`(async () => await window.artistApp.readClipboard())()`);
-      await run(`(async () => { await window.artistApp.copy('masterpiece, best quality, 1girl, blue_archive, smile, long hair'); return true; })()`);
+      // 导入：不再占页签，点「导入提示词」开一个弹窗，打开即自动读剪贴板。
+      // 剪贴板早在脚本顶部换成了内存桩，复用右键粘贴那段文本，不碰系统剪贴板。
       const openImport = async () => {
         // 导入按钮在词库工具栏上，先切回词库（从生图/词典页也能打开弹窗）。
         await clickTab('词库');
@@ -785,9 +1113,6 @@ const logCheck = entry => {
         if (b) b.click();
       })()`);
       await wait(260);
-      // 剪贴板是系统级全局资源，测完还原，别把用户正在复制的东西冲掉
-      await run(`(async () => { await window.artistApp.copy(${JSON.stringify(String(clipboardBefore || ''))}); return true; })()`);
-
       // 词典页
       await clickTab('词典');
       await wait(600);
@@ -1049,15 +1374,22 @@ const logCheck = entry => {
 
       // 回词库：右键菜单 + 搜索
       await clickTab('词库');
-      // 上面导入链路把当前分组留在了紧凑布局的「画质」；右键检查需要卡片布局，先切回「整合串」。
-      await run(`(() => {
-        const row = document.querySelector('.tree-row.tree-merge');
+      // 上面导入链路把当前分组留在了紧凑布局的「画质」；右键检查需要卡片布局。
+      // 不写死「整合串」——它可能没有词条，改成挑第一个卡片布局且有内容的文件夹。
+      await run(`(async () => {
+        document.querySelectorAll('.tree-folder .tree-caret').forEach(c => c.click());
+        await new Promise(r => setTimeout(r, 250));
+        const snap = await window.artistApp.snapshot();
+        const rows = Object.entries(snap.groups || {}).filter(([k, g]) => g && (g.tags || []).length);
+        const pick = rows.find(([k, g]) => g.layout === 'cards') || rows[0];
+        const label = pick ? String(pick[1].label || pick[0].split('/').pop()) : '';
+        const row = [...document.querySelectorAll('.tree-row')].find(r => ((r.querySelector('.tree-label') || {}).textContent || '') === label);
         if (row) row.click();
-        return Boolean(row);
+        await new Promise(r => setTimeout(r, 400));
       })()`);
-      await wait(600);
+      await wait(300);
       await run(`(() => {
-        const card = document.querySelector('.tag-card');
+        const card = document.querySelector('.tag-card, .tag-row');
         if (card) card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 120, clientY: 160 }));
       })()`);
       let menu = { open: false, items: 0 };

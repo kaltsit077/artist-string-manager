@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld('artistApp', {
   genSaveHistory: (h: any) => ipcRenderer.invoke('gen:save-history', h),
   genDelete: (id: any) => ipcRenderer.invoke('gen:delete', id),
   genOpenFolder: () => ipcRenderer.invoke('gen:open-folder'),
+  genShowInFolder: (rel: any) => ipcRenderer.invoke('gen:show-in-folder', rel),
   genQuote: (p: any) => ipcRenderer.invoke('gen:quote', p),
   genExportZip: (ids: any) => ipcRenderer.invoke('gen:export-zip', ids),
   genConvertIndex: () => ipcRenderer.invoke('gen:convert-index'),

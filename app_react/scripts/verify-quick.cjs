@@ -21,6 +21,7 @@ function loadModule(relPath) {
 }
 
 const domain = loadModule('src/lib/domain.ts');
+const diff = loadModule('src/lib/diff.ts');
 
 let pass = 0, fail = 0;
 const check = (name, fn) => {
@@ -198,8 +199,10 @@ check('父文件夹与整合串按整串处理', () => {
 const fmt = loadModule('src/lib/format.ts');
 const seg = (name, text) => ({ id: name, name, text });
 
-check('默认三段按 画师串 → 质量词 → 场景内容 顺序拼接', () => {
-  const list = fmt.DEFAULT_SEGMENTS.map((s, i) => ({ ...s, text: ['artist:a', 'best quality', '1girl'][i] }));
+check('默认单框提示词，顺序由分段列表决定', () => {
+  assert.equal(fmt.DEFAULT_SEGMENTS.length, 1);
+  assert.equal(fmt.DEFAULT_SEGMENTS[0].name, '提示词');
+  const list = [seg('画师串', 'artist:a'), seg('质量词', 'best quality'), seg('场景内容', '1girl')];
   assert.equal(fmt.buildPrompt(list, 'lines'), 'artist:a\nbest quality\n1girl');
   assert.equal(fmt.buildPrompt(list, 'merged'), 'artist:a, best quality, 1girl');
 });
@@ -242,10 +245,10 @@ check('normalizeSegments 去重复 id、补默认名、丢弃非对象', () => {
   assert.equal(list[1].name, '分段 2');
 });
 
-check('空设置回落到默认三段，旧数据为空也回落到默认', () => {
-  assert.equal(fmt.normalizeSegments(undefined).length, 3);
-  assert.equal(fmt.normalizeSegments([]).length, 3);
-  assert.equal(fmt.normalizeSegments({ artist: '', quality: '', scene: '' }).length, 3);
+check('空设置回落到默认单框，旧三框全空也回落到默认', () => {
+  assert.equal(fmt.normalizeSegments(undefined).length, 1);
+  assert.equal(fmt.normalizeSegments([]).length, 1);
+  assert.equal(fmt.normalizeSegments({ artist: '', quality: '', scene: '' }).length, 1);
   assert.equal(fmt.normalizeSegments([]).every(s => s.text === ''), true);
 });
 
@@ -263,6 +266,80 @@ check('清空只清正文，保留分段结构', () => {
   const cleared = list.map(s => ({ ...s, text: '' }));
   assert.equal(fmt.buildPrompt(cleared, 'merged'), '');
   assert.deepEqual(cleared.map(s => s.name), ['a', 'b']);
+});
+
+check('停用的分段不拼进提示词、不计入词条数，读回仍是停用', () => {
+  const list = [{ ...seg('a', 'one'), enabled: true }, { ...seg('b', 'two'), enabled: false }, seg('c', 'three')];
+  assert.equal(fmt.buildPrompt(list, 'merged'), 'one, three');
+  assert.equal(fmt.buildPrompt(list, 'lines'), 'one\nthree');
+  assert.equal(fmt.countSegmentsTags(list), 2);
+  const restored = fmt.normalizeSegments(JSON.parse(JSON.stringify(list)));
+  assert.deepEqual(restored.map(s => s.enabled), [true, false, true]);
+  // 没写 enabled 的老数据按启用处理。
+  assert.equal(fmt.normalizeSegments([{ id: 'x', name: 'A', text: '1' }])[0].enabled, true);
+});
+
+check('整段存词库：按逗号拆条、认权重、去掉画师前缀并去重', () => {
+  const entries = fmt.splitPromptTags('1::artist:frenq::, 0.7::artist:wanke::,\nartist:john zhang,\nfrenq');
+  assert.deepEqual(entries.map(item => [item.text, item.weight]), [['frenq', 1], ['wanke', 0.7], ['john zhang', 1]]);
+  assert.deepEqual(fmt.splitPromptTags('  \n , '), []);
+});
+
+// 负面提示词与正面各存一套分段：段数、顺序互不影响。
+check('负面分段独立成表，空白时给一个空段', () => {
+  const list = fmt.normalizeNegativeSegments(null, []);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].text, '');
+});
+
+check('旧数据里挂在每段 negative 上的词迁到独立负面分段', () => {
+  const legacy = [{ ...seg('a', 'one'), negative: 'bad hands' }, seg('b', 'two')];
+  const list = fmt.normalizeNegativeSegments(undefined, legacy);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].text, 'bad hands');
+  // 正面仍然只拼 text，负面不再参与。
+  assert.equal(fmt.buildPrompt(legacy, 'merged'), 'one, two');
+  assert.equal(fmt.buildPrompt(list, 'merged'), 'bad hands');
+});
+
+check('负面分段已有独立列表时优先用它，不再看旧字段', () => {
+  const stored = [{ ...seg('n1', 'lowres'), negative: 'ignored' }, seg('n2', 'blurry')];
+  const list = fmt.normalizeNegativeSegments(stored, [{ ...seg('a', 'x'), negative: 'old' }]);
+  assert.equal(list.length, 2);
+  assert.equal(fmt.buildPrompt(list, 'merged'), 'lowres, blurry');
+});
+
+check('逐词差异按原顺序标出新增与删除', () => {
+  const out = diff.diffTokens(['1girl', 'solo', 'smile'], ['1girl', 'blush', 'smile']);
+  assert.deepEqual(out.map(item => `${item.kind}:${item.text}`),
+    ['same:1girl', 'removed:solo', 'added:blush', 'same:smile']);
+});
+
+check('老记录没有 prompt 时按分段顺序拼回参与对比', () => {
+  assert.equal(diff.promptOf({ fields: [{ text: '1girl' }, { text: 'solo' }] }), '1girl, solo');
+  assert.equal(diff.promptOf({ prompt: '', fields: [{ text: 'x' }] }), 'x');
+});
+
+check('回填差异只列变化字段，种子单独标记', () => {
+  const current = { prompt: '1girl, solo', negative: 'lowres', model: 'A',
+    params: { model: 'A', steps: 14, seed: 1 } };
+  const candidate = { prompt: '1girl, blush', negative: '', model: 'A',
+    params: { model: 'A', steps: 28, seed: 2 } };
+  const out = diff.backfillDiff(current, candidate);
+  assert.equal(out.changed, true);
+  assert.ok(out.prompt.some(item => item.kind === 'added' && item.text === 'blush'));
+  assert.ok(out.prompt.some(item => item.kind === 'removed' && item.text === 'solo'));
+  assert.ok(out.negative.some(item => item.kind === 'removed' && item.text === 'lowres'));
+  assert.deepEqual(out.fields.map(item => item.label), ['步数', '种子']);
+  assert.equal(out.fields.find(item => item.label === '种子').seed, true);
+});
+
+check('配置一致时不报差异，也不提示回填', () => {
+  const rec = { prompt: '1girl', negative: 'lowres', model: 'A', params: { model: 'A', steps: 14, seed: 7 } };
+  const out = diff.backfillDiff(rec, JSON.parse(JSON.stringify(rec)));
+  assert.equal(out.changed, false);
+  assert.equal(out.fields.length, 0);
+  assert.ok(out.prompt.every(item => item.kind === 'same'));
 });
 
 console.log(`\nLOGIC: ${pass} passed, ${fail} failed`);

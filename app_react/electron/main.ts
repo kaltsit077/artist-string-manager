@@ -244,6 +244,17 @@ function writeJsonFile(file: string, data: any) {
   fs.writeFileSync(file, text, 'utf8');
 }
 
+// 本地备份统一收进 data/.backups/：活动数据目录只留当前数据，备份按时间戳排开。
+const backupRoot = () => path.join(rootDir, '.backups');
+function backupName(file: string, tag: string) { return `${path.basename(file)}.${tag}.bak`; }
+function backupFile(file: string, tag: string) {
+  if (!fs.existsSync(file)) return '';
+  fs.mkdirSync(backupRoot(), { recursive: true });
+  const dest = path.join(backupRoot(), backupName(file, tag));
+  fs.copyFileSync(file, dest);
+  return dest;
+}
+
 function save() {
   writeJsonFile(dataPath(), groups);
 }
@@ -309,7 +320,7 @@ function load() {
     const value = JSON.parse(rawText);
     groups = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   } catch (e: any) {
-    if (e.code !== 'ENOENT') { try { fs.copyFileSync(dataPath(), `${dataPath()}.bak`); } catch {} }
+    if (e.code !== 'ENOENT') { try { backupFile(dataPath(), 'corrupt'); } catch {} }
     groups = {};
   }
   migrated = false;
@@ -322,7 +333,7 @@ function load() {
   // 分类迁移前留一份原始快照，避免改名/合并无法回退。
   if (migrated && rawText) {
     const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-    try { fs.writeFileSync(`${dataPath()}.before-${stamp}.bak`, rawText, 'utf8'); } catch {}
+    try { fs.mkdirSync(backupRoot(), { recursive: true }); fs.writeFileSync(path.join(backupRoot(), backupName(dataPath(), `before-${stamp}`)), rawText, 'utf8'); } catch {}
   }
   save();
   // 词典已存在时顺手把旧的半中半英说明替换成词典译名，用户不用重新导入。
@@ -427,7 +438,13 @@ function openQuickPalette(): any {
   quickPaletteWin.loadFile(QUICK_HTML);
   return quickPaletteWin;
 }
-process.on('uncaughtException', (error: any) => { logError(error); dialog.showErrorBox('画师串管理器启动失败', error?.message || String(error)); });
+process.on('uncaughtException', (error: any) => {
+  logError(error);
+  // EPIPE 只是标准输出管道对端没了（从已关闭的控制台启动、父进程先退出），
+  // 应用本身照常运行，弹「启动失败」纯属误报，记日志即可。
+  if (error?.code === 'EPIPE' || /\bEPIPE\b/.test(String(error?.message || ''))) return;
+  dialog.showErrorBox('画师串管理器启动失败', error?.message || String(error));
+});
 // 开发态把 userData 留作旧数据迁移源；正式数据放在 app 文件夹旁，便于便携使用。
 // ARTIST_USER_DATA_DIR 供冒烟/多实例使用：换一个 userData 就不会抢单实例锁。
 if (!app.isPackaged) app.setPath('userData', process.env.ARTIST_USER_DATA_DIR || path.join(APP_DIR, '.dev-data'));
@@ -658,17 +675,52 @@ const genRoot = () => path.join(rootDir, 'generate');
 const genImages = () => path.join(genRoot(), 'images');
 const genSettingsPath = () => path.join(genRoot(), 'settings.json');
 const genHistoryPath = () => path.join(genRoot(), 'history.json');
+// 生图设置每天第一次写入前留一份备份：画布布局、分段、账户都在这一个文件里，
+// 被别的流程覆盖（冒烟脚本、旧实例退出写回）时还能从 data/.backups 找回上一天的样子。
+const GEN_BACKUP_KEEP = 7;
+function writeGenSettings() {
+  try {
+    const day = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const dir = backupRoot();
+    const dest = path.join(dir, `settings.json.before-save-${day}.bak`);
+    if (fs.existsSync(genSettingsPath()) && !fs.existsSync(dest)) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.copyFileSync(genSettingsPath(), dest);
+      const olds = fs.readdirSync(dir)
+        .filter(name => /^settings\.json\.before-save-\d{8}\.bak$/.test(name))
+        .sort();
+      for (const name of olds.slice(0, Math.max(0, olds.length - GEN_BACKUP_KEEP))) {
+        try { fs.unlinkSync(path.join(dir, name)); } catch {}
+      }
+    }
+  } catch {}
+  writeJsonFile(genSettingsPath(), genSettings);
+}
 const DEFAULT_PROXY: any = { mode: 'auto', url: '' };
-let genSettings: any = { apiKey: '', model: 'nai-diffusion-5-full', endpoint: '', groups: [], accounts: [], activeId: '', proxy: { ...DEFAULT_PROXY }, subscription: null };
+let genSettings: any = { apiKey: '', model: 'nai-diffusion-5-full', endpoint: '', groups: [], accounts: [], activeId: '', steps: 14, proxy: { ...DEFAULT_PROXY }, subscription: null };
 let genBusy = false;
 const accountTail = (key: any) => String(key || '').trim().slice(-6);
+// 接口地址规范化：补协议、去尾斜杠；路径前缀原样保留（部分中转要求 /v1 之类的前缀）。
+function normalizeEndpoint(value: any): string {
+  let text = String(value || '').trim();
+  if (!text) return '';
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) text = `https://${text}`;
+  return text.replace(/\/+$/, '');
+}
 function normalizeAccounts(raw: any): any[] {
   const list = Array.isArray(raw) ? raw : [];
-  return list.map((a: any, i: number) => ({
-    id: String(a?.id || `acc-${i}-${String(a?.key || '').slice(-4)}`),
-    name: String(a?.name || '').trim().slice(0, 40) || `账户 ${i + 1}`,
-    key: String(a?.key || '').trim()
-  })).filter((a: any) => a.key).slice(0, 30);
+  return list.map((a: any, i: number) => {
+    const kind = a?.kind === 'relay' ? 'relay' : 'official';
+    return {
+      id: String(a?.id || `acc-${i}-${String(a?.key || '').slice(-4)}`),
+      name: String(a?.name || '').trim().slice(0, 40) || `账户 ${i + 1}`,
+      key: String(a?.key || '').trim(),
+      kind,
+      // 官方账户不需要自定义地址，避免旧字段留在 JSON 里误导。
+      endpoint: kind === 'relay' ? normalizeEndpoint(a?.endpoint) : '',
+      imageEndpoint: kind === 'relay' ? normalizeEndpoint(a?.imageEndpoint) : ''
+    };
+  }).filter((a: any) => a.key).slice(0, 30);
 }
 function loadGenSettings() {
   try {
@@ -684,6 +736,7 @@ function loadGenSettings() {
       apiKey: String(raw.apiKey || ''),
       model: String(raw.model || 'nai-diffusion-5-full'),
       endpoint: String(raw.endpoint || ''),
+      steps: Math.min(50, Math.max(1, Math.round(Number(raw.steps) || 14))),
       groups: Array.isArray(raw.groups) ? raw.groups : [],
       accounts,
       activeId,
@@ -691,12 +744,24 @@ function loadGenSettings() {
       subscription: raw.subscription && typeof raw.subscription === 'object' ? raw.subscription : null
     };
   } catch {
-    genSettings = { apiKey: '', model: 'nai-diffusion-5-full', endpoint: '', groups: [], accounts: [], activeId: '', proxy: { ...DEFAULT_PROXY }, subscription: null };
+    genSettings = { apiKey: '', model: 'nai-diffusion-5-full', endpoint: '', groups: [], accounts: [], activeId: '', steps: 14, proxy: { ...DEFAULT_PROXY }, subscription: null };
   }
 }
+function activeAccount(): any {
+  return (genSettings.accounts || []).find((a: any) => a.id === genSettings.activeId) || null;
+}
 function activeKey(): string {
-  const hit = (genSettings.accounts || []).find((a: any) => a.id === genSettings.activeId);
+  const hit = activeAccount();
   return hit?.key || genSettings.apiKey || '';
+}
+// 中转账户用自己的接口地址，官方账户与老数据沿用全局 endpoint。
+function endpointOfActive(): string {
+  const own = activeAccount()?.kind === 'relay' ? normalizeEndpoint(activeAccount()?.endpoint) : '';
+  return own || normalizeEndpoint(genSettings.endpoint) || 'https://image.novelai.net';
+}
+function imageEndpointOfActive(): string {
+  const own = activeAccount()?.kind === 'relay' ? normalizeEndpoint(activeAccount()?.imageEndpoint) : '';
+  return own || endpointOfActive();
 }
 // NAI 走 Electron 网络栈（继承系统代理 / VPN），手动代理用独立 session 设置，不影响 Danbooru 等其它请求。
 let naiProxySession: any = null;
@@ -718,10 +783,21 @@ async function naiFetch(url: string, init: any): Promise<any> {
   return net.fetch(url, { ...init, session: naiProxySession });
 }
 function naiSettings() {
-  return { ...genSettings, apiKey: activeKey(), fetcher: naiFetch };
+  const account = activeAccount();
+  return {
+    ...genSettings, apiKey: activeKey(),
+    endpoint: endpointOfActive(), imageEndpoint: imageEndpointOfActive(),
+    accountKind: account?.kind === 'relay' ? 'relay' : 'official',
+    fetcher: naiFetch
+  };
 }
 function genSettingsView() {
-  const accounts = (genSettings.accounts || []).map((a: any) => ({ id: a.id, name: a.name, tail: accountTail(a.key) }));
+  const accounts = (genSettings.accounts || []).map((a: any) => ({
+    id: a.id, name: a.name, tail: accountTail(a.key),
+    kind: a.kind === 'relay' ? 'relay' : 'official',
+    endpoint: String(a.endpoint || ''), imageEndpoint: String(a.imageEndpoint || ''),
+    hasKey: Boolean(String(a.key || '').trim())
+  }));
   return {
     hasKey: Boolean(activeKey()), model: genSettings.model, endpoint: genSettings.endpoint,
     keyTail: accountTail(activeKey()), accounts, activeId: genSettings.activeId,
@@ -731,13 +807,32 @@ function genSettingsView() {
     favorites: Array.isArray(genSettings.favorites) ? genSettings.favorites : [],
     generationGroup: String(genSettings.generationGroup || ''),
     fileNamePrefix: String(genSettings.fileNamePrefix || ''),
+    steps: Number(genSettings.steps) || 14,
     batchCount: Number(genSettings.batchCount) || 1,
     batchInterval: Number(genSettings.batchInterval) || 0,
     canvasMode: Boolean(genSettings.canvasMode),
     canvasLayout: genSettings.canvasLayout && typeof genSettings.canvasLayout === 'object' ? genSettings.canvasLayout : null,
     promptSegments: Array.isArray(genSettings.promptSegments) ? genSettings.promptSegments : [],
-    promptSegmentPresets: Array.isArray(genSettings.promptSegmentPresets) ? genSettings.promptSegmentPresets : []
+    negativeSegments: Array.isArray(genSettings.negativeSegments) ? genSettings.negativeSegments : [],
+    promptSegmentPresets: Array.isArray(genSettings.promptSegmentPresets) ? genSettings.promptSegmentPresets : [],
+    charCaptions: Array.isArray(genSettings.charCaptions) ? genSettings.charCaptions : []
   };
+}
+
+/** 分段列表落盘规范化：最多 30 段、单段 20k 字符；正负两套共用。 */
+function normalizeSegmentList(list: any[]) {
+  return list.slice(0, 30).map((item: any, index: number) => {
+    if (!item || typeof item !== 'object') return null;
+    return {
+      id: String(item.id || `seg-${index + 1}`).slice(0, 60),
+      name: String(item.name || `分段 ${index + 1}`).slice(0, 40),
+      text: String(item.text ?? '').slice(0, 20000),
+      negative: String(item.negative ?? '').slice(0, 20000),
+      group: String(item.group || '').slice(0, 120),
+      // 停用的分段只影响拼接，内容照样要落盘，下次启动还原。
+      enabled: item.enabled !== false
+    };
+  }).filter(Boolean);
 }
 // 读历史时顺手规范化关系字段：老记录补成「各自一条线」，悬空父版 / 重号 / 环就地修好。
 // 只迁移一次：改动过就写回，并在旁边留一份 .before-<时间>.bak。
@@ -747,7 +842,7 @@ function readGenHistory() {
     try {
       if (fs.existsSync(genHistoryPath())) {
         const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-        fs.copyFileSync(genHistoryPath(), `${genHistoryPath()}.before-${stamp}.bak`);
+        backupFile(genHistoryPath(), `before-${stamp}`);
       }
     } catch { /* 备份失败不阻塞读取 */ }
     writeGenHistory(list);
@@ -773,7 +868,12 @@ ipcMain.handle('gen:options', () => ({ models: nai.MODELS, samplers: nai.SAMPLER
 ipcMain.handle('gen:settings', () => genSettingsView());
 ipcMain.handle('gen:save', (_e, payload = {}) => {
   if (Array.isArray(payload.accounts)) {
-    genSettings.accounts = normalizeAccounts(payload.accounts);
+    // 面板不回传已保存的 Key：同 id 沿用旧 Key，避免「改个名字或地址就把账户删了」。
+    const previous = new Map<string, any>((genSettings.accounts || []).map((a: any) => [String(a.id), a]));
+    genSettings.accounts = normalizeAccounts(payload.accounts.map((a: any) => ({
+      ...a,
+      key: String(a?.key || '').trim() || String(previous.get(a?.id)?.key || '')
+    })));
     if (!genSettings.accounts.some((a: any) => a.id === genSettings.activeId)) genSettings.activeId = genSettings.accounts[0]?.id || '';
   }
   if (typeof payload.activeId === 'string') {
@@ -799,41 +899,41 @@ ipcMain.handle('gen:save', (_e, payload = {}) => {
   if (Array.isArray(payload.favorites)) genSettings.favorites = payload.favorites.slice(0, 500);
   if (typeof payload.generationGroup === 'string') genSettings.generationGroup = payload.generationGroup.trim();
   if (typeof payload.fileNamePrefix === 'string') genSettings.fileNamePrefix = payload.fileNamePrefix.trim().slice(0, 80);
+  if (payload.steps != null) genSettings.steps = Math.min(50, Math.max(1, Math.round(Number(payload.steps) || 14)));
   if (payload.batchCount != null) genSettings.batchCount = Math.min(999, Math.max(1, Math.round(Number(payload.batchCount) || 1)));
   if (payload.batchInterval != null) genSettings.batchInterval = Math.min(3600, Math.max(0, Math.round(Number(payload.batchInterval) || 0)));
   if (typeof payload.canvasMode === 'boolean') genSettings.canvasMode = payload.canvasMode;
   // 提示词分段：名称只用于界面区分，正文原样保存；最多 30 段、单段 20k 字符。
   if (Array.isArray(payload.promptSegments)) {
-    genSettings.promptSegments = payload.promptSegments.slice(0, 30).map((item: any, index: number) => {
-      if (!item || typeof item !== 'object') return null;
-      const text = String(item.text ?? '').slice(0, 20000);
-      return {
-        id: String(item.id || `seg-${index + 1}`).slice(0, 60),
-        name: String(item.name || `分段 ${index + 1}`).slice(0, 40),
-        text,
-        group: String(item.group || '').slice(0, 120)
-      };
-    }).filter(Boolean);
+    genSettings.promptSegments = normalizeSegmentList(payload.promptSegments);
+  }
+  // 负面分段与正面解绑，单独存一份。
+  if (Array.isArray(payload.negativeSegments)) {
+    genSettings.negativeSegments = normalizeSegmentList(payload.negativeSegments);
   }
   // 分段预设：保存整组分块（名称 / 词库分组 / 正文），最多 50 个、每组 30 段。
   if (Array.isArray(payload.promptSegmentPresets)) {
     genSettings.promptSegmentPresets = payload.promptSegmentPresets.slice(0, 50).map((preset: any, index: number) => {
       if (!preset || typeof preset !== 'object') return null;
-      const segments = Array.isArray(preset.segments) ? preset.segments.slice(0, 30).map((item: any, i: number) => {
-        if (!item || typeof item !== 'object') return null;
-        return {
-          id: String(item.id || `seg-${i + 1}`).slice(0, 60),
-          name: String(item.name || `分段 ${i + 1}`).slice(0, 40),
-          text: String(item.text ?? '').slice(0, 20000),
-          group: String(item.group || '').slice(0, 120)
-        };
-      }).filter(Boolean) : [];
-      return {
+      const segments = Array.isArray(preset.segments) ? normalizeSegmentList(preset.segments) : [];
+      const out: any = {
         id: String(preset.id || `preset-${index + 1}`).slice(0, 60),
         name: String(preset.name || `预设 ${index + 1}`).slice(0, 40),
         segments
       };
+      // 老预设没有独立负面分段，不写这个键，读回时就知道该保持当前负面不动。
+      if (Array.isArray(preset.negativeSegments)) out.negativeSegments = normalizeSegmentList(preset.negativeSegments);
+      return out;
     }).filter(Boolean);
+  }
+  if (Array.isArray(payload.charCaptions)) {
+    genSettings.charCaptions = payload.charCaptions.slice(0, 22).map((item: any, index: number) => ({
+      id: String(item?.id || `char-${index + 1}`).slice(0, 60),
+      name: String(item?.name || `角色 ${index + 1}`).slice(0, 80),
+      enabled: item?.enabled !== false,
+      prompt: String(item?.prompt || '').slice(0, 20000),
+      negativePrompt: String(item?.negativePrompt || '').slice(0, 20000)
+    }));
   }
   if (payload.canvasLayout && typeof payload.canvasLayout === 'object') {
     const c = payload.canvasLayout;
@@ -859,16 +959,26 @@ ipcMain.handle('gen:save', (_e, payload = {}) => {
     };
   }
   fs.mkdirSync(genRoot(), { recursive: true });
-  writeJsonFile(genSettingsPath(), genSettings);
+  writeGenSettings();
   return genSettingsView();
 });
 ipcMain.handle('gen:test', async () => {
-  if (!activeKey()) throw new Error('请先填写并保存 NovelAI API Key');
-  const ok = await nai.testConnection(naiSettings());
-  if (ok) {
+  if (!activeKey()) throw new Error('请先填写并保存 API Token');
+  const settings = naiSettings();
+  let relayOnly = false;
+  try {
+    await nai.testConnection(settings);
+  } catch (error) {
+    // 中转站不一定实现 /user/subscription：探一下根地址，能连上就认为配置可用。
+    if (settings.accountKind !== 'relay') throw error;
+    const probe = await naiFetch(`${settings.endpoint}/`, { method: 'GET', headers: { Accept: 'application/json' } }).catch(() => null);
+    if (!probe || Number(probe.status) >= 500) throw error;
+    relayOnly = true;
+  }
+  {
     try {
       // 订阅信息只取需求字段，余额/到期用于顶部账户条展示。
-      const res = await naiFetch(`${nai.endpointOf(genSettings)}/user/subscription`, { headers: { Authorization: `Bearer ${activeKey()}`, Accept: 'application/json' } });
+      const res = await naiFetch(`${settings.endpoint}/user/subscription`, { headers: { Authorization: `Bearer ${activeKey()}`, Accept: 'application/json' } });
       if (res?.ok) {
         const sub = await res.json();
         genSettings.subscription = {
@@ -877,14 +987,22 @@ ipcMain.handle('gen:test', async () => {
           expiresAt: sub?.expiresAt || sub?.expirationDate || sub?.renewalDate || '',
           active: sub?.active != null ? Boolean(sub.active) : true
         };
-        writeJsonFile(genSettingsPath(), genSettings);
+        writeGenSettings();
       }
     } catch {}
   }
-  return { ok, subscription: genSettings.subscription };
+  return { ok: true, relay: relayOnly, subscription: genSettings.subscription };
 });
 ipcMain.handle('gen:history', () => genHistoryWithUrls(readGenHistory()));
 ipcMain.handle('gen:open-folder', () => { fs.mkdirSync(genImages(), { recursive: true }); shell.openPath(genImages()); });
+// 在资源管理器中打开单张生成图所在的目录并选中它；只认 generate/ 下的相对路径。
+ipcMain.handle('gen:show-in-folder', (_e, rel) => {
+  if (typeof rel !== 'string' || !rel) return false;
+  const target = path.resolve(rootDir, rel);
+  if (!target.startsWith(`${genRoot()}${path.sep}`) || !fs.existsSync(target)) return false;
+  shell.showItemInFolder(target);
+  return true;
+});
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const safeFilePart = (value: any) => String(value || '').replace(/[\\/:*?"<>|\r\n]/g, '_').trim().slice(0, 60);
 
@@ -944,7 +1062,7 @@ ipcMain.handle('gen:run', async (_e, payload = {}) => {
       fields: payload.fields && typeof payload.fields === 'object' ? payload.fields : null,
       params: {
         width: Number(payload.width) || 832, height: Number(payload.height) || 1216,
-        steps: Number(payload.steps) || 28, scale: Number(payload.scale) || 5,
+        steps: Number(payload.steps) || 14, scale: Number(payload.scale) || 5,
         sampler: String(payload.sampler || 'k_euler'), seed: seeds[0], seeds, count: files.length,
         strength: payload.strength != null ? Number(payload.strength) : undefined,
         noise: payload.noise != null ? Number(payload.noise) : undefined,
@@ -958,7 +1076,21 @@ ipcMain.handle('gen:run', async (_e, payload = {}) => {
     const kept = lineage.trimHistory(history);
     writeGenHistory(kept);
     const withUrls = genHistoryWithUrls([record])[0];
-    return { record: withUrls, records: [withUrls], total: kept.length };
+    // 生成完成后同步账户余额并持久化缓存，主进程 API 仍是余额唯一来源。
+    try {
+      const res = await naiFetch(`${endpointOfActive()}/user/subscription`, { headers: { Authorization: `Bearer ${activeKey()}`, Accept: 'application/json' } });
+      if (res?.ok) {
+        const sub = await res.json();
+        genSettings.subscription = {
+          anlas: sub?.anlas != null ? Number(sub.anlas) : null,
+          tier: sub?.tier || sub?.subscriptionTier || '',
+          expiresAt: sub?.expiresAt || sub?.expirationDate || sub?.renewalDate || '',
+          active: sub?.active != null ? Boolean(sub.active) : true
+        };
+        writeGenSettings();
+      }
+    } catch {}
+    return { record: withUrls, records: [withUrls], total: kept.length, subscription: genSettings.subscription };
   } finally {
     genBusy = false;
   }
@@ -1225,8 +1357,9 @@ ipcMain.handle('notes:retranslate', async (_e, groupName) => {
   if (!tags.length) return { changed: 0, byDictionary: 0, byGoogle: 0, backup: '', notes: {} };
   // 覆盖前备份整库（沿用现有 .bak 约定，pruneTrash 不管它，永久保留）。
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-  const backup = `${dataPath()}.notes-${stamp}.bak`;
-  try { fs.copyFileSync(dataPath(), backup); } catch (e: any) { throw new Error(`备份失败，已中止：${e.message}`); }
+  let backup = '';
+  try { backup = backupFile(dataPath(), `notes-${stamp}`); } catch (e: any) { throw new Error(`备份失败，已中止：${e.message}`); }
+  if (!backup) throw new Error('备份失败，已中止：词库文件不存在');
   const oldNotes = Object.fromEntries(tags.map((t: any) => [t.text, String(t.note ?? '')]));
   const hasZh = (value: any) => /[\u4e00-\u9fff]/.test(String(value || ''));
   const results = new Array(tags.length).fill('');
@@ -1253,8 +1386,10 @@ ipcMain.handle('notes:retranslate', async (_e, groupName) => {
 // 撤回批量修正：只把备份里该分组各词条的 note 还原，不动备份之后的其它改动。
 ipcMain.handle('notes:undo', (_e, { backup, group, notes }) => {
   if (!backup || typeof backup !== 'string' || !/^artist_group_tags\.json\.notes-\d+\.bak$/.test(path.basename(backup))) throw new Error('无效的备份文件');
-  const abs = path.resolve(path.dirname(dataPath()), path.basename(backup));
-  if (!abs.startsWith(`${path.dirname(dataPath())}${path.sep}`) || !fs.existsSync(abs)) throw new Error('备份文件不存在');
+  // 备份已迁到 data/.backups/；早期版本留在数据根目录，两个位置都认，旧记录仍可撤回。
+  const name = path.basename(backup);
+  const abs = [path.join(backupRoot(), name), path.join(path.dirname(dataPath()), name)].find(candidate => fs.existsSync(candidate));
+  if (!abs) throw new Error('备份文件不存在');
   const saved = JSON.parse(fs.readFileSync(abs, 'utf8'));
   const g = groups[group];
   if (!g || !Array.isArray(g.tags) || !saved?.[group] || !notes || typeof notes !== 'object') throw new Error('撤回数据无效');

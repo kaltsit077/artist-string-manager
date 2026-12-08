@@ -27,6 +27,23 @@ sections.json                artist_group_tags.json
 - **子文件夹的 `section` 字段永不渲染**：`folderRows()` 只扫 `topLevelGroups()`，再按 `parent` 递归展开。
 - **图片目录 `dir` 与 key 解耦**：改名、移动、解散都不会丢图片。
 
+### 1.1 图片落盘位置
+
+图片不是「未分组 / 分组1 / 分组2」这种平铺目录，而是按 **分组 → 词条** 两级存放：
+
+```text
+data/images/<分组的 dir>/<词条目录>/<图片>
+data/images/2D/akagi_rio_2/akagi_rio_danbooru857574.jpg
+```
+
+- 第一层用 `Group.dir`（独立字段）：`画师/2D` → `2D`，`画师/肉感油腻` → `画师_肉感油腻`。改 key、换父级都不改 `dir`，所以图片不会被甩掉。
+- 第二层用词条文本经 `safeName()` 后的名字；同名自动加 `_2`、`_2_2`。
+- 没有配图的词条不建目录；不存在「未分组」目录。
+- 删除分组 / 词条时目录进 `data/.trash/`，撤回时原路挪回。
+- 生图模块是另一套：`data/generate/images/` 全部平铺，分组只是记录上的 `group` 字符串，不是文件夹。导出 ZIP 时才按分组建顶层目录。
+
+完整目录树见 [`REPO-STRUCTURE.md`](REPO-STRUCTURE.md) §4。
+
 ## 2. 行为矩阵
 
 ### 2.1 创建
@@ -123,7 +140,7 @@ sections.json                artist_group_tags.json
 | 三选弹窗 | `src/components/ui/Confirm.tsx#chooseAction` |
 | 本级/含子显示 | `src/components/library/GroupTree.tsx` |
 | 禁止父级写入 | `LibraryView#onDropTag` + `domain.ts#categoryOptions` |
-| 选择器不停在空组 | `src/components/LibraryPicker.tsx` |
+| 选择器不停在空组 | `src/components/library/LibraryPicker.tsx` |
 
 ## 6. 验证
 

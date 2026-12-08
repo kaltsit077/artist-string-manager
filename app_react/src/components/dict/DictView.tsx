@@ -6,7 +6,7 @@ import {
 import { invalidateList } from '../../lib/thumbs';
 import { useLibrary } from '../../store/library';
 import type { DictItem, Tag } from '../../types';
-import { DictPanel } from '../DictPanel';
+import { DictPanel } from './DictPanel';
 import { FormDialog, Modal } from '../ui/Modal';
 import { SearchSelect } from '../ui/SearchSelect';
 

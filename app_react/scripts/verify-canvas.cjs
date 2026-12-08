@@ -22,12 +22,13 @@ function check(name, ok) {
 }
 const B = { w: 1200, h: 760 };
 
-check('模块清单十五个（含分辨率/种子/高级/批量/图片预览）', L.CANVAS_MODULES.length === 15
-  && ['reference', 'resolution', 'seed', 'advanced', 'batch', 'img2img', 'preview'].every(id => L.CANVAS_MODULES.some(m => m.id === id))
-  && !L.CANVAS_MODULES.some(m => m.id === 'output'));
+check('模块清单九个（收藏图片并入图片预览，参数仍在工具条下拉）', L.CANVAS_MODULES.length === 9
+  && ['reference', 'batch', 'img2img', 'preview'].every(id => L.CANVAS_MODULES.some(m => m.id === id))
+  && !L.CANVAS_MODULES.some(m => ['gallery', 'resolution', 'seed', 'output', 'account', 'model', 'advanced'].includes(m.id)));
 const p = L.buildPreset('classic', B);
-check('默认工作台六个窗口（左栏三个核心参数模块）', p.length === 6 && !p.some(w => w.module === 'style'));
-check('左栏三个核心参数组件（风格提示词改由模块坞打开）', ['account', 'model', 'prompts'].every(id => p.some(w => w.module === id)));
+check('默认工作台三个窗口（左栏只剩提示词）', p.length === 3 && !p.some(w => w.module === 'style'));
+check('预设里只有一个看图窗口', p.filter(w => w.module === 'preview').length === 1);
+check('左栏只剩提示词窗口（账户与模型改由工具条下拉）', p.filter(w => w.x === 8).length === 1 && p.some(w => w.module === 'prompts'));
 const pairsOverlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x))
   * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 check('默认预设窗口互不重叠', p.every((w, i) => p.slice(i + 1).every(v => pairsOverlap(w, v) === 0)));
@@ -35,31 +36,78 @@ check('默认预设窗口互不重叠', p.every((w, i) => p.slice(i + 1).every(v
 check('窗口 id 唯一', new Set(p.map(w => w.id)).size === p.length);
 check('窗口都在画布内', p.every(w => w.x >= 0 && w.y >= 0 && w.x + w.w <= B.w && w.y + w.h <= B.h + 1));
 check('提示词窗口高度最大', Math.max(...p.filter(w => ['account', 'model', 'style', 'prompts'].includes(w.module)).map(w => w.h)) === p.find(w => w.module === 'prompts').h);
-check('专注看图六窗口', L.buildPreset('focus', B).length === 6);
-check('提示词工作台六窗口', L.buildPreset('prompt', B).length === 6);
+check('专注看图三个窗口', L.buildPreset('focus', B).length === 3);
+check('提示词工作台三个窗口', L.buildPreset('prompt', B).length === 3);
+check('每个预设的看图窗口唯一', ['classic', 'focus', 'prompt'].every(name =>
+  L.buildPreset(name, B).filter(w => w.module === 'preview').length === 1));
 check('空白画布无窗口', L.buildPreset('blank', B).length === 0);
 
 const small = L.buildPreset('classic', { w: 800, h: 500 });
 check('小画布仍约束在范围内', small.every(w => w.w >= L.CANVAS_MIN_W && w.h >= L.CANVAS_MIN_H));
 
 const normalized = L.normalizeCanvas({ preset: 'focus', windows: [
-  { id: 'a', module: 'gallery', x: -50, y: 10, w: 400, h: 300 },
-  { id: 'b', module: 'gallery', x: 100, y: 20, w: 400, h: 300 },
+  { id: 'a', module: 'preview', x: -50, y: 10, w: 400, h: 300 },
+  { id: 'b', module: 'preview', x: 100, y: 20, w: 400, h: 300 },
   { id: 'c', module: 'unknown', x: 0, y: 0, w: 100, h: 100 }
 ], zoom: 9, panX: 20 }, B);
 check('规范化丢弃未知与重复模块', normalized.windows.length === 1);
-check('规范化夹紧坐标', normalized.windows[0].x === 0);
+check('规范化保留画布外坐标（无限画布）', normalized.windows[0].x === -50 && normalized.windows[0].y === 10);
 check('规范化夹紧缩放', normalized.zoom === 1.6);
 check('规范化保留 panX', normalized.panX === 20);
+
+const freed = L.clampWorldPos({ x: -480, y: 900, w: 300, h: 200 });
+check('窗口可以拖到视口外的负坐标与右侧远端', freed.x === -480 && freed.y === 900);
+const farDrag = L.clampWorldPos({ x: -1e9, y: 1e9, w: 300, h: 200 });
+check('世界坐标仍保留可找回的上限', farDrag.x === -L.CANVAS_WORLD_LIMIT && farDrag.y === L.CANVAS_WORLD_LIMIT);
+const resizedFar = L.clampWorldRect({ x: -300, y: 1200, w: 100, h: 90 }, B, 'prompts');
+check('缩放窗口不被拽回视口，且保住模块最小尺寸', resizedFar.x === -300 && resizedFar.y === 1200
+  && resizedFar.w === 260 && resizedFar.h === 180);
+const baseOne = L.normalizeCanvas({ windows: [{ id: 'a', module: 'prompts', x: 0, y: 0, w: 320, h: 340 }] }, B);
+const addedFar = L.addModule(baseOne, 'style', B, { x: -600, y: -400 });
+check('视口平移后新增窗口落在视口内', addedFar.windows.length === 2
+  && addedFar.windows[1].x >= -600 && addedFar.windows[1].x < -600 + B.w
+  && addedFar.windows[1].y >= -400 && addedFar.windows[1].y < -400 + B.h);
+const fv = L.fitViewToContent([{ x: 0, y: 0, w: 400, h: 300 }, { x: 500, y: 300, w: 400, h: 300 }], { w: 1000, h: 700 });
+const sx = x => x * fv.zoom + fv.panX, sy = y => y * fv.zoom + fv.panY;
+check('适应内容把所有窗口装进视口', sx(0) >= 0 && sy(0) >= 0 && sx(900) <= 1000 && sy(600) <= 700);
+check('适应空画布回到 100% 原点', JSON.stringify(L.fitViewToContent([], { w: 1000, h: 700 })) === JSON.stringify({ zoom: 1, panX: 0, panY: 0 }));
+const far = L.fitViewToContent([{ x: -1200, y: -900, w: 300, h: 200 }, { x: 1200, y: 900, w: 300, h: 200 }], { w: 1000, h: 700 });
+const fx = x => x * far.zoom + far.panX, fy = y => y * far.zoom + far.panY;
+check('相距很远的窗口也能被「适应」找回', fx(-1200) >= 0 && fy(-900) >= 0 && fx(1500) <= 1000 && fy(1100) <= 700);
+const zoomFloor = L.normalizeCanvas({ windows: [], zoom: 0.1 }, B);
+check('缩放下限放宽到 25%，便于查看拖远的窗口', zoomFloor.zoom === 0.25);
 const legacyOutput = L.normalizeCanvas({ windows: [{ id: 'old', module: 'output', x: 10, y: 10, w: 430, h: 230 }] }, B);
 check('旧输出预览布局迁移为图片预览', legacyOutput.windows.length === 1 && legacyOutput.windows[0].module === 'preview');
+const legacyGallery = L.normalizeCanvas({ windows: [{ id: 'g', module: 'gallery', x: 20, y: 30, w: 430, h: 500 }] }, B);
+check('旧收藏图片布局迁移为图片预览', legacyGallery.windows.length === 1 && legacyGallery.windows[0].module === 'preview'
+  && legacyGallery.windows[0].x === 20 && legacyGallery.windows[0].y === 30);
+const mergedPair = L.normalizeCanvas({ windows: [
+  { id: 'g', module: 'gallery', x: 20, y: 30, w: 430, h: 500 },
+  { id: 'p', module: 'preview', x: 400, y: 32, w: 755, h: 704 }
+] }, B);
+check('旧布局两个看图窗口合并为一个，保留预览窗口框', mergedPair.windows.length === 1
+  && mergedPair.windows[0].module === 'preview' && mergedPair.windows[0].id === 'p'
+  && mergedPair.windows[0].x === 400);
+const movedOut = L.normalizeCanvas({ windows: [
+  { id: 'r', module: 'resolution', x: 10, y: 10, w: 260, h: 200 },
+  { id: 's', module: 'seed', x: 300, y: 10, w: 260, h: 180 },
+  { id: 'a', module: 'account', x: 10, y: 240, w: 260, h: 190 },
+  { id: 'm', module: 'model', x: 300, y: 240, w: 260, h: 220 },
+  { id: 'v', module: 'advanced', x: 300, y: 470, w: 260, h: 220 },
+  { id: 'p', module: 'prompts', x: 0, y: 0, w: 320, h: 340 }
+] }, B);
+check('旧布局里的账户/模型/高级采样/分辨率/种子窗口读回时丢弃，其余窗口保留',
+  movedOut.windows.length === 1 && movedOut.windows[0].module === 'prompts');
+const folded = L.normalizeCanvas({ windows: [{ id: 'f', module: 'prompts', x: 0, y: 0, w: 320, h: 340, fold: true, expandedH: 340 }] }, B);
+check('折叠窗口读回仍是标题栏高度，展开高度保留',
+  folded.windows[0].h === L.CANVAS_FOLD_H && folded.windows[0].expandedH === 340);
 
-const withOne = L.normalizeCanvas({ windows: [{ id: 'a', module: 'model', x: 0, y: 0, w: 280, h: 220 }] }, B);
-const added = L.addModule(withOne, 'model', B);
+const withOne = L.normalizeCanvas({ windows: [{ id: 'a', module: 'prompts', x: 0, y: 0, w: 320, h: 340 }] }, B);
+const added = L.addModule(withOne, 'prompts', B);
 check('重复模块不重复添加', added === withOne);
 const added2 = L.addModule(withOne, 'style', B);
 check('新模块成功添加', added2.windows.length === 2 && added2.windows[1].module === 'style');
-const fresh = L.addModule(L.addModule(L.normalizeCanvas({ windows: [] }, B), 'account', B), 'prompts', B);
+const fresh = L.addModule(L.addModule(L.normalizeCanvas({ windows: [] }, B), 'batch', B), 'prompts', B);
 const [wa, wb] = fresh.windows;
 const overlap = Math.max(0, Math.min(wa.x + wa.w, wb.x + wb.w) - Math.max(wa.x, wb.x))
   * Math.max(0, Math.min(wa.y + wa.h, wb.y + wb.h) - Math.max(wa.y, wb.y));

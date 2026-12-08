@@ -18,7 +18,7 @@
 - `data/`、`**/images/`、任何用户词条/图片/本地 JSON。
 - 密钥、令牌、`.env`、证书、私钥。
 - `node_modules/`、`dist/`、`dist-electron/`、打包产物、191MB 的 exe。
-- `.workbuddy/`、`_migration-tmp/`、`_migration-backup/`、`.dev-data/`。
+- `.workbuddy/`、`.scratch/`、`_archive/`、`release/`、`.dev-data/`。
 
 以上由 `.gitignore` 兜底；提交前仍须用 `git status` 目检。
 
@@ -28,6 +28,7 @@
 - 视觉沿用「朱砂档案」令牌；颜色、间距、圆角、阴影只从令牌取，不在组件里散写。浮层不放在 transform 容器内，需挂到 `document.body`。
 - 允许改类名做样式降重，但必须同步更新冒烟选择器，并做改前改后截图对照。
 - 视觉核对只能用独立 `ARTIST_DATA_DIR` 副本，禁止在真实 `data/` 上模拟输入。
+- 文件放在哪、`data/` 里分组与图片怎么落盘，统一按 `docs/REPO-STRUCTURE.md` 执行：临时脚本进 `.scratch/`，一次性报告进 `docs/archive/`，安装包进 `release/`，旧版快照进 `_archive/`，数据备份进 `data/.backups/`。
 
 ## 交付前校验
 

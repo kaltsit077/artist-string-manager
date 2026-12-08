@@ -9,10 +9,18 @@
 .cw-zoom { min-width: 42px; text-align: center; font: 11.5px var(--font-mono); color: var(--text-2); }
 .cw-toolbar .mini { display: inline-grid; place-items: center; }
 .cw-toolbar .mini svg { display: block; }
+.cw-fold-btn { display: inline-flex !important; align-items: center; gap: var(--gap-1); white-space: nowrap; }
+.cw-toolbar.is-folded { padding-bottom: var(--gap-2); }
 .cw-shell { display: flex; flex: 1; min-height: 0; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; }
 
 .cw-dock { width: 88px; flex: 0 0 88px; display: flex; flex-direction: column; align-items: center; gap: var(--gap-2); padding: var(--gap-4) var(--gap-3); border-right: 1px solid var(--border); overflow-y: auto; }
-.cw-dock-head { width: 100%; padding-bottom: 6px; margin-bottom: 2px; border-bottom: 1px solid var(--border); text-align: center; }
+.cw-dock-head { position: relative; width: 100%; padding-bottom: 6px; margin-bottom: 2px; border-bottom: 1px solid var(--border); text-align: center; }
+.cw-dock-toggle { width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); }
+.cw-dock-toggle:hover { border-color: var(--border-strong); background: var(--surface); color: var(--text); }
+.cw-dock-head .cw-dock-toggle { position: absolute; top: -4px; right: -4px; }
+.cw-dock.is-folded { width: 30px; flex: 0 0 30px; padding: var(--gap-3) 0; overflow: visible; }
+.cw-dock.is-folded .cw-dock-toggle { width: 26px; height: auto; min-height: 88px; display: flex; flex-direction: column; gap: var(--gap-2); padding: var(--gap-2) 0; }
+.cw-dock.is-folded .cw-dock-toggle span { writing-mode: vertical-rl; letter-spacing: .12em; font-size: 10px; }
 .cw-dock-head strong { display: block; font: 600 12px/1.4 var(--font-serif); }
 .cw-dock-head span { display: block; color: var(--faint); font-size: 10px; line-height: 1.35; }
 .cw-chip { position: relative; width: 66px; min-height: 54px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 5px 1px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--muted); font-size: 9.5px; line-height: 1.15; text-align: center; overflow-wrap: anywhere; transition: transform 150ms var(--ease, ease), background 150ms, color 150ms; }
@@ -86,6 +94,10 @@
   .cw-shell { flex-direction: column; overflow: visible; }
   .cw-dock { width: 100%; flex: none; flex-direction: row; align-items: flex-start; border-right: 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
   .cw-dock-head { width: auto; flex: 0 0 auto; padding: 0 8px 0 0; border-bottom: 0; border-right: 1px solid var(--border); text-align: left; }
+  .cw-dock-head .cw-dock-toggle { right: -6px; }
+  .cw-dock.is-folded { width: 100%; flex: 0 0 auto; padding: var(--gap-2); }
+  .cw-dock.is-folded .cw-dock-toggle { min-height: 0; flex-direction: row; }
+  .cw-dock.is-folded .cw-dock-toggle span { writing-mode: horizontal-tb; }
   .cw-chip { width: 58px; flex: 0 0 58px; min-height: 50px; }
   .cw-canvas { overflow: visible; min-height: 1200px; }
   .cw-world { transform: none !important; }

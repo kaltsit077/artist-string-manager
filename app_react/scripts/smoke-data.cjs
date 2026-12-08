@@ -14,7 +14,7 @@ const Module = require('node:module');
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
 const DATA_DIR = path.join(PROJECT_ROOT, 'data');
 const NEW_MAIN = path.resolve(__dirname, '..', 'dist-electron', 'main.js');
-const TMP_BASE = path.join(PROJECT_ROOT, '_migration-tmp');
+const TMP_BASE = path.join(PROJECT_ROOT, '.scratch');
 const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
 const COPY_DIR = path.join(TMP_BASE, `smoke-${stamp}`);
 
@@ -88,8 +88,8 @@ finally { Module._load = origLoad; }
   // 等 app.whenReady().then(...) 完成（load 为同步执行）
   await new Promise(r => setTimeout(r, 600));
 
-  // 旧契约 55 通道 + 8 新增（images:list / images:show-in-folder / gen:save-history / image:base64 / gen:quote / gen:export-zip / gen:convert-index / gen:copy-image）
-  check('注册 IPC 通道 = 63（55 基线 + 8 新增）', () => assert.equal(handlers.size, 63));
+  // 旧契约 55 通道 + 9 新增（images:list / images:show-in-folder / gen:save-history / image:base64 / gen:quote / gen:export-zip / gen:convert-index / gen:copy-image / gen:show-in-folder）
+  check('注册 IPC 通道 = 64（55 基线 + 9 新增）', () => assert.equal(handlers.size, 64));
   check('store:root 指向副本目录', () => {
     const root = handlers.get('store:root')();
     assert.equal(path.resolve(root), path.resolve(COPY_DIR));

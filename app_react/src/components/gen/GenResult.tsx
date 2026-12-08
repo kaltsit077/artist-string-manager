@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { ContextMenu, Modal, type MenuItem } from './ui/Modal';
-import { VersionLine } from './gen/VersionLine';
-import { BranchMap } from './gen/BranchMap';
-import { VersionCompare } from './gen/VersionCompare';
+import { Star } from 'lucide-react';
+import { ContextMenu, Modal, type MenuItem } from '../ui/Modal';
+import { VersionLine } from './VersionLine';
+import { BranchMap } from './BranchMap';
+import { VersionCompare } from './VersionCompare';
 
 const UNGROUPED = '未分组';
 const groupOf = (record: any) => String(record?.group || '').trim() || UNGROUPED;
@@ -22,7 +23,9 @@ export function GenResult(props: {
   trash: any[];
   onRestore: (id: string) => void;
   onOpenFolder: () => void;
-  onBackfill: (record: any) => void;
+  /** 在资源管理器里选中某张生成图 */
+  onShowInFolder: (file: string) => void;
+  onBackfill: (record: any, imageIndex?: number) => void;
   onMove: (id: string, group: string) => void;
   onCreateGroup: (name: string) => void;
   onRenameGroup: (from: string, to: string) => void;
@@ -38,7 +41,7 @@ export function GenResult(props: {
   /** 当前接续点，卡片上打标记 */
   lineageParentId?: string;
 }) {
-  const { result, history, genGroups, favorites, onDelete, onTrash, trash, onRestore, onOpenFolder, onBackfill, onMove,
+  const { result, history, genGroups, favorites, onDelete, onTrash, trash, onRestore, onOpenFolder, onShowInFolder, onBackfill, onMove,
     onCreateGroup, onRenameGroup, onDeleteGroup, onUseAsReference, onToggleFavorite, onExportZip,
     onConvertIndex, onShowRecord, onCopyImage, onContinue, lineageParentId } = props;
   const images = Array.isArray(result?.images) ? result.images : [];
@@ -93,12 +96,13 @@ export function GenResult(props: {
 
   const menuItems: MenuItem[] = menu ? [
     { key: 'copy', label: '复制图片' },
-    { key: 'fav', label: favorites.includes(String(menu.rec.id)) ? '取消收藏' : '收藏图片' },
-    { key: 'load', label: '加载参数' },
+    { key: 'load', label: '对照并回填' },
     { key: 'continue', label: '以此版继续' },
     { key: 'sep', label: '', separator: true },
     { key: 'ref', label: '设为参考图' },
-    { key: 'delete', label: '删除记录', danger: true }
+    { key: 'folder', label: '打开所在文件夹', disabled: !menu.rec.images?.[menu.index]?.file },
+    { key: 'sep2', label: '', separator: true },
+    { key: 'delete', label: '移入回收站', danger: true }
   ] : [];
 
   const onMenuPick = (key: string) => {
@@ -107,10 +111,10 @@ export function GenResult(props: {
     if (!ctx) return;
     const { rec, index } = ctx;
     if (key === 'copy') { const rel = rec.images?.[index]?.file; if (rel) onCopyImage(rel); }
-    else if (key === 'fav') onToggleFavorite(String(rec.id));
-    else if (key === 'load') onBackfill(rec);
-    else if (key === 'continue') onContinue(rec);
+    else if (key === 'load') onBackfill(rec, index);
+    else if (key === 'continue') onContinue({ ...rec, params: { ...rec.params, seed: rec.params?.seeds?.[index] ?? rec.params?.seed } });
     else if (key === 'ref') { const img = rec.images?.[index] || rec.images?.[0]; if (img?.file) onUseAsReference(img.file); }
+    else if (key === 'folder') { const rel = rec.images?.[index]?.file; if (rel) onShowInFolder(rel); }
     else if (key === 'delete') onTrash(rec.id);
   };
 
@@ -213,8 +217,15 @@ export function GenResult(props: {
                 {img?.url
                   ? <img src={img.url} alt={id} loading="lazy" />
                   : <span className="no-thumb">无图</span>}
-                {fav && <span className="history-card-star" title="已收藏">★</span>}
                 {multi && <span className="history-card-multi">{index + 1}/{(rec.images?.length || 0)}</span>}
+              </button>
+              {/* 星标直接收藏：点图进预览、点星收藏，两件事都在卡片上完成。 */}
+              <button type="button" className={`history-card-fav${fav ? ' is-on' : ''}`}
+                aria-label={fav ? '取消收藏' : '收藏图片'}
+                aria-pressed={fav}
+                title={fav ? '取消收藏' : '收藏图片'}
+                onClick={event => { event.stopPropagation(); onToggleFavorite(id); }}>
+                <Star size={13} fill={fav ? 'currentColor' : 'none'} strokeWidth={1.9}/>
               </button>
               <div className="history-card-foot">
                 <span className="history-card-model" title={rec.model || ''}>

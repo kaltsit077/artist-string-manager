@@ -12,12 +12,12 @@ const clampNum = (value: any, min: number, max: number, fallback: number): numbe
 };
 
 // 官方前端估算公式（与参考项目 anlas.ts 同系数），无订阅优惠与账号余额信息。
-export function estimateAnlas(options: any = {}): { amount: number; perImage: number; count: number; details: string[] } {
+export function estimateAnlas(options: any = {}): { amount: number; perImage: number; count: number; details: string[]; balance: number | null; remaining: number | null } {
   const width = clampInt(options.width, 64, 2048, 1024);
   const height = clampInt(options.height, 64, 2048, 1024);
   const pixels = Math.max(width * height, 65536);
   const medium = options.effort === 'medium';
-  const steps = clampInt(options.steps, 1, 50, medium ? 14 : 28);
+  const steps = clampInt(options.steps, 1, 50, 14);
   const count = clampInt(options.count, 1, 100, 1);
   const v5 = String(options.model || '').includes('-5-');
   const strength = options.action === 'generate' ? 1 : clampNum(options.strength ?? 1, 0, 1, 1);
@@ -29,13 +29,22 @@ export function estimateAnlas(options: any = {}): { amount: number; perImage: nu
   const precise = Array.isArray(options.preciseReferences) ? options.preciseReferences.length : 0;
   const vibeCost = vibe > 0 ? 2 * vibe + 2 * Math.max(0, vibe - 4) * count : 0;
   const preciseCost = precise > 0 ? 5 * precise * count : 0;
+  let perImageCost = perImage;
+  const subscription = options.subscription && typeof options.subscription === 'object' ? options.subscription : {};
+  const opusFree = subscription.active === true && /opus/i.test(String(subscription.tier || ''))
+    && options.action !== 'img2img' && count === 1 && width <= 1024 && height <= 1024
+    && pixels <= 1048576 && steps <= 28;
+  if (opusFree) perImageCost = 0;
   const details = [
     `${width}×${height} · ${steps} 步 · ${count} 张`,
-    `单张 ${perImage} Anlas${v5 ? '（V5 ×1.5）' : ''}`
+    opusFree ? 'Opus 订阅条件符合：本次基础生成预计免费' : `单张 ${perImage} Anlas${v5 ? '（V5 ×1.5）' : ''}`
   ];
   if (vibeCost) details.push(`氛围迁移 ${vibeCost} Anlas（编码 2/张，超过 4 张按张计费）`);
   if (preciseCost) details.push(`精准参考 ${preciseCost} Anlas（5/张/图）`);
-  return { amount: Math.ceil(perImage * count + vibeCost + preciseCost), perImage, count, details };
+  if (opusFree && (vibeCost || preciseCost)) details.push('参考图附加费用仍计入预估');
+  const amount = Math.ceil(perImageCost * count + vibeCost + preciseCost);
+  const balance = subscription.anlas == null || !Number.isFinite(Number(subscription.anlas)) ? null : Number(subscription.anlas);
+  return { amount, perImage: perImageCost, count, details, balance, remaining: balance == null ? null : Math.max(0, balance - amount) };
 }
 
 // 批量种子：固定模式全部相同；随机模式每张给不同种子，避免只用同一个 seed。
@@ -97,13 +106,24 @@ function applyVibe(payload: any, refs: any[]): void {
 function applyCharacters(payload: any, captions: any[]): void {
   const clean = (captions || [])
     .filter(item => item && item.enabled !== false && String(item.prompt || '').trim())
-    .map(item => ({
-      enabled: true,
-      prompt: String(item.prompt).trim(),
-      negativePrompt: String(item.negativePrompt || '').trim()
-    }));
-  if (!clean.length || !payload.parameters?.v4_prompt?.caption) return;
-  payload.parameters.v4_prompt.caption.char_captions = clean;
+    .map(item => ({ positive: String(item.prompt || '').trim(), negative: String(item.negativePrompt || '').trim() }))
+    .filter(item => item.positive);
+  if (!clean.length) return;
+  if (!payload.parameters?.v4_prompt?.caption) {
+    throw new Error('NAI 角色提示词仅支持 V4、V4.5 和 V5 模型，请切换到兼容模型后再生成。');
+  }
+  const model = String(payload.model || '');
+  const isV5 = /^nai-diffusion-5-/.test(model);
+  const maxCharacters = isV5 ? 22 : 6;
+  if (clean.length > maxCharacters) {
+    throw new Error(`${isV5 ? 'V5' : 'V4/V4.5'} 最多支持 ${maxCharacters} 个启用角色，当前有 ${clean.length} 个。`);
+  }
+  // NAI 的外部角色 caption 接口需要有效的中心坐标；AI 自动排布仍由 use_coords=false 控制。
+  const caption = (text: string) => ({ char_caption: text, centers: [{ x: 0.5, y: 0.5 }] });
+  payload.parameters.v4_prompt.caption.char_captions = clean.map(item => caption(item.positive));
+  if (payload.parameters?.v4_negative_prompt?.caption) {
+    payload.parameters.v4_negative_prompt.caption.char_captions = clean.map(item => caption(item.negative));
+  }
 }
 
 // 在 buildPayload 产物上追加扩展字段。options 未携带扩展时原样返回，零副作用。

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getApi } from '../lib/api';
-import { tempComboText } from '../lib/domain';
-import type { DictItem, DictStatus } from '../types';
-import { Modal } from './ui/Modal';
+import { getApi } from '../../lib/api';
+import { tempComboText } from '../../lib/domain';
+import type { DictItem, DictStatus } from '../../types';
+import { Modal } from '../ui/Modal';
 
 let autoTried = false;
 

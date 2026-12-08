@@ -5,22 +5,30 @@
 .history-rename input { max-width: 200px; }
 
 .shot.as-button { padding: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--panel-2); cursor: zoom-in; }
-.viewer-mask { position: fixed; inset: 0; background: rgba(42,38,32,.5); z-index: 95; display: grid; place-items: center; }
+.viewer-mask { position: fixed; inset: 0; padding: 2vh 2vw; background: rgba(42,38,32,.5); z-index: 95; display: grid; place-items: center; }
+/* 放大要铺满整个窗口：面板占满视口，图片按可用空间等比放大，不再固定在 58vh。 */
 .viewer-panel {
+  position: relative;
   background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
-  box-shadow: 0 24px 60px rgba(42,38,32,.24); width: min(920px, 94vw); max-height: 92vh;
+  box-shadow: 0 24px 60px rgba(42,38,32,.24); width: min(1600px, 96vw); height: 92vh;
   display: flex; flex-direction: column; overflow: hidden;
 }
 .viewer-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--border); }
-.viewer-image { position: relative; display: grid; place-items: center; background: var(--panel-2); min-height: 320px; }
-.viewer-image img { max-width: 100%; max-height: 58vh; object-fit: contain; }
+.viewer-head.is-draggable { cursor: grab; user-select: none; }
+.viewer-head.is-draggable:active { cursor: grabbing; }
+.viewer-image { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; background: var(--panel-2); }
+/* 用绝对定位铺满剩余区域，object-fit 负责等比缩放：既不超框裁切，也不缩回一个小图。 */
+.viewer-image img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .viewer-nav {
   position: absolute; top: 50%; transform: translateY(-50%); left: 10px;
   width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border);
-  background: var(--panel); font-size: 18px; opacity: .9;
+  background: var(--panel); display: grid; place-items: center; opacity: .9;
 }
 .viewer-nav.right { left: auto; right: 10px; }
 .viewer-nav:disabled { opacity: .25; }
+/* 关联图放大：两图各占一半，方向键仍只翻左图。 */
+.viewer-panel.is-linked .viewer-image { display: flex; gap: var(--gap-2); padding: var(--gap-2); }
+.viewer-panel.is-linked .viewer-image img { position: relative; inset: auto; flex: 1 1 0; width: 50%; height: 100%; object-fit: contain; }
 
 /* ===== img2img 参考图 / 读图回填 ===== */
 .ref-dropzone {
@@ -46,3 +54,7 @@
 .trash-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .trash-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .trash-main small { color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gen-cost-indicator{flex:0 0 auto;padding:6px 9px;border:1px solid var(--border);border-radius:var(--r-sm);color:var(--text-2);font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums}@media(max-width:760px){.gen-cost-indicator{font-size:10px;padding:4px 6px}}
+.character-prompts{display:flex;flex-direction:column;gap:7px;padding-bottom:9px;border-bottom:1px solid var(--border)}.character-prompts>header{display:flex;align-items:center;justify-content:space-between;gap:8px}.character-prompt-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.character-prompt-card{min-width:0;padding:8px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface-2);display:flex;flex-direction:column;gap:6px}.character-prompt-title{display:flex;align-items:center;gap:5px}.character-prompt-title>input{flex:1;min-width:0;width:0}.character-prompt-title label{display:flex;align-items:center;gap:4px;white-space:nowrap;font-size:10px}.character-prompt-card>label{display:grid;gap:3px;min-width:0;font-size:10.5px;color:var(--text-2)}.character-prompt-card textarea{width:100%;min-width:0;resize:vertical;border:1px solid var(--border);border-radius:var(--r-sm);padding:5px;background:var(--surface);color:var(--text);font:11px/1.45 var(--font-mono)}@media(max-width:760px){.character-prompt-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:480px){.character-prompt-grid{grid-template-columns:minmax(0,1fr)}}
+.character-prompt-actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.character-prompt-hint{margin:0;color:var(--muted);font-size:10px}.character-prompt-hint.is-warning{color:var(--warning,var(--accent))}

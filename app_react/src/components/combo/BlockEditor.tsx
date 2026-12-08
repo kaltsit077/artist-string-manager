@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { getApi } from '../../lib/api';
 import { blockCount, blockText, entryBlocks, groupLabel, type Block } from '../../lib/domain';
 import type { Groups } from '../../types';
-import { DictPanel } from '../DictPanel';
+import { DictPanel } from '../dict/DictPanel';
 import { Modal } from '../ui/Modal';
 
 // 整串块视图：按分类分块，词条可在块间拖动、整块缩放权重，并与文本模式互转。

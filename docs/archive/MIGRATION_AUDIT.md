@@ -16,7 +16,7 @@
 | 最大风险 | `main.cjs`（1004 行，含 `migrateSchema()`）TS 化时行为漂移，可能损坏 692 条词条与图片 |
 | 首要动作 | 先建立行为基准与备份/回滚，再动代码；纯模块先转、main 最后转 |
 | 首版功能 | 三个手动输入框（画师串/质量词/场景内容）+ 两种输出模式 + NAI 基础参数 |
-| 去重审计 | 已完成，见 `docs/DEDUP_AUDIT.md`：代码重复 6 组（TS 迁移后处理）；数据重复极少（仅 1 条同名异属性 + 6 个孤立图片目录待确认），全程只读未删改 |
+| 去重审计 | 已完成，见 `DEDUP_AUDIT.md`：代码重复 6 组（TS 迁移后处理）；数据重复极少（仅 1 条同名异属性 + 6 个孤立图片目录待确认），全程只读未删改 |
 
 ---
 
@@ -213,7 +213,7 @@ text, weight, display_name, note, link, folder, preview_file, labels, uses, favo
 14. **不过度抽象**：只为真实重复（≥2 处相同逻辑）建模块；语义不同但形似的代码（如 `weight` vs `cleanWeight`）先显式定义行为再决定是否统一
 
 **数据去重约束（最后执行，全程可回滚）**
-15. 数据去重**先报告、后执行**：依据 `docs/DEDUP_AUDIT.md`，任何删除/合并须有用户逐项确认
+15. 数据去重**先报告、后执行**：依据 `DEDUP_AUDIT.md`，任何删除/合并须有用户逐项确认
 16. 区分完全重复 / 同名异属性 / 跨分类重复三类，合并规则必须显式写明
 17. 删除前检查 `parent`/`section`/`folder`/组合历史等关联引用，防止悬空
 18. 执行前自动备份到 `data/.dedup-backups/<timestamp>/`，提供完整回滚；写入走原子操作
@@ -255,7 +255,7 @@ text, weight, display_name, note, link, folder, preview_file, labels, uses, favo
 - [x] 确认 `writeJsonFile()` 原子写入（tmp → rename）在 TS 迁移中原样保留
 - [x] 确认 `migrateSchema()` 有独立对照测试 → 阶段 4 完成：新旧源码 17/17 一致（含真实 21 分组样本，只读内存执行）
 - [x] 确认本机 Electron 旧进程已退出（2026-11-30 13:43 实测无 electron.exe）
-- [x] 已阅读 `docs/DEDUP_AUDIT.md`，确认代码去重在阶段 7、数据去重在阶段 9 执行
+- [x] 已阅读 `DEDUP_AUDIT.md`，确认代码去重在阶段 7、数据去重在阶段 9 执行
 - [ ] 确认 D1（`subsurface_scattering` 跨分类同名）与 6 个孤立图片目录的处置意见（**可推迟到阶段 9**，不阻塞开工）
 
 > 阶段 1 基准建立已完成（除 `migrateSchema()` 对照测试属阶段 4、D1 处置可推迟）。
@@ -316,7 +316,7 @@ text, weight, display_name, note, link, folder, preview_file, labels, uses, favo
 - CSS：313 条规则 / 21 组完全相同声明 → 283 条 / 2 组（保留 `flex:1` 与等宽字体两处语义差异），产物 CSS 25.63KB → 24.4KB
 - 明确边界：跨进程（渲染层 ESM / 主进程 CJS）各自保留一份文本 key 与权重 clamp，理由是共享会改变 `rootDir` 与产物路径，风险大于收益；小窗原生脚本继续独立
 - 验证：117/117、55/55、17/17、14/14 全绿；GUI 冒烟扩到 **22/22**（新增词库/生图布局尺寸守卫）；真实 `data/` 哈希不变；去重前后五个页签截图逐字节一致
-- 报告：`docs/PHASE7_DEDUP_REPORT.md`
+- 报告：`PHASE7_DEDUP_REPORT.md`
 - 遗留发现（未改）：`loadGenSettings()` 在「文件存在但 model 为空」时回退 4-5-full、文件缺失时回退 5-full，属历史不一致，留阶段 8 决策
 
 > 阶段 7 完成。下一步阶段 8（全量回归 + 新旧对照），随后阶段 9（数据去重）。

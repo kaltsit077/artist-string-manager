@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  CANVAS_MODULES, PRESET_LABEL, addModule, bringToFront, buildPreset, clampRect, getModuleMin, normalizeCanvas,
+  CANVAS_FOLD_H, CANVAS_MAX_ZOOM, CANVAS_MIN_ZOOM, CANVAS_MODULES, PRESET_LABEL, addModule, bringToFront, buildPreset,
+  clampWorldPos, clampWorldRect, fitViewToContent, getModuleMin, normalizeCanvas,
   removeWindow, type CanvasLayout, type CanvasModuleId, type CanvasPreset, type CanvasRect, type CanvasWindow
 } from '../../lib/canvas-layout';
-import { ChevronDown, ChevronUp, Minus, Maximize2, Minimize2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Minus, Maximize2, Minimize2, X, ZoomIn, ZoomOut } from 'lucide-react';
 
 const SNAP = 7, GRID = 8;
 
@@ -20,12 +21,10 @@ const ICONS: Record<string, string> = {
   style: 'M4 16l4-1 8-8-3-3-8 8zM12 5l3 3',
   prompts: 'M3 4h14v12H3zM6 8h8M6 11h8M6 14h5',
   reference: 'M3 4h14v12H3zM7 9a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4M4 14l4-4 3 3 3-3 2 2',
-  resolution: 'M3 4h14v12H3zM7 4v12M3 8h14M11 12h3v3',
-  seed: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14M7 8h.01M13 8h.01M7 12h.01M13 12h.01M10 10h.01',
   advanced: 'M3 6h14M3 10h14M3 14h14M6 6v-2M12 10v-2M8 14v-2',
   batch: 'M3 4h6v6H3zM11 4h6v6h-6zM3 12h6v6H3zM11 12h6v6h-6z',
   img2img: 'M3 4h9v9H3zM9 12h8v5H9zM5 9l2-2 2 2M12 15l2-2 2 2',
-  gallery: 'M3 4h14v12H3zM6 8a1 1 0 1 0 2 0 1 1 0 0 0-2 0M4 15l4-4 3 3 2-2 3 3',
+  preview: 'M3 4h14v12H3zM6 8a1 1 0 1 0 2 0 1 1 0 0 0-2 0M4 15l4-4 3 3 2-2 3 3',
   output: 'M5 4h10v12H5zM7.5 8h5M7.5 11h5M7.5 14h3',
   history: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14M10 6v4l3 2',
   library: 'M4 4h4v12H4zM9 4h4v12H9zM14.5 4.5l2 .6-2.7 10.9-2-.6',
@@ -33,9 +32,9 @@ const ICONS: Record<string, string> = {
 };
 const KINDS: Record<string, string> = {
   account: '#335943', model: '#3c5a78', style: '#6e5a82', prompts: '#b23b2e',
-  reference: '#6e5a82', resolution: '#3c5a78', seed: '#4e6e63', advanced: '#6e5a82',
+  reference: '#6e5a82', advanced: '#6e5a82',
   batch: '#9a8438', img2img: '#4e6e63',
-  gallery: '#4e6e63', preview: '#3c5a78', history: '#9a8438', library: '#6e5a82', dict: '#4e6e63'
+  preview: '#3c5a78', history: '#9a8438', library: '#6e5a82', dict: '#4e6e63'
 };
 
 function icon(id: string) {
@@ -49,12 +48,21 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
   const [dragging, setDragging] = useState<string | null>(null);
   const [resizing, setResizing] = useState<string | null>(null);
   const [panning, setPanning] = useState(false);
+  // 坞和工具条是看图辅助区，折起后把空间还给画布；状态只影响当前会话，不写进布局数据。
+  const [dockFold, setDockFold] = useState(false);
+  const [toolbarFold, setToolbarFold] = useState(false);
   const spaceDown = useRef(false);
 
   const bounds = useCallback((): Bounds => {
     const el = canvasRef.current;
     return { w: (el?.clientWidth || 900) / layout.zoom, h: (el?.clientHeight || 600) / layout.zoom };
   }, [layout.zoom]);
+
+  /** 视口在 world 坐标里的矩形：最大化、「适应」和平移都以它为基准。 */
+  const viewRect = useCallback((): CanvasRect => {
+    const b = bounds();
+    return { x: -layout.panX / layout.zoom, y: -layout.panY / layout.zoom, w: b.w, h: b.h };
+  }, [bounds, layout.panX, layout.panY, layout.zoom]);
 
   const worldPoint = useCallback((clientX: number, clientY: number) => {
     const rect = canvasRef.current?.getBoundingClientRect();
@@ -68,6 +76,28 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
     onLayoutChange({ ...layout, windows: layout.windows.map(w => w.id === id ? { ...w, ...patch } : w) });
   }, [layout, onLayoutChange]);
 
+  /** 点击模块坞 / 拖放：新窗口落在当前视口内，视图平移到别处时也不会加在看不见的位置。 */
+  const openModule = (module: CanvasModuleId, at?: { x: number; y: number }) => {
+    // 该模块已有窗口、但被最小化时，点模块坞就把这个窗口叫回来。
+    // 最小化的窗口不渲染，否则点了模块坞会一点反应都没有。
+    const hidden = layout.windows.find(w => w.module === module);
+    if (hidden) {
+      if (!hidden.min) return;
+      const pos = at ? clampWorldPos({ ...hidden, x: at.x - hidden.w / 2, y: at.y - 40 }) : { x: hidden.x, y: hidden.y };
+      const front = bringToFront(layout, hidden.id);
+      onLayoutChange({ ...front, windows: front.windows.map(w => w.id === hidden.id ? { ...w, x: pos.x, y: pos.y, min: false } : w) });
+      return;
+    }
+    const view = viewRect();
+    const next = addModule(layout, module, bounds(), { x: view.x, y: view.y });
+    if (next === layout) return;
+    const added = next.windows[next.windows.length - 1];
+    const pos = at
+      ? clampWorldPos({ ...added, x: at.x - added.w / 2, y: at.y - 40 })
+      : { x: added.x, y: added.y };
+    onLayoutChange({ ...next, windows: next.windows.map(w => w.id === added.id ? { ...w, x: pos.x, y: pos.y, min: false } : w) });
+  };
+
   const nearest = (value: number, list: number[]) => {
     let best: number | null = null, distance = SNAP;
     for (const target of list) {
@@ -78,13 +108,13 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
   };
 
   const snapTargets = useCallback((excludeId: string) => {
-    const b = bounds();
+    const v = viewRect();
     const others = layout.windows.filter(w => w.id !== excludeId && !w.min && !w.max);
     return {
-      xs: [0, b.w / 2, b.w].concat(others.flatMap(w => [w.x, w.x + w.w / 2, w.x + w.w])),
-      ys: [0, b.h / 2, b.h].concat(others.flatMap(w => [w.y, w.y + w.h / 2, w.y + w.h]))
+      xs: [v.x, v.x + v.w / 2, v.x + v.w].concat(others.flatMap(w => [w.x, w.x + w.w / 2, w.x + w.w])),
+      ys: [v.y, v.y + v.h / 2, v.y + v.h].concat(others.flatMap(w => [w.y, w.y + w.h / 2, w.y + w.h]))
     };
-  }, [bounds, layout.windows]);
+  }, [viewRect, layout.windows]);
 
   const applySnap = (win: CanvasWindow, rect: CanvasRect) => {
     let { x, y, w, h } = rect;
@@ -112,8 +142,11 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
     return { x, y, w, h };
   };
 
-  const startDrag = (event: React.PointerEvent, win: CanvasWindow) => {
-    if (win.max || spaceDown.current || (event.target as HTMLElement).closest('button')) return;
+  const startDrag = (event: React.PointerEvent, win: CanvasWindow, fromHeader = false) => {
+    const target = event.target as HTMLElement;
+    if (win.max || spaceDown.current || target.closest('button')) return;
+    // 从窗口外框/内容空白处拖动时，不抢输入框、图片、链接和缩放把手的交互。
+    if (!fromHeader && target.closest('input, textarea, select, a, img, canvas, label, [contenteditable], .cw-rs')) return;
     event.preventDefault();
     onLayoutChange(bringToFront(layout, win.id));
     const origin = worldPoint(event.clientX, event.clientY);
@@ -122,7 +155,7 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
     const move = (ev: PointerEvent) => {
       const p = worldPoint(ev.clientX, ev.clientY);
       const rect = applySnap(win, { ...start, x: start.x + p.x - origin.x, y: start.y + p.y - origin.y, w: win.w, h: win.h });
-      const fitted = clampRect(rect, bounds());
+      const fitted = clampWorldPos(rect);
       onLayoutChange({
         ...bringToFront(layout, win.id),
         windows: layout.windows.map(w => w.id === win.id ? { ...w, x: fitted.x, y: fitted.y } : w)
@@ -155,7 +188,7 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
       if (dir.includes('n')) { y = s.y + dy; h = s.h - dy; }
       if (w < min.w) { if (dir.includes('w')) x = s.x + s.w - min.w; w = min.w; }
       if (h < min.h) { if (dir.includes('n')) y = s.y + s.h - min.h; h = min.h; }
-      const fitted = clampRect(applySnap(win, { x, y, w, h }), bounds(), win.module);
+      const fitted = clampWorldRect(applySnap(win, { x, y, w, h }), bounds(), win.module);
       onLayoutChange({
         ...bringToFront(layout, win.id),
         windows: layout.windows.map(item => item.id === win.id ? { ...item, ...fitted } : item)
@@ -180,7 +213,7 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
     else if (event.key.toLowerCase() === 'm') { patchWindow(win.id, { min: true }); return; }
     else return;
     event.preventDefault();
-    const fitted = clampRect({ ...win, x: win.x + dx, y: win.y + dy }, bounds(), win.module);
+    const fitted = clampWorldPos({ ...win, x: win.x + dx, y: win.y + dy });
     patchWindow(win.id, fitted);
   };
 
@@ -189,16 +222,18 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
     if (action === 'min') { patchWindow(win.id, { min: true }); return; }
     if (action === 'fold') {
       if (win.fold) patchWindow(win.id, { fold: false, h: win.expandedH || win.h });
-      else patchWindow(win.id, { fold: true, expandedH: win.h, h: 37 });
+      else patchWindow(win.id, { fold: true, expandedH: win.h, h: CANVAS_FOLD_H });
       return;
     }
     if (action === 'max') {
       if (win.max) patchWindow(win.id, { ...(win.prev || { x: 8, y: 8, w: 600, h: 400 }), max: false, prev: null });
       else {
-        const b = bounds();
+        const v = viewRect(), min = getModuleMin(win.module);
         patchWindow(win.id, {
           prev: { x: win.x, y: win.y, w: win.w, h: win.h },
-          ...clampRect({ x: 8, y: 8, w: b.w - 16, h: b.h - 16 }, b, win.module), max: true
+          x: Math.round(v.x + 8), y: Math.round(v.y + 8),
+          w: Math.max(min.w, Math.round(v.w - 16)), h: Math.max(min.h, Math.round(v.h - 16)),
+          max: true
         });
       }
       return;
@@ -207,7 +242,7 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
 
   // 画布平移与缩放
   const setZoom = useCallback((next: number, clientX?: number, clientY?: number) => {
-    const z = Math.max(0.5, Math.min(1.6, next));
+    const z = Math.max(CANVAS_MIN_ZOOM, Math.min(CANVAS_MAX_ZOOM, next));
     const rect = canvasRef.current?.getBoundingClientRect();
     const px = (clientX ?? (rect?.left || 0) + (rect?.width || 0) / 2) - (rect?.left || 0);
     const py = (clientY ?? (rect?.top || 0) + (rect?.height || 0) / 2) - (rect?.top || 0);
@@ -247,7 +282,16 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
   };
 
   const applyPreset = (preset: CanvasPreset) => {
-    onLayoutChange({ ...layout, preset, windows: buildPreset(preset, bounds()) });
+    const el = canvasRef.current;
+    // 预设按 100% 的视口排布，同时把视图复位，避免平移后切换预设落在看不见的位置。
+    const view = { w: el?.clientWidth || 900, h: el?.clientHeight || 600 };
+    onLayoutChange({ ...layout, preset, windows: buildPreset(preset, view), zoom: 1, panX: 0, panY: 0 });
+  };
+
+  const fitToContent = () => {
+    const el = canvasRef.current;
+    const view = { w: el?.clientWidth || 900, h: el?.clientHeight || 600 };
+    onLayoutChange({ ...layout, ...fitViewToContent(layout.windows.filter(w => !w.min), view) });
   };
 
   const topZ = layout.windows.reduce((a, w) => Math.max(a, w.z), 0);
@@ -256,39 +300,57 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
 
   return (
     <div className="cw">
-      <div className="cw-toolbar">
-        <button type="button" className="mini" aria-pressed={layout.snap}
-          onClick={() => onLayoutChange({ ...layout, snap: !layout.snap })}>
-          对齐 {layout.snap ? '开' : '关'}
+      <div className={`cw-toolbar${toolbarFold ? ' is-folded' : ''}`}>
+        <button type="button" className="mini cw-fold-btn" aria-label={toolbarFold ? '展开画布工具条' : '折叠画布工具条'}
+          title={toolbarFold ? '展开工具条' : '折叠工具条'}
+          onClick={() => setToolbarFold(value => !value)}>
+          {toolbarFold ? <ChevronDown size={14} /> : <ChevronUp size={14} />}<span>工具条</span>
         </button>
-        <button type="button" className="mini" aria-pressed={layout.grid}
-          onClick={() => onLayoutChange({ ...layout, grid: !layout.grid })}>
-          网格 {layout.grid ? '开' : '关'}
-        </button>
-        <span className="cw-sep" />
-        <span className="muted small-text">画布</span>
-        <button type="button" className="mini" onClick={() => setZoom(layout.zoom / 1.15)} aria-label="缩小画布"><ZoomOut size={14} /></button>
-        <span className="cw-zoom">{zoomLabel}</span>
-        <button type="button" className="mini" onClick={() => setZoom(layout.zoom * 1.15)} aria-label="放大画布"><ZoomIn size={14} /></button>
-        <button type="button" className="mini" onClick={() => onLayoutChange({ ...layout, zoom: 1, panX: 0, panY: 0 })}>适应</button>
-        <span className="cw-sep" />
-        <select value={layout.preset} aria-label="布局预设" onChange={e => applyPreset(e.target.value as CanvasPreset)}>
-          {(Object.keys(PRESET_LABEL) as CanvasPreset[]).map(k => <option key={k} value={k}>{PRESET_LABEL[k]}</option>)}
-        </select>
+        {!toolbarFold && <>
+          <button type="button" className="mini" aria-pressed={layout.snap}
+            onClick={() => onLayoutChange({ ...layout, snap: !layout.snap })}>
+            对齐 {layout.snap ? '开' : '关'}
+          </button>
+          <button type="button" className="mini" aria-pressed={layout.grid}
+            onClick={() => onLayoutChange({ ...layout, grid: !layout.grid })}>
+            网格 {layout.grid ? '开' : '关'}
+          </button>
+          <span className="cw-sep" />
+          <span className="muted small-text">画布</span>
+          <button type="button" className="mini" onClick={() => setZoom(layout.zoom / 1.15)} aria-label="缩小画布"><ZoomOut size={14} /></button>
+          <span className="cw-zoom">{zoomLabel}</span>
+          <button type="button" className="mini" onClick={() => setZoom(layout.zoom * 1.15)} aria-label="放大画布"><ZoomIn size={14} /></button>
+          <button type="button" className="mini" onClick={fitToContent} title="缩放到全部窗口">适应</button>
+          <span className="cw-sep" />
+          <select value={layout.preset} aria-label="布局预设" onChange={e => applyPreset(e.target.value as CanvasPreset)}>
+            {(Object.keys(PRESET_LABEL) as CanvasPreset[]).map(k => <option key={k} value={k}>{PRESET_LABEL[k]}</option>)}
+          </select>
+        </>}
       </div>
 
       <div className="cw-shell">
-        <aside className="cw-dock" aria-label="模块坞">
-          <div className="cw-dock-head"><strong>模块坞</strong><span>拖到画布<br />或点击添加</span></div>
-          {CANVAS_MODULES.map(meta => (
-            <button type="button" key={meta.id} className={`cw-chip${layout.windows.some(w => w.module === meta.id && !w.min) ? ' is-open' : ''}`}
-              draggable aria-pressed={layout.windows.some(w => w.module === meta.id && !w.min)}
-              title={meta.hint}
-              onClick={() => onLayoutChange(addModule(layout, meta.id, bounds()))}
-              onDragStart={e => { e.dataTransfer.setData('text/plain', meta.id); e.dataTransfer.effectAllowed = 'copy'; }}>
-              {icon(meta.id)}<span>{meta.title}</span>
+        <aside className={`cw-dock${dockFold ? ' is-folded' : ''}`} aria-label="模块坞">
+          {dockFold ? (
+            <button type="button" className="cw-dock-toggle" aria-label="展开模块坞" title="展开模块坞"
+              onClick={() => setDockFold(false)}>
+              <ChevronRight size={15} /><span>模块坞</span>
             </button>
-          ))}
+          ) : <>
+            <div className="cw-dock-head">
+              <strong>模块坞</strong><span>拖到画布<br />或点击添加</span>
+              <button type="button" className="cw-dock-toggle" aria-label="折叠模块坞" title="折叠模块坞"
+                onClick={() => setDockFold(true)}><ChevronLeft size={14} /></button>
+            </div>
+            {CANVAS_MODULES.map(meta => (
+              <button type="button" key={meta.id} className={`cw-chip${layout.windows.some(w => w.module === meta.id && !w.min) ? ' is-open' : ''}`}
+                draggable aria-pressed={layout.windows.some(w => w.module === meta.id && !w.min)}
+                title={meta.hint}
+                onClick={() => openModule(meta.id)}
+                onDragStart={e => { e.dataTransfer.setData('text/plain', meta.id); e.dataTransfer.effectAllowed = 'copy'; }}>
+                {icon(meta.id)}<span>{meta.title}</span>
+              </button>
+            ))}
+          </>}
         </aside>
 
         <div className="cw-main">
@@ -300,12 +362,7 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
               const id = e.dataTransfer.getData('text/plain') as CanvasModuleId;
               const meta = CANVAS_MODULES.find(m => m.id === id);
               if (!meta) return;
-              const p = worldPoint(e.clientX, e.clientY);
-              const next = addModule(layout, id, bounds());
-              if (next === layout) return;
-              const added = next.windows[next.windows.length - 1];
-              onLayoutChange({ ...next, windows: next.windows.map(w => w.id === added.id
-                ? { ...w, ...clampRect({ x: p.x - w.w / 2, y: p.y - 40, w: w.w, h: w.h }, bounds(), w.module) } : w) });
+              openModule(id, worldPoint(e.clientX, e.clientY));
             }}>
             <span className="cw-reg tl" /><span className="cw-reg tr" /><span className="cw-reg bl" /><span className="cw-reg br" />
             <div className="cw-world" style={{ transform: `translate(${layout.panX}px, ${layout.panY}px) scale(${layout.zoom})` }}>
@@ -317,10 +374,14 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
                     data-module={win.module}
                     className={`cw-window${win.z === topZ ? ' is-front' : ''}${win.fold ? ' is-collapsed' : ''}${win.w < 280 ? ' is-narrow' : ''}${win.h < 190 ? ' is-compact' : ''}${dragging === win.id ? ' is-dragging' : ''}`}
                     style={{ left: win.x, top: win.y, width: win.w, height: win.h, zIndex: win.z, ['--kind' as any]: KINDS[win.module], ['--cw-min-w' as any]: `${min.w}px`, ['--cw-min-h' as any]: `${min.h}px` }}
-                    onPointerDown={() => onLayoutChange(bringToFront(layout, win.id))}>
+                    onPointerDown={e => {
+                      onLayoutChange(bringToFront(layout, win.id));
+                      const target = e.target as HTMLElement;
+                      if (target === e.currentTarget || target.classList.contains('cw-win-body')) startDrag(e, win);
+                    }}>
                     <header className="cw-win-head" tabIndex={0}
                       aria-label={`${meta.title} 窗口，方向键移动，M 最小化`}
-                      onPointerDown={e => startDrag(e, win)}
+                      onPointerDown={e => startDrag(e, win, true)}
                       onKeyDown={e => onWindowKey(e, win)}>
                       <span className="cw-grip" aria-hidden="true" />
                       <span className="cw-win-title">{meta.title}</span>

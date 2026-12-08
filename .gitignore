@@ -62,7 +62,7 @@ Thumbs.db
 docs/screenshots/
 docs/screenshots.bak-before-cinnabar/
 
-# External reference checkout is not part of this project
-/_ref_check/
-_migration-backup/
-_migration-tmp/
+# 本地归档 / 临时工作区 / 安装包产物：只在本机保留，不入库
+/_archive/
+/.scratch/
+/release/

@@ -45,7 +45,7 @@ export function VersionLine(props: {
                 </div>
                 <span className="version-actions">
                   <button type="button" className="mini" onClick={event => { event.stopPropagation(); onContinue(rec); }}>继续</button>
-                  <button type="button" className="mini" onClick={event => { event.stopPropagation(); onBackfill(rec); }}>回填</button>
+                  <button type="button" className="mini" onClick={event => { event.stopPropagation(); onBackfill(rec); }}>对照回填</button>
                 </span>
               </article>
             );

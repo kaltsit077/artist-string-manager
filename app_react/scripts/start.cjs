@@ -70,7 +70,7 @@ function findElectron() {
 
 // ---------- 2. 构建产物是否过期 ----------
 
-const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-electron', '_migration-tmp', '.dev-data', '.git']);
+const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-electron', '.scratch', '.dev-data', '.git']);
 
 function walkNewestMtime(target, newest = 0) {
   let stat;

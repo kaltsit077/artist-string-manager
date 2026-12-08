@@ -122,7 +122,7 @@ npm ci
 npm start
 ```
 
-等价于双击项目根目录的 `启动新版.bat` 或 `启动.bat`。启动器会在源码比产物新时自动重建；`npm run start:check` 可只校验运行环境。应用使用项目根目录 `data/`。
+等价于双击项目根目录的 `启动新版.bat`。启动器会在源码比产物新时自动重建；`npm run start:check` 可只校验运行环境。应用使用项目根目录 `data/`。
 
 首次安装 Electron 时需要下载 Electron 桌面运行时（`npm ci` 会自动下载；只有 npm 包、没有 `node_modules/electron/dist` 时启动器会直接报错）。
 
@@ -132,7 +132,7 @@ npm start
 
 应用沿用 `artist_group_tags.json`、`artist_combo_history.json`、`prompt_imports.json` 和 `images/<分组>/<条目>/` 格式。开发版与项目内打包版统一使用项目根目录的 `data/` 文件夹；该目录不进入安装包，换版本后仍读取同一份数据库。旧版目录中的数据不会自动作为另一套活动数据库。
 
-- 源码开发版（双击 `启动.bat` 或 `启动新版.bat`）使用项目根目录 `data/`，包括词库、图片、翻译设置、词典和生成记录。
+- 源码开发版（双击 `启动新版.bat`）使用项目根目录 `data/`，包括词库、图片、翻译设置、词典和生成记录。
 - 打包时排除 `data/`；只要从项目目录结构内启动 exe，就会继续读取项目根目录的这份数据。请勿删除 `data/` 后再启动，否则应用会创建新的空库。
 
 ## 生图（NovelAI）
@@ -163,12 +163,19 @@ npm start
 ## 目录结构
 
 ```text
-app_react/          Electron + React + TypeScript 桌面应用
-artist_manager/     旧 Python 版回退源码
-docs/               架构和维护说明
+app_react/          Electron + React + TypeScript 桌面应用（唯一实现）
+artist_manager/     旧 Python 版回退源码（只作存档）
+data/               本机数据：词库 JSON、词条配图、生图记录与设置（不入库）
+docs/               架构、分层、分组契约、设计规则；历史报告在 docs/archive/
+prototypes/         画布工作台原型
+_archive/           本地归档：旧版源码备份、参考仓库（不入库）
+release/            本机安装包与构建产物（不入库）
+.scratch/           冒烟与临时脚本工作区（不入库）
 .cursor/rules/      仓库级编码约定
 .github/workflows/  自动化检查
 ```
+
+文件该放哪、`data/` 里分组和图片怎么落盘，见 [`docs/REPO-STRUCTURE.md`](docs/REPO-STRUCTURE.md)。
 
 ## 检查
 

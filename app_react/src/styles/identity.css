@@ -383,7 +383,19 @@
 }
 .history-card-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .history-card-img .no-thumb { width: 100%; height: 100%; display: grid; place-items: center; color: var(--muted); font-size: 11px; }
-.history-card-star { position: absolute; top: 5px; right: 6px; color: #d8a531; font-size: 13px; text-shadow: 0 1px 2px rgba(0,0,0,.35); }
+/* 星标即收藏：未收藏淡显、悬停卡片浮出，已收藏金色常显；点它不触发预览。 */
+.history-card-fav {
+  position: absolute; top: 4px; right: 5px; z-index: 2;
+  display: grid; place-items: center; width: 22px; height: 22px; padding: 0;
+  border: 0; border-radius: 50%; background: transparent; color: #fff;
+  filter: drop-shadow(0 1px 2px rgba(0,0,0,.55));
+  opacity: .62; cursor: pointer;
+  transition: opacity .12s ease, background .12s ease, color .12s ease;
+}
+.history-card:hover .history-card-fav, .history-card-fav.is-on, .history-card-fav:focus-visible { opacity: 1; }
+.history-card-fav:hover { background: rgba(0,0,0,.4); }
+/* 已收藏换成金色实心，和未收藏的白星一眼能分开。 */
+.history-card-fav.is-on { color: #f2c245; }
 .history-card-multi {
   position: absolute; top: 5px; left: 6px; padding: 1px 5px; border-radius: 8px;
   background: rgba(0,0,0,.55); color: #fff; font-size: 10px; font-variant-numeric: tabular-nums;

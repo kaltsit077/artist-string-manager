@@ -38,7 +38,7 @@ delete env.ELECTRON_ENABLE_LOGGING;
 delete env.NODE_OPTIONS;
 
 // 独立 userData：应用正在使用时也能跑冒烟，不会因为单实例锁直接退出。
-const smokeUserData = path.join(PROJECT_DIR, '_migration-tmp', `smoke-userdata-${Date.now()}`);
+const smokeUserData = path.join(PROJECT_DIR, '.scratch', `smoke-userdata-${Date.now()}`);
 fs.mkdirSync(smokeUserData, { recursive: true });
 env.ARTIST_USER_DATA_DIR = smokeUserData;
 
@@ -53,7 +53,9 @@ const MUTABLE = [
   path.join(PROJECT_DIR, 'data', 'generate', 'settings.json')
 ];
 const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-const backupDir = path.join(PROJECT_DIR, '_migration-tmp', `smoke-restore-${stamp}`);
+// 还原备份必须放在不会被随手清理的位置（.scratch/ 会被 rm -rf 扫掉，曾因此丢掉真实布局），
+// 统一收进 data/.backups/ 与主进程 backupFile() 的备份同级。
+const backupDir = path.join(PROJECT_DIR, 'data', '.backups', `smoke-restore-${stamp}`);
 const saved = [];
 for (const file of MUTABLE) {
   if (!fs.existsSync(file)) continue;
@@ -68,10 +70,19 @@ try {
   const child = spawnSync(found.bin, args, { stdio: 'inherit', cwd: APP_DIR, env });
   status = child.status ?? 1;
 } finally {
+  const failed = [];
   for (const [file, copy] of saved) {
-    try { fs.copyFileSync(copy, file); } catch { /* 还原失败不掩盖冒烟结果 */ }
+    try { fs.copyFileSync(copy, file); } catch (e) { failed.push([file, e && e.message]); }
   }
-  try { fs.rmSync(backupDir, { recursive: true, force: true }); } catch { /* 临时目录清理失败可忽略 */ }
+  if (failed.length) {
+    // 还原失败必须喊出来，并且保留备份目录——否则用户数据就静默变成测试数据了。
+    console.error('\n[冒烟] 数据还原失败，真实数据可能已被测试改动：');
+    for (const [file, msg] of failed) console.error(`  - ${file}\n    ${msg}`);
+    console.error(`[冒烟] 备份保留在：${backupDir}\n`);
+  } else {
+    try { fs.rmSync(backupDir, { recursive: true, force: true }); } catch { /* 备份清理失败可忽略 */ }
+  }
   try { fs.rmSync(smokeUserData, { recursive: true, force: true }); } catch { /* 临时 userData 清理失败可忽略 */ }
+  if (failed.length) status = status || 2;
 }
 process.exit(status);

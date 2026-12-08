@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { catClass, flattenGroupRows, folderRows, formatTag, groupFullPath, groupLabel, matchesTag, MERGE_GROUP } from '../lib/domain';
-import { useThumb } from '../lib/thumbs';
-import type { Entry, Groups, Section, Tag } from '../types';
+import { catClass, flattenGroupRows, folderRows, formatTag, groupFullPath, groupLabel, matchesTag, MERGE_GROUP } from '../../lib/domain';
+import { useThumb } from '../../lib/thumbs';
+import type { Entry, Groups, Section, Tag } from '../../types';
 
 function PickerThumb({ entry }: { entry: Entry }) {
   const src = useThumb(entry.tag.folder, entry.tag.preview_file || '');

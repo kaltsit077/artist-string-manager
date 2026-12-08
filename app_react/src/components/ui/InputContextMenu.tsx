@@ -4,6 +4,12 @@ import { ContextMenu, type MenuItem } from './Modal';
 
 const TEXT_INPUTS = ['text', 'search', 'url', 'tel', 'email', 'password', 'number', ''];
 
+// 提示词框选中内容入库：由生图页注册处理器，输入框右键菜单只负责把选中的文字递过去。
+let selectionLibraryHandler: ((text: string) => void) | null = null;
+export function registerSelectionLibrary(handler: ((text: string) => void) | null) {
+  selectionLibraryHandler = handler;
+}
+
 // 输入框右键菜单：Electron 在 Windows 上没有应用菜单时，原生右键只剩「检查」，
 // 这里补一份「撤销/剪切/复制/粘贴/全选」，粘贴走主进程剪贴板，不依赖 execCommand。
 export function useInputContextMenu(onToast: (message: string) => void) {
@@ -39,14 +45,17 @@ export function useInputContextMenu(onToast: (message: string) => void) {
       const end = Number.isInteger(input.selectionEnd) ? input.selectionEnd! : value.length;
       const hasSelection = end > start;
       const readOnly = Boolean(input.readOnly || input.disabled);
+      const canSaveSelection = hasSelection && Boolean(selectionLibraryHandler)
+        && (el as HTMLElement).dataset.promptSelection === '1';
+      const selectedText = value.slice(start, end);
       const copyText = () => {
         const text = hasSelection ? value.slice(start, end) : value;
         api?.copy(text);
         onToast('已复制');
       };
 
+      // 撤销不进右键菜单（快捷键 Ctrl+Z 仍是浏览器原生行为，不受影响）。
       const actions: Record<string, () => void> = {
-        undo: () => { input.focus(); try { document.execCommand('undo'); } catch { /* 忽略 */ } },
         cut: () => {
           copyText();
           if (!readOnly) replaceRange(input, '', hasSelection ? start : 0, hasSelection ? end : value.length);
@@ -58,7 +67,8 @@ export function useInputContextMenu(onToast: (message: string) => void) {
             if (text) replaceRange(input, String(text), start, end);
           });
         },
-        selectAll: () => { input.focus(); input.select(); }
+        selectAll: () => { input.focus(); input.select(); },
+        saveSelection: () => selectionLibraryHandler?.(selectedText)
       };
 
       setState({
@@ -67,11 +77,14 @@ export function useInputContextMenu(onToast: (message: string) => void) {
         y: event.clientY,
         actions,
         items: [
-          { key: 'undo', label: '撤销' },
           { key: 'cut', label: '剪切', disabled: readOnly || !hasSelection },
           { key: 'copy', label: '复制' },
           { key: 'paste', label: '粘贴', disabled: readOnly },
-          { key: 'selectAll', label: '全选', disabled: !value }
+          { key: 'selectAll', label: '全选', disabled: !value },
+          ...(canSaveSelection
+            ? [{ key: 'sep', label: '', separator: true },
+              { key: 'saveSelection', label: '将选中内容添加到词库' }]
+            : [])
         ]
       });
     };

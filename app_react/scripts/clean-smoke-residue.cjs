@@ -7,6 +7,8 @@ const DATA = path.resolve(__dirname, '..', '..', 'data');
 const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
 const GROUPS = path.join(DATA, 'artist_group_tags.json');
 const SETTINGS = path.join(DATA, 'generate', 'settings.json');
+// 备份统一进 data/.backups/，和主进程的 backupFile() 保持同一条约定。
+const BACKUPS = path.join(DATA, '.backups');
 
 const writeAtomic = (file, value) => {
   const tmp = `${file}.tmp`;
@@ -14,7 +16,8 @@ const writeAtomic = (file, value) => {
   fs.renameSync(tmp, file);
 };
 
-fs.copyFileSync(GROUPS, `${GROUPS}.before-smoke-${stamp}.bak`);
+fs.mkdirSync(BACKUPS, { recursive: true });
+fs.copyFileSync(GROUPS, path.join(BACKUPS, `artist_group_tags.json.before-smoke-${stamp}.bak`));
 
 const groups = JSON.parse(fs.readFileSync(GROUPS, 'utf8'));
 let removedTags = 0;
@@ -30,11 +33,12 @@ for (const [name, group] of Object.entries(groups)) {
 }
 writeAtomic(GROUPS, groups);
 
+// workbenchLayout 是用户自己拖出来的模块显隐/折叠状态，不是冒烟残留：
+// 现在 gui-smoke 跑前会备份、跑后还原设置文件，这里不再删它，避免削掉真实偏好。
 let layoutReset = false;
 if (fs.existsSync(SETTINGS)) {
-  fs.copyFileSync(SETTINGS, `${SETTINGS}.before-smoke-${stamp}.bak`);
+  fs.copyFileSync(SETTINGS, path.join(BACKUPS, `settings.json.before-smoke-${stamp}.bak`));
   const settings = JSON.parse(fs.readFileSync(SETTINGS, 'utf8'));
-  if (settings.workbenchLayout) { delete settings.workbenchLayout; layoutReset = true; }
   if (Array.isArray(settings.groups)) settings.groups = settings.groups.filter(name => !/^冒烟/.test(String(name)));
   writeAtomic(SETTINGS, settings);
 }
