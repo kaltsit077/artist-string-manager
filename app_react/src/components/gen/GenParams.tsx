@@ -36,8 +36,6 @@ export function GenParams(props: {
   onSegmentMove: (id: string, delta: -1 | 1) => void;
   onSegmentSplit: (id: string, caret: number, field?: 'text' | 'negative') => void;
   onSegmentPick: (id: string) => void;
-  /** 把整段提示词存进词库（弹层里选目标分组）。 */
-  onSegmentSave: (id: string) => void;
   onSegmentClear: () => void;
   /** 负面提示词自己的分段列表：段数与正面完全解绑。 */
   negativeSegments: PromptSegment[];
@@ -47,10 +45,9 @@ export function GenParams(props: {
   onNegativeMove: (id: string, delta: -1 | 1) => void;
   onNegativeSplit: (id: string, caret: number, field?: 'text' | 'negative') => void;
   onNegativePick: (id: string) => void;
-  onNegativeSave: (id: string) => void;
   onNegativeClear: () => void;
   onSavePreset: (name: string) => void;
-  onApplyPreset: (id: string) => void;
+  onApplyPreset: (id: string) => boolean | Promise<boolean>;
   onDeletePreset: (id: string) => void;
   settings: any;
   onTest: () => void;
@@ -58,6 +55,7 @@ export function GenParams(props: {
   lastSeed?: number | null;
   refImage: string;
   onPickRef: () => void;
+  onPickHistory?: () => void;
   onClearRef: () => void;
   onRefFiles: (files: File[]) => void;
   onOpenAccounts: () => void;
@@ -71,14 +69,20 @@ export function GenParams(props: {
   onlyModule: GenCanvasModule;
   /** 复制拼好的提示词：入口在分段页脚（工具条让位给参数下拉）。 */
   onCopyPrompt?: () => void;
+  /** 复制拼好的负向词：与 onCopyPrompt 对称，两个分段块各有一个复制入口。 */
+  onCopyNegative?: () => void;
+  /** 打字联想是否顺带查离线词典：模块级设置，落盘在 settings.json#dictSuggest。 */
+  dictSuggest?: boolean;
+  onToggleDictSuggest?: (next: boolean) => void;
 }) {
   const { options, value, onChange, segments, presets, onSegmentChange, onSegmentAdd, onSegmentRemove,
-    onSegmentMove, onSegmentSplit, onSegmentPick, onSegmentSave, onSegmentClear, onSavePreset, onApplyPreset,
+    onSegmentMove, onSegmentSplit, onSegmentPick, onSegmentClear, onSavePreset, onApplyPreset,
     negativeSegments, onNegativeChange, onNegativeAdd, onNegativeRemove,
-    onNegativeMove, onNegativeSplit, onNegativePick, onNegativeSave, onNegativeClear,
+    onNegativeMove, onNegativeSplit, onNegativePick, onNegativeClear,
     onDeletePreset, settings, onTest, busy,
-    lastSeed, refImage, onPickRef, onClearRef, onRefFiles, onOpenAccounts, onAccountChange, tab,
-    onQuote, onDownloadTags, quote, onSaveStylePresets, onlyModule, onCopyPrompt } = props;
+    lastSeed, refImage, onPickRef, onPickHistory, onClearRef, onRefFiles, onOpenAccounts, onAccountChange, tab,
+    onQuote, onDownloadTags, quote, onSaveStylePresets, onlyModule, onCopyPrompt, onCopyNegative,
+    dictSuggest = false, onToggleDictSuggest } = props;
   const models = options?.models || [];
   const samplers = options?.samplers || [];
   const [promptTab, setPromptTab] = useState<'positive' | 'negative'>('positive');
@@ -116,17 +120,6 @@ export function GenParams(props: {
   };
 
   const stylePresets: any[] = Array.isArray(settings?.stylePresets) ? settings.stylePresets : [];
-  const characterPrompts: any[] = Array.isArray(value.charCaptions) ? value.charCaptions : [];
-  const characterPromptModel = String(value.model || '');
-  const characterPromptSupported = /-5-|-4-5|-4-/.test(characterPromptModel);
-  const characterPromptLimit = /^nai-diffusion-5-/.test(characterPromptModel) ? 22 : 6;
-  const enabledCharacterPromptCount = characterPrompts.filter(item => item && item.enabled !== false && String(item.prompt || '').trim()).length;
-  const addCharacterPrompt = () => onChange({ charCaptions: [...characterPrompts, {
-    id: `char-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name: `角色 ${characterPrompts.length + 1}`,
-    enabled: true, prompt: '', negativePrompt: ''
-  }] });
-  const patchCharacterPrompt = (id: string, patch: any) => onChange({ charCaptions: characterPrompts.map(item => item.id === id ? { ...item, ...patch } : item) });
-  const removeCharacterPrompt = (id: string) => onChange({ charCaptions: characterPrompts.filter(item => item.id !== id) });
   const saveStyle = () => {
     const text = String(value.stylePrompt || '').trim();
     if (!text) return;
@@ -230,36 +223,39 @@ export function GenParams(props: {
       );
       case 'prompts': return (
         <>
-          <section className="character-prompts">
-            <header><b>NAI 角色提示词</b><span className="character-prompt-actions"><button type="button" className="mini" onClick={onDownloadTags}>下载离线词库</button><button type="button" className="mini" onClick={addCharacterPrompt}>＋ 创建角色</button></span></header>
-            <p className={`character-prompt-hint${!characterPromptSupported || enabledCharacterPromptCount > characterPromptLimit ? ' is-warning' : ''}`}>{!characterPromptSupported ? '角色提示词仅支持 V4、V4.5 和 V5 模型。' : `当前模型最多支持 ${characterPromptLimit} 个启用角色；已填写 ${enabledCharacterPromptCount} 个。`}</p>
-            {characterPrompts.length ? <div className="character-prompt-grid">
-              {characterPrompts.map((item: any, index: number) => <article className="character-prompt-card" key={item.id || index}>
-                <div className="character-prompt-title"><input aria-label={`角色 ${index + 1} 名称`} value={item.name || `角色 ${index + 1}`} onChange={e => patchCharacterPrompt(item.id, { name: e.target.value })}/>
-                  <label><input type="checkbox" checked={item.enabled !== false} onChange={e => patchCharacterPrompt(item.id, { enabled: e.target.checked })}/>启用</label>
-                  <button type="button" className="mini danger" aria-label="删除角色" onClick={() => removeCharacterPrompt(item.id)}>×</button></div>
-                <label>角色正面<textarea rows={3} value={item.prompt || ''} onChange={e => patchCharacterPrompt(item.id, { prompt: e.target.value })} placeholder="角色外观、服装、姿势…"/></label>
-                <label>角色负面<textarea rows={2} value={item.negativePrompt || ''} onChange={e => patchCharacterPrompt(item.id, { negativePrompt: e.target.value })} placeholder="该角色不希望出现的特征…"/></label>
-              </article>)}
-            </div> : <p className="muted small-text">可分别设置每个角色的正向与负向提示词。</p>}
-          </section>
-          <div className="prompt-tabs" role="group" aria-label="提示词类型">
-            <button type="button" className={promptTab === 'positive' ? 'is-active' : ''} onClick={() => setPromptTab('positive')}>正面提示词</button>
-            <button type="button" className={promptTab === 'negative' ? 'is-active' : ''} onClick={() => setPromptTab('negative')}>负面提示词</button>
+          <div className="prompt-tabs-row">
+            <div className="prompt-tabs" role="group" aria-label="提示词类型">
+              <button type="button" className={promptTab === 'positive' ? 'is-active' : ''} onClick={() => setPromptTab('positive')}>正面提示词</button>
+              <button type="button" className={promptTab === 'negative' ? 'is-active' : ''} onClick={() => setPromptTab('negative')}>负面提示词</button>
+            </div>
+            {/* 词典联想：打字时就查离线词典（5.2 万条，中英互查），不必再切到词典页搜。
+                关掉只联想自己的词库，输入过程完全不碰词典索引。 */}
+            <label className="pseg-enable prompt-dict-toggle"
+              title="打字时顺带查离线 Danbooru 词典（中英互查）；关掉就只联想自己的词库">
+              <input type="checkbox" checked={dictSuggest} aria-label="打字时联想词典"
+                onChange={event => onToggleDictSuggest?.(event.target.checked)} />
+              <span>词典联想</span>
+            </label>
+            {/* 词典维护（下载/补中文）挪到词典开关旁边：它原来挂在「NAI 角色提示词」标题上，
+                和角色提示词没有关系，同一件事在词典页也有一份入口。 */}
+            <button type="button" className="linklike prompt-dict-download" onClick={onDownloadTags}
+              title="下载离线 Danbooru 词典并补全中文说明（与词典页的入口同一份数据）">下载词典</button>
           </div>
           {promptTab === 'positive' ? (
             <PromptSegments segments={segments} presets={presets} onChange={onSegmentChange} onAdd={onSegmentAdd}
               onRemove={onSegmentRemove} onMove={onSegmentMove} onSplit={onSegmentSplit}
-              onPick={onSegmentPick} onClear={onSegmentClear} onSaveToLibrary={onSegmentSave}
-              onSavePreset={onSavePreset} onApplyPreset={onApplyPreset} onDeletePreset={onDeletePreset} onCopy={onCopyPrompt} />
+              onPick={onSegmentPick} onClear={onSegmentClear} dictSuggest={dictSuggest}
+              onSavePreset={onSavePreset} onApplyPreset={onApplyPreset} onDeletePreset={onDeletePreset}
+              onCopy={onCopyPrompt} copyLabel="复制正面" />
           ) : (
             // 负面用自己的一套分段：增删、排序、拆分都不影响正面；预设只挂在正面。
-            <PromptSegments id="p-negative" disabled={locked} showPresets={false}
+            <PromptSegments id="p-negative" disabled={locked} showPresets={false} dictSuggest={dictSuggest}
               segments={negativeSegments} presets={[]}
               onChange={onNegativeChange} onAdd={onNegativeAdd}
               onRemove={onNegativeRemove} onMove={onNegativeMove} onSplit={onNegativeSplit}
-              onPick={onNegativePick} onClear={onNegativeClear} onSaveToLibrary={onNegativeSave}
-              onSavePreset={() => {}} onApplyPreset={() => {}} onDeletePreset={() => {}} />
+              onPick={onNegativePick} onClear={onNegativeClear}
+              onSavePreset={() => {}} onApplyPreset={() => false} onDeletePreset={() => {}}
+              onCopy={onCopyNegative} copyLabel="复制负面" />
           )}
         </>
       );
@@ -372,6 +368,9 @@ export function GenParams(props: {
             <strong>{quote ? `本次约扣 ${quote.amount} Anlas（估算）` : '点击重新估算'}</strong>
             <p className="muted small-text">订阅余额：{quote?.balance != null ? `${Number(quote.balance).toLocaleString('zh-CN')} Anlas` : settings?.subscription?.anlas != null ? `${Number(settings.subscription.anlas).toLocaleString('zh-CN')} Anlas（缓存）` : '尚未同步'}</p>
             {quote?.remaining != null && <p className="muted small-text">按当前估算，生成后约剩 {Number(quote.remaining).toLocaleString('zh-CN')} Anlas</p>}
+            {quote?.free
+              ? <p className="muted small-text">当前订阅与参数符合免费条件，基础生成不扣 Anlas。</p>
+              : quote?.remainingCount != null && <p className="muted small-text">按当前参数，余额还够生成约 {quote.remainingCount} 张。</p>}
             {(quote?.details || []).map((line: string, i: number) => <p key={i} className="muted small-text">{line}</p>)}
             <p className="muted small-text">本地公式估算，不代表实际扣费。</p>
           </div>
@@ -387,6 +386,7 @@ export function GenParams(props: {
             {refImage ? <img className="ref-thumb" src={`data:image/png;base64,${refImage}`} alt="参考图" /> : <span className="ref-empty">拖入图片，或选择图片</span>}
             <div className="inline-actions">
               <button type="button" className="mini" onClick={onPickRef}>{refImage ? '换一张' : '选择图片'}</button>
+              {onPickHistory && <button type="button" className="mini" onClick={onPickHistory}>历史生成…</button>}
               {refImage && <button type="button" className="mini danger" onClick={onClearRef}>移除</button>}
             </div>
           </div>

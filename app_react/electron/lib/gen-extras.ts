@@ -12,7 +12,7 @@ const clampNum = (value: any, min: number, max: number, fallback: number): numbe
 };
 
 // 官方前端估算公式（与参考项目 anlas.ts 同系数），无订阅优惠与账号余额信息。
-export function estimateAnlas(options: any = {}): { amount: number; perImage: number; count: number; details: string[]; balance: number | null; remaining: number | null } {
+export function estimateAnlas(options: any = {}): { amount: number; perImage: number; count: number; details: string[]; balance: number | null; remaining: number | null; remainingCount: number | null; free: boolean } {
   const width = clampInt(options.width, 64, 2048, 1024);
   const height = clampInt(options.height, 64, 2048, 1024);
   const pixels = Math.max(width * height, 65536);
@@ -44,7 +44,12 @@ export function estimateAnlas(options: any = {}): { amount: number; perImage: nu
   if (opusFree && (vibeCost || preciseCost)) details.push('参考图附加费用仍计入预估');
   const amount = Math.ceil(perImageCost * count + vibeCost + preciseCost);
   const balance = subscription.anlas == null || !Number.isFinite(Number(subscription.anlas)) ? null : Number(subscription.anlas);
-  return { amount, perImage: perImageCost, count, details, balance, remaining: balance == null ? null : Math.max(0, balance - amount) };
+  const remaining = balance == null ? null : Math.max(0, balance - amount);
+  // 按当前这套参数（含批量与参考图附加）的平均单张成本换算「还能生成几张」。
+  // 免费条件成立且没有附加费时成本为 0，张数没有意义，交给界面显示「订阅条件内免费」。
+  const avgPerImage = count > 0 ? Math.ceil(amount / count) : perImageCost;
+  const remainingCount = balance == null || avgPerImage <= 0 ? null : Math.floor(balance / avgPerImage);
+  return { amount, perImage: perImageCost, count, details, balance, remaining, remainingCount, free: opusFree };
 }
 
 // 批量种子：固定模式全部相同；随机模式每张给不同种子，避免只用同一个 seed。

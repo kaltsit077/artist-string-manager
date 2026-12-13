@@ -40,7 +40,8 @@ const before = new Map(guards.map(f => [f, sha(f)]));
 // 3. electron stub：收集 IPC handler，whenReady 立即 resolve
 const handlers = new Map();
 const winStub = {
-  webContents: { on: () => {} }, loadFile: () => {}, loadURL: () => {},
+  // send：groups:save / sections:save 之后主进程会向其它窗口推 library:changed（词库小窗共用一份数据）。
+  webContents: { on: () => {}, send: () => {} }, loadFile: () => {}, loadURL: () => {},
   isMinimized: () => false, restore: () => {}, show: () => {}, focus: () => {},
   isDestroyed: () => false, setAlwaysOnTop: () => {}, on: () => {}
 };
@@ -88,8 +89,14 @@ finally { Module._load = origLoad; }
   // 等 app.whenReady().then(...) 完成（load 为同步执行）
   await new Promise(r => setTimeout(r, 600));
 
-  // 旧契约 55 通道 + 9 新增（images:list / images:show-in-folder / gen:save-history / image:base64 / gen:quote / gen:export-zip / gen:convert-index / gen:copy-image / gen:show-in-folder）
-  check('注册 IPC 通道 = 64（55 基线 + 9 新增）', () => assert.equal(handlers.size, 64));
+  // 旧契约 55 通道 + 10 新增（images:list / images:show-in-folder / gen:save-history / image:base64 / gen:quote / gen:export-zip / gen:convert-index / gen:copy-image / gen:show-in-folder / gen:thumb）
+  // + gen:delete-many（回收站批量）
+  // + 4 个 AI 服务商通道（ai:providers / provider-save / provider-test / provider-delete，S1.1–S1.3）
+  // + 3 个 AI 模型/路由通道（ai:model-save / model-delete / route-save，S1.4）
+  // + 7 个 AI 会话/对话通道（ai:sessions / session / session-new / session-model / session-delete / send / cancel，S1.5–S1.6）
+  // − 2 个小窗通道（quick:groups-save / window:quick-topmost）：小窗并入词库本体后，
+  //   两个窗口共用 groups:save 与 window:topmost，不再有独立写盘与置顶通道。
+  check('注册 IPC 通道 = 78（55 基线 − 2 小窗 + 11 新增 + 14 AI）', () => assert.equal(handlers.size, 78));
   check('store:root 指向副本目录', () => {
     const root = handlers.get('store:root')();
     assert.equal(path.resolve(root), path.resolve(COPY_DIR));

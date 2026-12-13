@@ -12,7 +12,14 @@ type Bounds = { w: number; h: number };
 type Props = {
   layout: CanvasLayout;
   onLayoutChange: (layout: CanvasLayout) => void;
-  renderModule: (id: CanvasModuleId) => ReactNode;
+  /** helpers.openModule 让模块内容自己把另一个模块叫出来（词库右键 → 词典）。 */
+  renderModule: (id: CanvasModuleId, helpers: { openModule: (module: CanvasModuleId) => void }) => ReactNode;
+  /** 模块自带的标题栏动作（排在折叠/最小化之前）：如提示词窗口的「角色提示词」小三角。 */
+  titleActions?: (id: CanvasModuleId) => ReactNode;
+  /** 右侧抽拉面板（角色提示词抽屉）：放在外壳内缘，与画布区同高，不压工具条。 */
+  rightPanel?: ReactNode;
+  /** 坞里的「词库」项：词库已不在画布上开窗口，点它打开置顶的词库小窗（同一个 LibraryModule）。 */
+  onOpenQuickLibrary: () => void;
 };
 
 const ICONS: Record<string, string> = {
@@ -25,16 +32,16 @@ const ICONS: Record<string, string> = {
   batch: 'M3 4h6v6H3zM11 4h6v6h-6zM3 12h6v6H3zM11 12h6v6h-6z',
   img2img: 'M3 4h9v9H3zM9 12h8v5H9zM5 9l2-2 2 2M12 15l2-2 2 2',
   preview: 'M3 4h14v12H3zM6 8a1 1 0 1 0 2 0 1 1 0 0 0-2 0M4 15l4-4 3 3 2-2 3 3',
+  artistDraw: 'M4 4h12v12H4zM7 7h1M12 7h1M7 12h1M12 12h1M9 9h2v2H9z',
   output: 'M5 4h10v12H5zM7.5 8h5M7.5 11h5M7.5 14h3',
   history: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14M10 6v4l3 2',
-  library: 'M4 4h4v12H4zM9 4h4v12H9zM14.5 4.5l2 .6-2.7 10.9-2-.6',
-  dict: 'M6 4h9v12H6zM9 4v12M3 6h3M3 10h3M3 14h3'
+  library: 'M4 4h4v12H4zM9 4h4v12H9zM14.5 4.5l2 .6-2.7 10.9-2-.6'
 };
 const KINDS: Record<string, string> = {
   account: '#335943', model: '#3c5a78', style: '#6e5a82', prompts: '#b23b2e',
   reference: '#6e5a82', advanced: '#6e5a82',
   batch: '#9a8438', img2img: '#4e6e63',
-  preview: '#3c5a78', history: '#9a8438', library: '#6e5a82', dict: '#4e6e63'
+  preview: '#3c5a78', history: '#9a8438', artistDraw: '#6e5a82', library: '#6e5a82'
 };
 
 function icon(id: string) {
@@ -42,7 +49,7 @@ function icon(id: string) {
 }
 
 /** 单一职责：画布容器 + 窗口层 + 坞 + 缩放平移 + 对齐。 */
-export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props) {
+export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleActions, rightPanel, onOpenQuickLibrary }: Props) {
   const canvasRef = useRef<HTMLDivElement>(null);
   const [guides, setGuides] = useState<{ axis: 'v' | 'h'; pos: number }[]>([]);
   const [dragging, setDragging] = useState<string | null>(null);
@@ -76,16 +83,41 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
     onLayoutChange({ ...layout, windows: layout.windows.map(w => w.id === id ? { ...w, ...patch } : w) });
   }, [layout, onLayoutChange]);
 
+  /**
+   * 把窗口的标题栏带回可见区。无限画布允许窗口停在视口外，但标题栏（折叠/最小化/关闭）一旦
+   * 出了视口，人就没法移动也没法关掉。点模块坞时用它把窗口「叫回来」，比让人去找「适应」按钮可靠。
+   */
+  const revealWindow = useCallback((win: CanvasWindow, base: CanvasLayout): CanvasLayout | null => {
+    const v = viewRect();
+    const head = 34;
+    const margin = 12;
+    const right = win.x + win.w, bottom = win.y + head;
+    const outside = win.x < v.x + margin || right > v.x + v.w - margin
+      || win.y < v.y + margin || bottom > v.y + v.h - margin;
+    if (!outside) return null;
+    const dx = win.x < v.x + margin ? v.x + margin - win.x
+      : right > v.x + v.w - margin ? v.x + v.w - margin - right : 0;
+    const dy = win.y < v.y + margin ? v.y + margin - win.y
+      : bottom > v.y + v.h - margin ? v.y + v.h - margin - bottom : 0;
+    return { ...base, panX: base.panX - dx * base.zoom, panY: base.panY - dy * base.zoom };
+  }, [viewRect]);
+
   /** 点击模块坞 / 拖放：新窗口落在当前视口内，视图平移到别处时也不会加在看不见的位置。 */
   const openModule = (module: CanvasModuleId, at?: { x: number; y: number }) => {
-    // 该模块已有窗口、但被最小化时，点模块坞就把这个窗口叫回来。
+    // 该模块已有窗口：点模块坞先把它提到最前；标题栏不在视口里时顺带把视图平移回去。
     // 最小化的窗口不渲染，否则点了模块坞会一点反应都没有。
     const hidden = layout.windows.find(w => w.module === module);
     if (hidden) {
-      if (!hidden.min) return;
-      const pos = at ? clampWorldPos({ ...hidden, x: at.x - hidden.w / 2, y: at.y - 40 }) : { x: hidden.x, y: hidden.y };
       const front = bringToFront(layout, hidden.id);
-      onLayoutChange({ ...front, windows: front.windows.map(w => w.id === hidden.id ? { ...w, x: pos.x, y: pos.y, min: false } : w) });
+      if (!hidden.min) {
+        const revealed = revealWindow(hidden, front);
+        if (revealed) onLayoutChange(revealed);
+        else if (front !== layout) onLayoutChange(front);
+        return;
+      }
+      const pos = at ? clampWorldPos({ ...hidden, x: at.x - hidden.w / 2, y: at.y - 40 }) : { x: hidden.x, y: hidden.y };
+      const restored = { ...front, windows: front.windows.map(w => w.id === hidden.id ? { ...w, x: pos.x, y: pos.y, min: false } : w) };
+      onLayoutChange(revealWindow({ ...hidden, x: pos.x, y: pos.y, min: false }, restored) || restored);
       return;
     }
     const view = viewRect();
@@ -350,6 +382,11 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
                 {icon(meta.id)}<span>{meta.title}</span>
               </button>
             ))}
+            {/* 词库不是画布窗口：它是置顶的词库小窗（与主窗同一份 LibraryModule）。 */}
+            <button type="button" className="cw-chip" title="词库小窗 · 置顶浮窗（词条检索 · 导入 · 词典）"
+              onClick={onOpenQuickLibrary}>
+              {icon('library')}<span>词库</span>
+            </button>
           </>}
         </aside>
 
@@ -387,6 +424,7 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
                       <span className="cw-win-title">{meta.title}</span>
                       <span className="cw-win-badge" title={meta.hint}>{meta.hint}</span>
                       <span className="grow" />
+                      {titleActions?.(win.module)}
                       <button type="button" className="cw-act" title="折叠内容" aria-label={`折叠${meta.title}`} onClick={() => act(win, 'fold')}>
                         {win.fold ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
                       </button>
@@ -396,7 +434,11 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
                       </button>
                       <button type="button" className="cw-act" title="关闭" aria-label={`关闭${meta.title}`} onClick={() => act(win, 'close')}><X size={14} /></button>
                     </header>
-                    {!win.fold && <div className="cw-win-body">{renderModule(win.module)}</div>}
+                    {!win.fold && (
+                      <div className="cw-win-body">
+                        {renderModule(win.module, { openModule })}
+                      </div>
+                    )}
                     {['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'].map(dir =>
                       <span key={dir} className={`cw-rs rs-${dir}`} onPointerDown={e => startResize(e, win, dir)} />)}
                   </section>
@@ -416,6 +458,8 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule }: Props)
             </div>
           )}
         </div>
+
+        {rightPanel}
       </div>
     </div>
   );

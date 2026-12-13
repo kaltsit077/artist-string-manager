@@ -1,0 +1,54 @@
+/* 归档弹层：分段用途 → 两张卡 → 关联与预览。沿用朱砂档案令牌，不引入新色板。 */
+
+.archive-dialog { display: grid; gap: var(--gap-5); }
+.archive-block { display: grid; gap: var(--gap-3); }
+.archive-block > h3 { margin: 0; font: 500 var(--fs-base) var(--font-serif); color: var(--accent-down); }
+.archive-two { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap-5); }
+.archive-two > div { display: grid; gap: var(--gap-2); align-content: start; min-width: 0; }
+
+.archive-segments { display: grid; gap: var(--gap-2); max-height: 220px; overflow: auto; }
+.archive-seg { display: grid; grid-template-columns: minmax(0, 1fr) auto 118px; gap: var(--gap-3); align-items: center;
+  padding: var(--gap-2) var(--gap-3); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
+.archive-seg-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); color: var(--text); }
+.archive-seg-group { font-size: var(--fs-xs); color: var(--muted); }
+.archive-seg select { width: 118px; }
+
+.archive-field { display: grid; gap: var(--gap-1); font-size: var(--fs-sm); color: var(--text-2); }
+.archive-field select, .archive-field input { width: 100%; }
+.archive-preview-text { min-height: 56px; max-height: 96px; overflow: auto; padding: var(--gap-2) var(--gap-3);
+  border: 1px dashed var(--border); border-radius: var(--r-sm); background: var(--surface-2);
+  font-size: var(--fs-xs); color: var(--text-2); white-space: pre-wrap; word-break: break-all; }
+.archive-reuse { display: flex; align-items: center; gap: var(--gap-3); }
+.archive-hit { font-size: var(--fs-xs); color: var(--accent-down); }
+
+.archive-link-row { display: flex; align-items: center; gap: var(--gap-4); padding: var(--gap-3);
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
+.archive-mini-thumb { flex: none; width: 56px; height: 56px; display: grid; place-items: center; overflow: hidden;
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); color: var(--muted); }
+.archive-mini-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.archive-link-text { flex: 1; min-width: 0; font-size: var(--fs-sm); color: var(--text); line-height: 1.7; }
+.archive-link-text code { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--accent-down); }
+.archive-link-arrow { flex: none; color: var(--muted); }
+
+/* 本次生成结果上的归档按钮：包一层定位，避免覆盖缩略图本体。 */
+.shot-wrap { position: relative; width: 74px; height: 92px; }
+.shot-wrap .shot { width: 100%; height: 100%; }
+.shot-archive { position: absolute; right: var(--gap-2); bottom: var(--gap-2); z-index: 2;
+  padding: 2px var(--gap-3); border: 1px solid var(--accent-line); border-radius: var(--r-pill);
+  background: var(--surface); color: var(--accent-down); font-size: var(--fs-xs); cursor: pointer; }
+.shot-archive:hover { background: var(--accent-soft); border-color: var(--accent); }
+
+/* 拖入空格：卡片缩略图与展示页图位共用同一套虚线提示。 */
+.tag-thumb.is-drop, .vd-stage.is-drop { outline: 2px dashed var(--accent); outline-offset: 2px; background: var(--accent-soft); }
+
+/* 已归档角标：生成结果页与历史页共用同一枚标记，证明源头关联存在。 */
+.history-card-archived, .hv-archived { position: absolute; top: var(--gap-2); left: var(--gap-2); z-index: 2;
+  padding: 1px var(--gap-2); border: 1px solid var(--accent-line); border-radius: var(--r-pill);
+  background: var(--accent-soft); color: var(--accent-down); font-size: var(--fs-xs); }
+.history-card-img, .hv-card { position: relative; }
+
+@media (max-width: 900px) {
+  .archive-two { grid-template-columns: 1fr; }
+  .archive-seg { grid-template-columns: minmax(0, 1fr) auto; }
+  .archive-seg select { grid-column: 1 / -1; width: 100%; }
+}

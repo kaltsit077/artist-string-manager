@@ -2,7 +2,7 @@
 // 只是去掉了 DOM 依赖，便于单测与复用。这里是阶段 6 的唯一算法来源。
 
 import type {
-  ComboRecord, DictItem, Entry, Group, Groups, ParsedEntry, Section, SortMode, Tag
+  ComboRecord, DictItem, Entry, Group, Groups, ParsedEntry, Section, SortMode, Tag, VariantRef
 } from '../types';
 
 export const MERGE_GROUP = '整合串';
@@ -385,6 +385,76 @@ export function formatTag(groups: Groups, group: string, tag: Tag): string {
   return Number(tag.weight ?? 1) === 1 ? text : `${weight}::${text}::`;
 }
 
+/**
+ * 一条「串」的两段正文：正面（卡自己的 text + 当前选中的画师串）与负面。
+ *
+ * 整串卡（画师串 / 画面质量 / 整合串）的规范只有这三个字段：
+ *   `text` 正面、`negative` 负面、`variants` 可替换的画师串（存引用，不存快照）。
+ * 所有出口——复制、应用到生图、变体面板、历史回填——都必须经过这里，
+ * 免得每处各拼一套「正面 + 画师串」的顺序。
+ */
+export function cardParts(tag: Tag | null | undefined, variantText?: string): { positive: string; negative: string } {
+  const base = String(tag?.text || '').trim();
+  const variant = String(variantText || '').trim();
+  return {
+    positive: [base, variant].filter(Boolean).join(', '),
+    negative: String(tag?.negative || '').trim()
+  };
+}
+
+/** 卡上是否有需要提示的负向信息：独立负面词，或串内的负权重（labels 里的「含负向」）。 */
+export function cardHasNegative(tag: Tag | null | undefined): { negative: boolean; negativeWeight: boolean } {
+  return {
+    negative: Boolean(String(tag?.negative || '').trim()),
+    negativeWeight: (tag?.labels || []).includes('含负向')
+  };
+}
+
+/**
+ * 解析卡片上挂的变体引用：名字先按 display_name 匹配，再退回 text。
+ * 引用失效（卡被改名或删掉）时 entry 为 null，面板里标成「已失效」而不是让整行消失。
+ */
+export function resolveVariants(
+  groups: Groups,
+  refs?: VariantRef[]
+): Array<{ ref: VariantRef; entry: Entry | null; label: string }> {
+  if (!Array.isArray(refs) || !refs.length) return [];
+  return refs.map(ref => {
+    const tags = groups[ref.group]?.tags || [];
+    const wanted = String(ref.name || '').trim();
+    let at = tags.findIndex(tag => String(tag.display_name || '').trim() === wanted);
+    if (at < 0) at = tags.findIndex(tag => String(tag.text || '').trim() === wanted);
+    if (at < 0) return { ref, entry: null, label: wanted };
+    const tag = tags[at];
+    return { ref, entry: { group: ref.group, tag, index: at }, label: tag.display_name?.trim() || tag.text };
+  });
+}
+
+/**
+ * 纯文本判据：一段提示词看起来是不是画师串。只判内容，不问它在哪个分组。
+ * 词库卡的一键应用与归档弹层的自动预标共用这一份，避免两处各写一套正则。
+ */
+export function looksLikeArtistString(text: string): boolean {
+  const src = String(text || '');
+  if (!src.trim() || /[＜<]/.test(src)) return false;
+  const chunks = src.split(/[,\n]+/).map(item => item.trim()).filter(Boolean);
+  if (chunks.length < 3) return false;
+  const prefixed = chunks.filter(item => /^(?:-?\d+(?:\.\d+)?\s*::\s*)?artist\s*[:：]/i.test(item)).length;
+  return prefixed / chunks.length >= 0.6;
+}
+
+/** 归档复用：按规范化正文在目标分组里找同内容卡；同组同名词条并存时取下标最小的一条。 */
+export function findReusableCard(groups: Groups, group: string, text: string): { group: string; index: number; name: string } | null {
+  const key = normKey(text);
+  if (!key) return null;
+  const tags = groups[group]?.tags || [];
+  const at = tags.findIndex(tag => normKey(String(tag.text || '').replace(/^\s*artist\s*[:：]\s*/i, '')) === key
+    || normKey(tag.text) === key);
+  if (at < 0) return null;
+  const tag = tags[at];
+  return { group, index: at, name: String(tag.display_name || '').trim() || String(tag.text || '').trim() };
+}
+
 export function isArtistGroup(groups: Groups, name: string): boolean {
   const group = groups[name];
   if (!group) return false;
@@ -396,6 +466,103 @@ export function categoryOptions(groups: Groups): Array<{ key: string; label: str
   return Object.entries(groups)
     .filter(([name, group]) => name !== MERGE_GROUP && name !== group?.parent && !isParentGroup(groups, name))
     .map(([name]) => ({ key: name, label: groupLabel(groups, name) }));
+}
+
+/** 分组的顶级目录名：本身没有上级分组时返回自己。 */
+export function groupDir(groups: Groups, name: string): string {
+  let current = String(name || ''), guard = 0;
+  while (guard++ < 30) {
+    const parent = String(groups[current]?.parent || '');
+    if (!parent || parent === current || !groups[parent]) break;
+    current = parent;
+  }
+  return current;
+}
+
+/** 目录下的直接子文件夹，顺序沿用数据里的先后。 */
+export function childFolders(groups: Groups, dir: string): Array<{ key: string; label: string }> {
+  if (!dir) return [];
+  return Object.keys(groups)
+    .filter(key => key !== dir && groups[key]?.parent === dir)
+    .map(key => ({ key, label: groupLabel(groups, key) }));
+}
+
+/**
+ * 目录下的全部后代文件夹（任意层级），标签用相对路径拼，三级以上才分得清。
+ * 例如「画师」下会给出「2D」「2D / 细分类」两行，值仍是完整分组名。
+ */
+export function descendantFolders(groups: Groups, dir: string): Array<{ key: string; label: string; depth: number }> {
+  if (!dir) return [];
+  const out: Array<{ key: string; label: string; depth: number }> = [];
+  const seen = new Set<string>([dir]);
+  const walk = (parent: string, prefix: string[], depth: number) => {
+    for (const key of Object.keys(groups)) {
+      const group = groups[key];
+      if (!group || key === parent || group.parent !== parent || seen.has(key)) continue;
+      seen.add(key);
+      const path = [...prefix, groupLabel(groups, key)];
+      out.push({ key, label: path.join(' / '), depth });
+      walk(key, path, depth + 1);
+    }
+  };
+  walk(dir, [], 1);
+  return out;
+}
+
+/**
+ * 顶级目录选项：写成「目标目录 + 目标文件夹」两段时用。
+ * 只作容器的父分组（如「画师」）也列进来，由文件夹那一段展开它的子文件夹。
+ */
+export function dirOptions(groups: Groups): Array<{ key: string; label: string }> {
+  return Object.keys(groups)
+    .filter(name => {
+      const group = groups[name];
+      if (!group || name === MERGE_GROUP) return false;
+      const parent = String(group.parent || '');
+      return !parent || parent === name || !groups[parent];
+    })
+    .map(name => ({ key: name, label: groupLabel(groups, name) }));
+}
+
+/**
+ * 可写入的目标分组清单：全项目「把词条存到哪个分组」只有一个来源。
+ *
+ * 只列能直接挂词条的那一层（父分组与「整合串」不出现），带完整路径与层级，
+ * 让「画师 / 2D / 细分类」这种同名子分组也分得清。排序先按目录顺序、再按路径。
+ * 任何「选目标分组」的界面都应从这里取选项，不要再自己拼 dir + folder 两级下拉。
+ */
+export type GroupTarget = {
+  key: string;
+  label: string;
+  /** 完整路径（含目录），用作提示行与选中后的展示。 */
+  path: string;
+  /** 去掉自身名字后的父级路径，给可搜索下拉当第二行。 */
+  hint: string;
+  depth: number;
+};
+
+export function groupTargets(groups: Groups, sections: Section[]): GroupTarget[] {
+  const order = new Map<string, number>();
+  sections.forEach((section, index) => order.set(section.key, index));
+  return categoryOptions(groups)
+    .map(option => {
+      let depth = 0;
+      let current = option.key;
+      while (groups[current]?.parent && depth < 30) { depth += 1; current = groups[current].parent as string; }
+      return {
+        key: option.key,
+        label: option.label,
+        path: groupFullPath(groups, sections, option.key),
+        hint: groupPathHint(groups, sections, option.key),
+        depth
+      };
+    })
+    .sort((a, b) => {
+      const sa = order.get(rootSectionOf(groups, a.key)) ?? 99;
+      const sb = order.get(rootSectionOf(groups, b.key)) ?? 99;
+      if (sa !== sb) return sa - sb;
+      return a.path.localeCompare(b.path, 'zh-Hans-CN');
+    });
 }
 
 export function pasteModeFor(groups: Groups, name = ''): 'merge' | 'artist' | 'tag' {

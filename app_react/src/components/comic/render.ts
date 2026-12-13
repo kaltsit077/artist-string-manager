@@ -1,3 +1,9 @@
+import type { CSSProperties } from 'react';
+import type { CropRect } from '../../lib/image-edit';
+import { paperCell, paperMosaic, paperTileSize, paperTileUrl } from './mosaic';
+import { paintScene } from './paint';
+import { createScene, type Scene, type SceneMark } from './scene';
+
 export type ComicTextLayer = {
   id: string;
   text: string;
@@ -10,9 +16,14 @@ export type ComicTextLayer = {
   bold: boolean;
   vertical: boolean;
 };
+/** 卡片里的一张图：`src` 就是画到卡片上的那张画面。
+    裁剪过的图额外记住原图与裁剪矩形——重置能回到整张，再裁一次也还在原来的框上继续调。
+    `offsetX` 是多图拼接时这一张自己的左右偏移（50 = 居中），每张独立，不跟着整块走。 */
+export type ComicPicture = { src: string; original?: string; crop?: CropRect; offsetX?: number };
+
 export type ComicCardData = {
   /** 卡片主图，按数组顺序自上而下拼接；单张时沿用原来的适配 / 缩放 / 位移逻辑。 */
-  images: string[];
+  images: ComicPicture[];
   avatar: string;
   username: string;
   title: string;
@@ -22,12 +33,16 @@ export type ComicCardData = {
   x: number;
   y: number;
   textLayers: ComicTextLayer[];
+  /** 涂抹打码的笔迹：画在图片与文字之上，预览与导出同一套绘制。 */
+  marks?: SceneMark[];
   comments: Array<{ avatar: string; username: string; text: string; /** 回复谁：填了就是二级回复，渲染时缩进并在正文前加「回复 @某某：」。 */ replyTo?: string }>;
   /** 旧版的图标 / 数字字段：卡片按参考图只画红心与点赞行，这些字段留着兼容旧数据，不再参与绘制。 */
   favoriteIcon?: string;
   likeIcon?: string;
   favoriteCount?: number;
   likeCount?: number;
+  /** 点赞者名字：空数组是「未点赞」形态，有名字就是「甲，乙，丙 点赞了此帖」。 */
+  likedBy?: string[];
   randomFavoriteCount?: boolean;
   randomLikeCount?: boolean;
   /** 发布者头像直径（卡片设计坐标）；导出与预览共用同一个值。 */
@@ -41,12 +56,18 @@ export type ComicCardData = {
 /** 卡片本体尺寸：导出只输出这块「小手机」，外面不再铺灰底。
     版式对齐参考图：顶部 Pic. 标签栏、图片满宽、发布者压在图上、红心 + 点赞行、评论轻量浮层。 */
 const CARD_W = 568;
+/** 卡片设计宽度：预览的图片区与导出按同一个宽度算坐标。 */
+export const CARD_WIDTH = CARD_W;
 const CARD_TOP_H = 46;
 const FRAME_TOP = CARD_TOP_H;
 const FRAME_W = CARD_W;
-const FRAME_MIN_H = 300;
-const FRAME_MAX_H = 2400;
+/** 图片框高度范围：上下限只在这里写一次，滑杆与夹取都取它。拼接多张长图时要能放到 6000。 */
+export const FRAME_H_MIN = 300;
+export const FRAME_H_MAX = 6000;
 const FRAME_DEFAULT_H = 660;
+/** 图片区底部渐隐到白色的高度（设计坐标）：预览（CanvasStage）与导出（paintScene）共用这一个值，
+    不再由 CSS 伪元素各画一份，否则导出图会丢掉这层过渡。 */
+export const FRAME_FADE_H = 120;
 const AVATAR_MIN = 32;
 const AVATAR_MAX = 88;
 
@@ -57,6 +78,14 @@ const TITLE_LH = 26;
 const BODY_SIZE = 15;
 const BODY_LH = 22;
 const LIKE_SIZE = 46;
+const LIKE_TEXT_SIZE = 15;
+const LIKE_TEXT_LH = 22;
+const LIKE_SUFFIX = '点赞了此帖';
+const LIKE_NAME_COLOR = '#19b3ac';
+const LIKE_SUFFIX_COLOR = '#444';
+const LIKE_X = 30;
+/** 名字从圆形按钮右侧开始，末尾留和正文一样的右边距。 */
+const LIKE_TEXT_MAX = CARD_W - (LIKE_X + LIKE_SIZE + 14) - 22;
 
 const COMMENT_X = 22;
 const COMMENT_W = CARD_W - COMMENT_X * 2;
@@ -65,11 +94,14 @@ const COMMENT_AVATAR = 30;
 const COMMENT_LH = 18;
 /** 二级回复整体右缩进，和父评论拉开层级；与预览 CSS 的 .comic-comment.is-reply 保持一致。 */
 const REPLY_INDENT = 22;
+/** 二级回复的浅蓝底：导出 canvas 与预览 CSS 必须用同一色值，预览看不到导出没有的底色。 */
+export const COMMENT_REPLY_BG = '#e8f2fb';
 
 const rounded = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) => {
   ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
 };
-const image = (src: string): Promise<HTMLImageElement | null> =>
+/** 解码一张图：预览与导出共用同一份缓存语义（同一 src 只解一次由调用方保证）。 */
+export const loadImage = (src: string): Promise<HTMLImageElement | null> =>
   new Promise(resolve => {
     if (!src) return resolve(null);
     const i = new Image();
@@ -83,7 +115,7 @@ async function avatar(ctx: CanvasRenderingContext2D, src: string, name: string, 
   ctx.beginPath();
   ctx.arc(x + size / 2, y + size / 2, size / 2, 0, Math.PI * 2);
   ctx.clip();
-  const im = await image(src);
+  const im = await loadImage(src);
   if (im) ctx.drawImage(im, x, y, size, size);
   else {
     ctx.fillStyle = '#dcc9bd'; ctx.fillRect(x, y, size, size);
@@ -94,12 +126,188 @@ async function avatar(ctx: CanvasRenderingContext2D, src: string, name: string, 
   ctx.restore();
 }
 
-/** 点赞按钮里的小人：实心头 + 实心肩，和预览的 lucide UserRound 观感一致。 */
-function userGlyph(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, color: string) {
+/**
+ * 点赞圆标里的图形：按参考图逐像素描下来的 SVG 路径，1:1 复刻。
+ * 坐标是 100×100 的归一画布（圆心 (50,50)、直径 100），路径自带留白，
+ * 所以预览的 viewBox 与导出画布都用「圆的外接方框」，不再另算图形缩放。
+ * 一条 d 里三个环：主体（粗圆环 + 左下斜把手 + 右侧短横）、圆环内的水滴形孔、右上角小圆点；
+ * evenodd 填充让孔自动镂空。预览 `<path d>` 与导出 `Path2D(d)` 共用这一份几何。
+ */
+export const LIKE_GLYPH_PATH = 'M35.94 76.35 42.26 73.44 54.69 64.60 65.62 63.83 70.31 62.64 71.29 60.94 68.75 53.74 63.63 53.12 65.09 43.75 63.50 37.50 59.38 31.83 54.69 28.73 48.44 27.46 42.19 28.75 36.29 32.81 32.73 39.06 32.81 48.84 35.87 54.69 42.38 60.94 42.52 62.50 32.25 68.75 32.03 71.88ZM46.88 59.29 53.12 53.95 56.72 46.88 56.64 42.19 54.82 39.06 50.00 36.51 45.23 37.50 42.50 40.62 41.54 43.75 42.88 48.44 46.61 53.12 45.07 57.81 45.31 59.06ZM73.44 30.00 75.70 28.12 76.23 25.00 75.00 22.76 71.88 21.64 69.32 23.44 68.76 26.56 70.31 29.30Z';
+/** 归一画布边长：圆的外接方框也是这个尺寸。 */
+export const LIKE_GLYPH_VIEW = 100;
+/** 两态圆标底色：已点赞＝参考图的青，未点赞＝参考图的中性灰描边。 */
+export const LIKE_ACTIVE_COLOR = '#29ddd7';
+export const LIKE_IDLE_COLOR = '#9c9c9c';
+
+/** 导出侧：把同一条路径按 size 缩放画进以 (cx,cy) 为圆心、边长为 size 的方框。 */
+function drawLikeGlyph(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, color: string) {
   ctx.save();
+  ctx.translate(cx - size / 2, cy - size / 2);
+  ctx.scale(size / LIKE_GLYPH_VIEW, size / LIKE_GLYPH_VIEW);
   ctx.fillStyle = color;
-  ctx.beginPath(); ctx.arc(cx, cy - size * 0.1, size * 0.155, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(cx, cy + size * 0.32, size * 0.245, Math.PI, 0); ctx.closePath(); ctx.fill();
+  ctx.fill(new Path2D(LIKE_GLYPH_PATH), 'evenodd');
+  ctx.restore();
+}
+
+/* ---------- 打码：马赛克 ---------- */
+
+/** 预览里盖纸面马赛克用的内联样式：格子按字号定，与导出同一个 `mosaic.ts` 规则。
+    只用于正文 / 标题 / 评论里的 `||…||`（DOM 文字层）；图片上的打码走 canvas，见 `paintStrokes`。 */
+export function mosaicStyle(fontSize = 15, scale = 1): { backgroundImage: string; backgroundSize: string } {
+  const cell = paperCell(fontSize);
+  const size = Math.max(2, Math.round(paperTileSize(cell) * scale * 100) / 100);
+  return { backgroundImage: `url("${paperTileUrl(cell)}")`, backgroundSize: `${size}px ${size}px` };
+}
+
+/** 文字图层的预览样式（只给裁剪视图的只读参考层用）：字形、描边与画布上的取值一致。 */
+export function textLayerStyle(layer: ComicTextLayer, scale = 1): CSSProperties {
+  return {
+    color: layer.color,
+    WebkitTextStroke: `${layer.outlineWidth * scale}px ${layer.outline}`,
+    fontSize: `${layer.fontSize * scale}px`,
+    fontWeight: layer.bold ? 700 : 500,
+    lineHeight: 1.12,
+    writingMode: layer.vertical ? 'vertical-rl' : 'horizontal-tb'
+  } as CSSProperties;
+}
+
+export type CensorSegment = { text: string; censor: boolean };
+export type CensorRange = { start: number; end: number };
+
+/** 拆 ||…|| 标记：标记本身不显示，夹住的文字原样留着——展示时给它盖马赛克，不是换成方块。 */
+export function censorSegments(text: string): CensorSegment[] {
+  const raw = String(text ?? '');
+  const segments: CensorSegment[] = [];
+  const mark = /\|\|([\s\S]*?)\|\|/g;
+  let last = 0;
+  let match: RegExpExecArray | null;
+  while ((match = mark.exec(raw))) {
+    if (match.index > last) segments.push({ text: raw.slice(last, match.index), censor: false });
+    if (match[1]) segments.push({ text: match[1], censor: true });
+    last = match.index + match[0].length;
+  }
+  if (last < raw.length) segments.push({ text: raw.slice(last), censor: false });
+  return segments;
+}
+
+/** 去掉标记后的完整文字：排版与折行都按它算，打码只决定「盖在哪一段」。 */
+export function plainText(text: string): string {
+  return censorSegments(text).map(segment => segment.text).join('');
+}
+
+/** 打码区间，按码点计，和逐字折行用的是同一套下标。 */
+export function censorRanges(text: string): CensorRange[] {
+  const ranges: CensorRange[] = [];
+  let at = 0;
+  for (const segment of censorSegments(text)) {
+    const length = Array.from(segment.text).length;
+    if (segment.censor) ranges.push({ start: at, end: at + length });
+    at += length;
+  }
+  return ranges;
+}
+
+type MosaicRect = { x: number; y: number; w: number; h: number };
+
+/** 打码矩形：按行拆区间，宽度用 measureText 逐段量，字距、折行、行首缩进都和正常排版一致。 */
+function censorRects(ctx: CanvasRenderingContext2D, lines: WrappedLine[], ranges: CensorRange[], geom: {
+  font: string;
+  lineTop: number;
+  lineHeight: number;
+  size: number;
+  lineX: (index: number) => number;
+}): MosaicRect[] {
+  if (!ranges.length) return [];
+  const rects: MosaicRect[] = [];
+  ctx.save();
+  ctx.font = geom.font;
+  lines.forEach((line, index) => {
+    const chars = Array.from(line.text);
+    const end = line.start + chars.length;
+    for (const range of ranges) {
+      const from = Math.max(range.start, line.start);
+      const to = Math.min(range.end, end);
+      if (to <= from) continue;
+      const x = geom.lineX(index) + ctx.measureText(chars.slice(0, from - line.start).join('')).width;
+      const w = ctx.measureText(chars.slice(from - line.start, to - line.start).join('')).width;
+      rects.push({ x: x - 1, y: geom.lineTop + index * geom.lineHeight - geom.size * 0.86, w: w + 2, h: geom.size * 1.16 });
+    }
+  });
+  ctx.restore();
+  return rects;
+}
+
+/** 点赞者名单：统一成去重后的名字数组，兼容旧版只存一个字符串的写法。 */
+export function likerNames(value?: string[] | string): string[] {
+  const raw = Array.isArray(value) ? value : String(value ?? '').split(/[，,、]/);
+  return Array.from(new Set(raw.map(name => String(name ?? '').trim()).filter(Boolean)));
+}
+
+type LikeSegment = { text: string; color: string };
+
+/** 点赞文字排版：名字按顺序排在前面，末尾统一跟一个加粗的「点赞了此帖」。
+    一行放不下时只按名字断行，后缀永远挂在最后一个名字后面，不会单独跑到右边。 */
+function layoutLikeText(ctx: CanvasRenderingContext2D, textSize: number, textMax: number, names: string[]): LikeSegment[][] {
+  if (!names.length) return [];
+  ctx.save();
+  ctx.font = `700 ${textSize}px sans-serif`;
+  const rows: LikeSegment[][] = [];
+  let row: LikeSegment[] = [];
+  let rowWidth = 0;
+  names.forEach((name, index) => {
+    const piece = index ? `，${name}` : name;
+    const width = ctx.measureText(piece).width;
+    if (rowWidth && rowWidth + width > textMax) {
+      rows.push(row);
+      row = [{ text: name, color: LIKE_NAME_COLOR }];
+      rowWidth = ctx.measureText(name).width;
+    } else {
+      row.push({ text: piece, color: LIKE_NAME_COLOR });
+      rowWidth += width;
+    }
+  });
+  const suffix = ` ${LIKE_SUFFIX}`;
+  if (rowWidth + ctx.measureText(suffix).width > textMax) {
+    rows.push(row);
+    rows.push([{ text: LIKE_SUFFIX, color: LIKE_SUFFIX_COLOR }]);
+  } else {
+    row.push({ text: suffix, color: LIKE_SUFFIX_COLOR });
+    rows.push(row);
+  }
+  ctx.restore();
+  return rows;
+}
+
+/** 点赞两种形态：未点赞＝灰色描边圆 +「点赞」；已点赞＝青色实心圆 +「甲，乙，丙 点赞了此帖」。 */
+function drawLikeRow(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, likedBy?: string[] | string,
+  textSize = LIKE_TEXT_SIZE, textMax = LIKE_TEXT_MAX) {
+  const names = likerNames(likedBy);
+  const cx = x + size / 2, cy = y + size / 2;
+  ctx.save();
+  if (!names.length) {
+    ctx.font = `600 ${textSize}px sans-serif`;
+    ctx.beginPath(); ctx.arc(cx, cy, size / 2 - 1, 0, Math.PI * 2);
+    ctx.strokeStyle = LIKE_IDLE_COLOR; ctx.lineWidth = 2; ctx.stroke();
+    drawLikeGlyph(ctx, cx, cy, size, LIKE_IDLE_COLOR);
+    ctx.fillStyle = '#8f8880';
+    ctx.fillText('点赞', x + size + 14, cy + 5);
+  } else {
+    ctx.beginPath(); ctx.arc(cx, cy, size / 2, 0, Math.PI * 2);
+    ctx.fillStyle = LIKE_ACTIVE_COLOR; ctx.fill();
+    drawLikeGlyph(ctx, cx, cy, size, '#fff');
+    const rows = layoutLikeText(ctx, textSize, textMax, names);
+    ctx.font = `700 ${textSize}px sans-serif`;
+    const top = cy + 5 - (rows.length - 1) * LIKE_TEXT_LH / 2;
+    rows.forEach((row, index) => {
+      let cursor = x + size + 14;
+      for (const segment of row) {
+        ctx.fillStyle = segment.color;
+        ctx.fillText(segment.text, cursor, top + index * LIKE_TEXT_LH);
+        cursor += ctx.measureText(segment.text).width;
+      }
+    });
+  }
   ctx.restore();
 }
 
@@ -107,73 +315,56 @@ export function comicAvatarSize(value?: number): number {
   return Math.max(AVATAR_MIN, Math.min(AVATAR_MAX, Math.round(value ?? 40)));
 }
 
-/** 文字图层：图片框内的绝对定位文字，竖排按列向右排。 */
-function drawTextLayers(ctx: CanvasRenderingContext2D, layers: ComicTextLayer[], box: { x: number; y: number; w: number; h: number }) {
-  for (const layer of layers) {
-    const px = box.x + box.w * layer.x / 100;
-    const py = box.y + box.h * layer.y / 100;
-    const size = layer.fontSize;
-    ctx.save();
-    ctx.font = `${layer.bold ? '700' : '500'} ${size}px sans-serif`;
-    ctx.textBaseline = 'top'; ctx.lineJoin = 'round';
-    ctx.lineWidth = layer.outlineWidth * 2;
-    ctx.strokeStyle = layer.outline; ctx.fillStyle = layer.color;
-    const rows = layer.text.split('\n');
-    if (layer.vertical) {
-      let col = 0;
-      for (const row of rows) {
-        Array.from(row).forEach((char, index) => {
-          const cx = px + (rows.length - 1 - col) * size * 1.12;
-          const cy = py + index * size * 1.12;
-          ctx.strokeText(char, cx, cy); ctx.fillText(char, cx, cy);
-        });
-        col++;
-      }
-    } else {
-      rows.forEach((row, index) => {
-        const y = py + index * size * 1.2;
-        ctx.strokeText(row, px, y); ctx.fillText(row, px, y);
-      });
-    }
-    ctx.restore();
-  }
-}
+type WrappedLine = { text: string; start: number };
 
 /** 按宽度折行：中文逐字排、手动换行保留；空串也占一行，短内容仍落在原来的坐标上。
+    每行带上它在原文里的起始下标，打码才知道该盖哪一段。
     firstMax 只约束第一行，用于「回复 @某某：」这类前缀后挂着的悬挂缩进。 */
-function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, firstMax = maxWidth): string[] {
-  const out: string[] = [];
+function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, firstMax = maxWidth): WrappedLine[] {
+  const lines: WrappedLine[] = [];
+  let base = 0;
   let limit = firstMax;
   for (const para of String(text ?? '').split('\n')) {
-    if (!para) { out.push(''); limit = maxWidth; continue; }
+    const chars = Array.from(para);
+    if (!chars.length) { lines.push({ text: '', start: base }); base += 1; limit = maxWidth; continue; }
     let line = '';
-    for (const ch of Array.from(para)) {
-      if (line && ctx.measureText(line + ch).width > limit) { out.push(line); line = ch; limit = maxWidth; }
-      else line += ch;
-    }
-    out.push(line);
+    let start = base;
+    chars.forEach((ch, index) => {
+      if (line && ctx.measureText(line + ch).width > limit) {
+        lines.push({ text: line, start });
+        line = '';
+        start = base + index;
+        limit = maxWidth;
+      }
+      line += ch;
+    });
+    lines.push({ text: line, start });
+    base += chars.length + 1;
     limit = maxWidth;
   }
-  return out;
+  return lines;
 }
+
+const wrapText = (ctx: CanvasRenderingContext2D, text: string, maxWidth: number, firstMax = maxWidth) =>
+  wrapLines(ctx, text, maxWidth, firstMax).map(line => line.text);
 
 type ComicLayout = {
   height: number;
   frameH: number;
   titleTop: number;
-  titleLines: string[];
-  bodyLines: string[];
+  titleLines: WrappedLine[];
+  bodyLines: WrappedLine[];
   bodyTop: number;
   likeY: number;
   commentTop: number;
   commentHeight: number;
-  comments: Array<{ lines: string[]; height: number; indent: number; prefix: string; prefixW: number }>;
+  comments: Array<{ lines: WrappedLine[]; height: number; indent: number; prefix: string; prefixW: number }>;
 };
 
 export function comicFrameHeight(value?: number): number {
   const num = Number(value);
   if (!Number.isFinite(num) || num <= 0) return FRAME_DEFAULT_H;
-  return Math.max(FRAME_MIN_H, Math.min(FRAME_MAX_H, Math.round(num)));
+  return Math.max(FRAME_H_MIN, Math.min(FRAME_H_MAX, Math.round(num)));
 }
 
 export function comicGap(value?: number): number {
@@ -186,13 +377,14 @@ export function comicGap(value?: number): number {
 function layoutComicCard(ctx: CanvasRenderingContext2D, data: ComicCardData): ComicLayout {
   ctx.save();
   const frameH = comicFrameHeight(data.frameH);
-  const title = String(data.title || '').trim();
-  const body = String(data.body || '').trim();
+  // 打码标记不参与排版：折行、行高都按去掉标记后的原文算，马赛克只盖在对应字符上。
+  const title = plainText(String(data.title || '').trim());
+  const body = plainText(String(data.body || '').trim());
 
   ctx.font = `700 ${TITLE_SIZE}px sans-serif`;
-  const titleLines = title ? wrapText(ctx, title, BODY_W) : [];
+  const titleLines = title ? wrapLines(ctx, title, BODY_W) : [];
   ctx.font = `${BODY_SIZE}px sans-serif`;
-  const bodyLines = body ? wrapText(ctx, body, BODY_W) : [];
+  const bodyLines = body ? wrapLines(ctx, body, BODY_W) : [];
 
   let cursor = FRAME_TOP + frameH;
   const titleTop = cursor + 24;
@@ -201,7 +393,10 @@ function layoutComicCard(ctx: CanvasRenderingContext2D, data: ComicCardData): Co
   if (bodyLines.length) cursor = bodyTop + (bodyLines.length - 1) * BODY_LH + BODY_SIZE;
 
   const likeY = cursor + 22;
-  const commentTop = likeY + LIKE_SIZE + 20;
+  // 点赞者多到换行时，点赞行会比圆形按钮高，评论浮层要跟着往下让。
+  const likeRows = layoutLikeText(ctx, LIKE_TEXT_SIZE, LIKE_TEXT_MAX, likerNames(data.likedBy));
+  const likeExtra = Math.max(0, likeRows.length * LIKE_TEXT_LH - LIKE_SIZE);
+  const commentTop = likeY + LIKE_SIZE + likeExtra + 20;
 
   ctx.font = '13px sans-serif';
   const textWidth = COMMENT_W - COMMENT_PAD * 2 - COMMENT_AVATAR - 8 - 4;
@@ -210,7 +405,7 @@ function layoutComicCard(ctx: CanvasRenderingContext2D, data: ComicCardData): Co
     const prefix = cm.replyTo ? `回复 @${cm.replyTo}：` : '';
     const prefixW = prefix ? ctx.measureText(prefix).width : 0;
     const width = textWidth - indent;
-    const lines = wrapText(ctx, cm.text || '', width, Math.max(80, width - prefixW));
+    const lines = wrapLines(ctx, plainText(cm.text || ''), width, Math.max(80, width - prefixW));
     return { lines, indent, prefix, prefixW, height: Math.max(52, 30 + lines.length * COMMENT_LH + 4) };
   });
   ctx.restore();
@@ -222,6 +417,28 @@ function layoutComicCard(ctx: CanvasRenderingContext2D, data: ComicCardData): Co
   const height = commentTop + commentHeight + (commentHeight ? 12 + 12 : 0) + 22;
 
   return { height, frameH, titleTop, titleLines, bodyLines, bodyTop, likeY, commentTop, commentHeight, comments };
+}
+
+/** 图片区场景：卡片数据 → 一份不认 DOM 的 Scene。
+    导出（renderComicCard）与预览（CanvasStage）都拿它去画，不存在两份换算。 */
+export function cardScene(data: ComicCardData): Scene {
+  return createScene({
+    width: FRAME_W,
+    height: comicFrameHeight(data.frameH),
+    // 只传 src：卡片画面在确认裁剪时已经裁成新画面存进 src，`original` / `crop` 只是
+    // 「撤销裁剪 / 再打开弹窗」用的出身信息。把 crop 带进 Scene 会被当成「画布 = 原图取景窗口」
+    // 走 1:1 平移，裁过的卡片就会整块错位（图片工具才是该传 crop 的地方）。
+    pictures: (data.images || [])
+      .filter(picture => picture && picture.src)
+      .map(picture => ({ src: picture.src, offsetX: picture.offsetX })),
+    texts: (data.textLayers || []).map(layer => ({ ...layer })),
+    marks: (data.marks || []).map(mark => ({ width: mark.width, points: mark.points.map(point => ({ ...point })) })),
+    fit: data.fit === 'contain' ? 'contain' : 'cover',
+    scale: data.scale,
+    x: data.x,
+    y: data.y,
+    gap: comicGap(data.gap)
+  });
 }
 
 export type ComicCardRender = { blob: Blob; width: number; height: number };
@@ -247,49 +464,19 @@ export async function renderComicCard(data: ComicCardData, multiplier = 1): Prom
   ctx.fillText('Pic.', CAPTION_X, 29);
 
   const box = { x: 0, y: FRAME_TOP, w: FRAME_W, h: layout.frameH };
-  ctx.save();
-  rounded(ctx, box.x, box.y, box.w, box.h, 0);
-  ctx.clip();
-  ctx.fillStyle = '#ece8e4';
-  ctx.fillRect(box.x, box.y, box.w, box.h);
-  const list = (data.images || []).filter(Boolean);
-  if (list.length > 1) {
-    // 多图：按顺序自上而下拼接，每张按原比例铺满框宽，框高决定露出多少，y 控制从哪一段看起。
-    const loaded = await Promise.all(list.map(src => image(src)));
-    const gap = comicGap(data.gap);
-    const width = box.w * data.scale;
-    const heights = loaded.map(im => im ? width * im.height / im.width : width * 0.75);
-    const total = heights.reduce((sum, h) => sum + h, 0) + gap * (loaded.length - 1);
-    const dx = box.x + (box.w - width) * data.x / 100;
-    let dy = box.y + (box.h - total) * data.y / 100;
-    loaded.forEach((im, index) => {
-      if (im) ctx.drawImage(im, dx, dy, width, heights[index]);
-      dy += heights[index] + gap;
-    });
-  } else if (list.length === 1) {
-    const im = await image(list[0]);
-    if (im) {
-      const base = data.fit === 'cover'
-        ? Math.max(box.w / im.width, box.h / im.height)
-        : Math.min(box.w / im.width, box.h / im.height);
-      const scale = base * data.scale;
-      const dw = im.width * scale, dh = im.height * scale;
-      const dx = box.x + (box.w - dw) * data.x / 100;
-      const dy = box.y + (box.h - dh) * data.y / 100;
-      ctx.drawImage(im, dx, dy, dw, dh);
-    }
+  // 图片区整体交给 scene：预览与导出同一个绘制函数，图片、文字、打码都在里面算一遍。
+  // 按倍率画到独立 canvas 再贴回，导出 2× / 4× 时不会被二次重采样糊掉。
+  const scene = cardScene(data);
+  const frameCanvas = document.createElement('canvas');
+  frameCanvas.width = Math.max(1, Math.round(FRAME_W * multiplier));
+  frameCanvas.height = Math.max(1, Math.round(layout.frameH * multiplier));
+  const frameCtx = frameCanvas.getContext('2d');
+  if (frameCtx) {
+    frameCtx.scale(multiplier, multiplier);
+    const imgs = await Promise.all(scene.pictures.map(picture => loadImage(picture.src)));
+    await paintScene(frameCtx, scene, imgs, { fadeBottom: FRAME_FADE_H });
+    ctx.drawImage(frameCanvas, box.x, box.y, box.w, box.h);
   }
-  ctx.restore();
-
-  // 图片底部的白色渐变：参考图正文/红心都落在过渡区上，图像不要硬切到白底。
-  const fadeH = 120;
-  const fade = ctx.createLinearGradient(0, box.y + box.h - fadeH, 0, box.y + box.h);
-  fade.addColorStop(0, 'rgba(255,255,255,0)');
-  fade.addColorStop(1, 'rgba(255,255,255,.96)');
-  ctx.fillStyle = fade;
-  ctx.fillRect(box.x, box.y + box.h - fadeH, box.w, fadeH);
-
-  drawTextLayers(ctx, data.textLayers, box);
 
   // 发布者：压在图左上，头像不描边，名字用白字 + 阴影从画面里分离出来。
   const size = comicAvatarSize(data.avatarSize);
@@ -305,37 +492,34 @@ export async function renderComicCard(data: ComicCardData, multiplier = 1): Prom
 
   ctx.fillStyle = '#1d1d1d';
   ctx.font = `700 ${TITLE_SIZE}px sans-serif`;
-  layout.titleLines.forEach((line, i) => ctx.fillText(line, CAPTION_X, layout.titleTop + i * TITLE_LH));
+  layout.titleLines.forEach((line, i) => ctx.fillText(line.text, CAPTION_X, layout.titleTop + i * TITLE_LH));
   ctx.font = `${BODY_SIZE}px sans-serif`;
   ctx.fillStyle = '#4a4a4a';
-  layout.bodyLines.forEach((line, i) => ctx.fillText(line, CAPTION_X, layout.bodyTop + i * BODY_LH));
+  layout.bodyLines.forEach((line, i) => ctx.fillText(line.text, CAPTION_X, layout.bodyTop + i * BODY_LH));
+  // 标题与正文里 ||…|| 夹住的那几段盖马赛克：位置按行量出来，和没打码时的排版一模一样。
+  await paperMosaic(ctx, censorRects(ctx, layout.titleLines, censorRanges(data.title), {
+    font: `700 ${TITLE_SIZE}px sans-serif`, lineTop: layout.titleTop, lineHeight: TITLE_LH, size: TITLE_SIZE, lineX: () => CAPTION_X
+  }), paperCell(TITLE_SIZE));
+  await paperMosaic(ctx, censorRects(ctx, layout.bodyLines, censorRanges(data.body), {
+    font: `${BODY_SIZE}px sans-serif`, lineTop: layout.bodyTop, lineHeight: BODY_LH, size: BODY_SIZE, lineX: () => CAPTION_X
+  }), paperCell(BODY_SIZE));
 
-  // 点赞行：青色圆 + 白色小人 + 「点赞」。
-  const likeX = 30;
-  ctx.beginPath();
-  ctx.arc(likeX + LIKE_SIZE / 2, layout.likeY + LIKE_SIZE / 2, LIKE_SIZE / 2, 0, Math.PI * 2);
-  ctx.fillStyle = '#23c7c9';
-  ctx.fill();
-  userGlyph(ctx, likeX + LIKE_SIZE / 2, layout.likeY + LIKE_SIZE / 2, LIKE_SIZE, '#fff');
-  ctx.fillStyle = '#19b3ac';
-  ctx.font = '600 15px sans-serif';
-  ctx.fillText('点赞', likeX + LIKE_SIZE + 14, layout.likeY + LIKE_SIZE / 2 + 5);
+  // 点赞行：未点赞是灰色描边，已点赞换成青色实心并写出所有点赞的人。
+  drawLikeRow(ctx, LIKE_X, layout.likeY, LIKE_SIZE, data.likedBy);
 
-  if (layout.commentHeight) {
-    // 评论浮层：白底 + 极浅描边，比原来的暖灰更轻，不抢红心与点赞行。
-    ctx.fillStyle = '#faf9f7';
-    rounded(ctx, COMMENT_X, layout.commentTop, COMMENT_W, layout.commentHeight, 14);
-    ctx.fill();
-    ctx.strokeStyle = '#f0ede9';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
+  // 评论区不带底色：一级评论直接落在白卡上；只有二级回复有浅蓝底。
   let cy = layout.commentTop + COMMENT_PAD;
   for (let n = 0; n < layout.comments.length; n++) {
     const cm = data.comments[n];
     const item = layout.comments[n];
     // 回复比父评论整体右移，头像、名字、正文一起缩进。
     const left = COMMENT_X + COMMENT_PAD + item.indent;
+    if (cm.replyTo) {
+      // 浅蓝块从缩进后的位置开始，右边缘对齐评论区内容区；与预览 .comic-comment.is-reply 同形。
+      ctx.fillStyle = COMMENT_REPLY_BG;
+      rounded(ctx, left - 8, cy - 6, COMMENT_W - COMMENT_PAD * 2 - item.indent + 8, item.height - 2, 10);
+      ctx.fill();
+    }
     const nameX = left + COMMENT_AVATAR + 8;
     await avatar(ctx, cm.avatar, cm.username, left, cy, COMMENT_AVATAR);
     ctx.fillStyle = '#222'; ctx.font = '600 12px sans-serif';
@@ -347,9 +531,14 @@ export async function renderComicCard(data: ComicCardData, multiplier = 1): Prom
     }
     ctx.fillStyle = '#555';
     item.lines.forEach((line, i) => {
-      if (!line) return;
-      ctx.fillText(line, i === 0 && item.prefix ? nameX + item.prefixW : nameX, cy + 30 + i * COMMENT_LH);
+      if (!line.text) return;
+      ctx.fillText(line.text, i === 0 && item.prefix ? nameX + item.prefixW : nameX, cy + 30 + i * COMMENT_LH);
     });
+    // 评论里的打码同样按行量：第一行要让开「回复 @某某：」那段前缀。
+    await paperMosaic(ctx, censorRects(ctx, item.lines, censorRanges(cm.text), {
+      font: '12px sans-serif', lineTop: cy + 30, lineHeight: COMMENT_LH, size: 12,
+      lineX: i => nameX + (i === 0 && item.prefix ? item.prefixW : 0)
+    }), paperCell(12));
     cy += item.height;
   }
 
@@ -371,6 +560,8 @@ export type TextCardData = {
   avatar: string;
   username: string;
   body: string;
+  /** 点赞者名字：空数组是「未点赞」，有名字就是「甲，乙，丙 点赞了此帖」。 */
+  likedBy?: string[];
 };
 
 const TEXT_W = 1000;
@@ -381,16 +572,22 @@ const TEXT_SIDE_W = TEXT_W - TEXT_SIDE_X - 28;
 const TEXT_BODY_SIZE = 14;
 const TEXT_BODY_LH = 24;
 const TEXT_BODY_TOP = 140;
+const TEXT_LIKE_SIZE = 36;
+const TEXT_LIKE_TEXT_SIZE = 14;
+const TEXT_LIKE_TEXT_MAX = TEXT_W - (TEXT_SIDE_X + TEXT_LIKE_SIZE + 14) - 28;
 
 function layoutTextCard(ctx: CanvasRenderingContext2D, data: TextCardData) {
   ctx.save();
   ctx.font = `${TEXT_BODY_SIZE}px sans-serif`;
-  const lines = String(data.body || '').trim() ? wrapText(ctx, data.body, TEXT_SIDE_W) : [];
+  const lines = String(data.body || '').trim() ? wrapLines(ctx, plainText(data.body), TEXT_SIDE_W) : [];
   ctx.restore();
   const bodyBottom = TEXT_BODY_TOP + Math.max(0, lines.length - 1) * TEXT_BODY_LH + TEXT_BODY_SIZE;
+  // 点赞行按内容长高：名字多时会换行，卡片底部跟着加高。
+  const likeRows = layoutLikeText(ctx, TEXT_LIKE_TEXT_SIZE, TEXT_LIKE_TEXT_MAX, likerNames(data.likedBy));
+  const likeHeight = Math.max(TEXT_LIKE_SIZE, likeRows.length * LIKE_TEXT_LH);
   // 底部只留一个和预览一致的 padding，卡片高度才和实时预览对得上。
-  const height = Math.max(TEXT_IMAGE.y + TEXT_IMAGE.h, bodyBottom) + TEXT_PAD;
-  const likeY = height - 56;
+  const height = Math.max(TEXT_IMAGE.y + TEXT_IMAGE.h, bodyBottom) + TEXT_PAD + (likeHeight - TEXT_LIKE_SIZE);
+  const likeY = height - 20 - likeHeight;
   return { height, lines, likeY };
 }
 
@@ -426,7 +623,7 @@ export async function renderTextCard(data: TextCardData, multiplier = 1): Promis
   ctx.clip();
   ctx.fillStyle = '#ece8e4';
   ctx.fillRect(TEXT_IMAGE.x, TEXT_IMAGE.y, TEXT_IMAGE.w, TEXT_IMAGE.h);
-  const im = await image(data.image);
+  const im = await loadImage(data.image);
   if (im) {
     const scale = Math.max(TEXT_IMAGE.w / im.width, TEXT_IMAGE.h / im.height);
     const dw = im.width * scale, dh = im.height * scale;
@@ -442,50 +639,43 @@ export async function renderTextCard(data: TextCardData, multiplier = 1): Promis
 
   ctx.fillStyle = '#333';
   ctx.font = `${TEXT_BODY_SIZE}px sans-serif`;
-  layout.lines.forEach((line, i) => ctx.fillText(line, TEXT_SIDE_X, TEXT_BODY_TOP + i * TEXT_BODY_LH));
+  layout.lines.forEach((line, i) => ctx.fillText(line.text, TEXT_SIDE_X, TEXT_BODY_TOP + i * TEXT_BODY_LH));
+  // 正文里的 ||…|| 打码：白纸上没有像素可采，交给 mosaic 的中性灰块。
+  await paperMosaic(ctx, censorRects(ctx, layout.lines, censorRanges(data.body), {
+    font: `${TEXT_BODY_SIZE}px sans-serif`, lineTop: TEXT_BODY_TOP, lineHeight: TEXT_BODY_LH, size: TEXT_BODY_SIZE, lineX: () => TEXT_SIDE_X
+  }), paperCell(TEXT_BODY_SIZE));
 
-  ctx.beginPath(); ctx.arc(TEXT_SIDE_X + 18, layout.likeY + 18, 18, 0, Math.PI * 2);
-  ctx.fillStyle = '#23c7c9'; ctx.fill();
-  userGlyph(ctx, TEXT_SIDE_X + 18, layout.likeY + 18, 36, '#fff');
-  ctx.fillStyle = '#9a9289';
-  ctx.font = '600 14px sans-serif';
-  ctx.fillText('点赞', TEXT_SIDE_X + 48, layout.likeY + 23);
-
+  drawLikeRow(ctx, TEXT_SIDE_X, layout.likeY, TEXT_LIKE_SIZE, data.likedBy, TEXT_LIKE_TEXT_SIZE, TEXT_LIKE_TEXT_MAX);
   ctx.restore();
   const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b || new Blob()), 'image/png'));
   return { blob, width: canvas.width, height: canvas.height };
 }
 
-export async function renderTextImage(src: string, layers: ComicTextLayer[], multiplier = 1): Promise<Blob> {
-  const im = await image(src);
+/**
+ * 图片工具导出：画布 = 取景窗口的原图像素，图片按 crop 1:1 铺满，文字按原图百分比叠上去。
+ * 与预览调用同一个 `paintScene`，所以字形、描边、打码位置两边一致。
+ */
+export async function renderImageDoc(
+  src: string, crop: { x: number; y: number; w: number; h: number } | null, layers: ComicTextLayer[], multiplier = 1,
+  marks: SceneMark[] = []
+): Promise<{ blob: Blob; width: number; height: number }> {
+  const im = await loadImage(src);
   if (!im) throw new Error('请先上传图片');
+  const view = crop ?? { x: 0, y: 0, w: im.naturalWidth, h: im.naturalHeight };
   const canvas = document.createElement('canvas');
-  canvas.width = im.naturalWidth * multiplier;
-  canvas.height = im.naturalHeight * multiplier;
+  canvas.width = Math.max(1, Math.round(view.w * multiplier));
+  canvas.height = Math.max(1, Math.round(view.h * multiplier));
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('无法创建图片画布');
   ctx.scale(multiplier, multiplier);
-  ctx.drawImage(im, 0, 0);
-  for (const layer of layers) {
-    const x = im.naturalWidth * layer.x / 100;
-    const y = im.naturalHeight * layer.y / 100;
-    const size = layer.fontSize;
-    ctx.save();
-    ctx.font = `${layer.bold ? '700' : '500'} ${size}px sans-serif`;
-    ctx.textBaseline = 'top'; ctx.lineJoin = 'round'; ctx.lineWidth = layer.outlineWidth * 2;
-    ctx.strokeStyle = layer.outline; ctx.fillStyle = layer.color;
-    const rows = layer.text.split('\n');
-    if (layer.vertical) {
-      rows.forEach((row, col) => Array.from(row).forEach((char, index) => {
-        const cx = x + (rows.length - 1 - col) * size * 1.12;
-        const cy = y + index * size * 1.12;
-        ctx.strokeText(char, cx, cy); ctx.fillText(char, cx, cy);
-      }));
-    } else rows.forEach((row, index) => {
-      const lineY = y + index * size * 1.2;
-      ctx.strokeText(row, x, lineY); ctx.fillText(row, x, lineY);
-    });
-    ctx.restore();
-  }
-  return new Promise(resolve => canvas.toBlob(blob => resolve(blob || new Blob()), 'image/png'));
+  const scene = createScene({
+    width: view.w,
+    height: view.h,
+    pictures: [{ src, crop: view }],
+    texts: layers.map(layer => ({ ...layer })),
+    marks: marks.map(mark => ({ width: mark.width, points: mark.points.map(point => ({ ...point })) }))
+  });
+  await paintScene(ctx, scene, [im]);
+  const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b || new Blob()), 'image/png'));
+  return { blob, width: canvas.width, height: canvas.height };
 }

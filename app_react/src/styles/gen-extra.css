@@ -5,12 +5,15 @@
 .history-rename input { max-width: 200px; }
 
 .shot.as-button { padding: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--panel-2); cursor: zoom-in; }
-.viewer-mask { position: fixed; inset: 0; padding: 2vh 2vw; background: rgba(42,38,32,.5); z-index: 95; display: grid; place-items: center; }
-/* 放大要铺满整个窗口：面板占满视口，图片按可用空间等比放大，不再固定在 58vh。 */
+.viewer-mask { position: fixed; inset: 0; padding: 2vh 2vw; background: rgba(42,38,32,.5); z-index: var(--z-viewer); display: grid; place-items: center; }
+/* 放大要铺满整个窗口：面板占满视口，图片按可用空间等比放大，不再固定在 58vh。
+   面板由 ImagePreview 用 Overlay 挂到 body，这里的 fixed/vh 才按真实视口算，不会被画布 zoom 缩放。 */
 .viewer-panel {
   position: relative;
   background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
-  box-shadow: 0 24px 60px rgba(42,38,32,.24); width: min(1600px, 96vw); height: 92vh;
+  box-shadow: 0 24px 60px rgba(42,38,32,.24);
+  width: min(1600px, 96vw); height: 92vh;
+  max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
   display: flex; flex-direction: column; overflow: hidden;
 }
 .viewer-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--border); }
@@ -37,12 +40,12 @@
 }
 .ref-dropzone.is-drag { border-color: var(--accent); background: rgba(178,59,46,.08); }
 .ref-thumb { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
-.ref-empty { color: var(--muted); font-size: 11.5px; flex: 1; }
+.ref-empty { color: var(--muted); font-size: var(--fs-sm); flex: 1; }
 .meta-panel { width: min(620px, 92vw); }
 .meta-body { padding: 12px 14px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
 .meta-line { margin: 0; font-size: 12px; }
 .meta-prompt {
-  margin: 0; font-family: var(--font-mono); font-size: 11.5px;
+  margin: 0; font-family: var(--font-mono); font-size: var(--fs-sm);
   background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
   padding: 8px; max-height: 160px; overflow: auto; white-space: pre-wrap; word-break: break-all;
 }
@@ -50,11 +53,68 @@
 /* 历史回收站：记录带 trashed 标记，图片还在磁盘，恢复即整包回写。 */
 .trash-list { display: flex; flex-direction: column; gap: var(--gap-2); }
 .trash-row { display: flex; align-items: center; gap: var(--gap-2); padding: var(--gap-2); border: 1px solid var(--border); border-radius: var(--r-sm); }
+/* 回收站多选：与历史页同一套形态（勾选行 + 批量条），文案也按「条」计。 */
+.trash-batch { display: flex; align-items: center; gap: var(--gap-3); flex-wrap: wrap; margin-bottom: var(--gap-2); }
+.trash-batch-count { font-size: var(--fs-sm); color: var(--text-2); }
+.trash-batch-count b { color: var(--text); font-variant-numeric: tabular-nums; }
+.trash-batch-actions { margin-left: auto; display: flex; align-items: center; gap: var(--gap-2); flex-wrap: wrap; }
+.trash-row.is-picking { cursor: pointer; }
+.trash-row.is-picking:hover { border-color: var(--accent); }
+.trash-row.is-picked { border-color: var(--accent); background: var(--accent-soft); }
+.trash-check {
+  width: 22px; height: 22px; flex: none; display: grid; place-items: center;
+  border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface); color: transparent;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
+}
+.trash-row.is-picked .trash-check { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .trash-thumb { width: 44px; height: 34px; flex: none; overflow: hidden; border-radius: 4px; background: var(--surface-2); display: grid; place-items: center; color: var(--faint); }
 .trash-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .trash-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.trash-main small { color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gen-cost-indicator{flex:0 0 auto;padding:6px 9px;border:1px solid var(--border);border-radius:var(--r-sm);color:var(--text-2);font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums}@media(max-width:760px){.gen-cost-indicator{font-size:10px;padding:4px 6px}}
-.character-prompts{display:flex;flex-direction:column;gap:7px;padding-bottom:9px;border-bottom:1px solid var(--border)}.character-prompts>header{display:flex;align-items:center;justify-content:space-between;gap:8px}.character-prompt-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.character-prompt-card{min-width:0;padding:8px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface-2);display:flex;flex-direction:column;gap:6px}.character-prompt-title{display:flex;align-items:center;gap:5px}.character-prompt-title>input{flex:1;min-width:0;width:0}.character-prompt-title label{display:flex;align-items:center;gap:4px;white-space:nowrap;font-size:10px}.character-prompt-card>label{display:grid;gap:3px;min-width:0;font-size:10.5px;color:var(--text-2)}.character-prompt-card textarea{width:100%;min-width:0;resize:vertical;border:1px solid var(--border);border-radius:var(--r-sm);padding:5px;background:var(--surface);color:var(--text);font:11px/1.45 var(--font-mono)}@media(max-width:760px){.character-prompt-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:480px){.character-prompt-grid{grid-template-columns:minmax(0,1fr)}}
-.character-prompt-actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
-.character-prompt-hint{margin:0;color:var(--muted);font-size:10px}.character-prompt-hint.is-warning{color:var(--warning,var(--accent))}
+.trash-main small { color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gen-cost-indicator{flex:0 0 auto;padding:6px 9px;border:1px solid var(--border);border-radius:var(--r-sm);color:var(--text-2);font-size: var(--fs-sm);white-space:nowrap;font-variant-numeric:tabular-nums}@media(max-width:760px){.gen-cost-indicator{font-size: var(--fs-xs);padding:4px 6px}}
+/* 逐张进度：窄窗里让位给生成按钮，只保留最简短的计数 */
+.gen-progress{flex:0 0 auto;padding:5px 9px;border:1px solid var(--accent-line);border-radius:var(--r-sm);background:var(--accent-soft);color:var(--accent-down);font-size: var(--fs-sm);white-space:nowrap;font-variant-numeric:tabular-nums}@media(max-width:760px){.gen-progress{font-size: var(--fs-xs);padding:3px 5px}}
+@media(max-width:760px){.cost-remaining{display:none}}
+/* ===== 角色提示词：标题栏小三角 + 右侧抽拉抽屉 =====
+   三角放进提示词窗口标题栏（或工作台栏头），正文滚到哪儿都点得到；
+   展开时三角朝下，收起时朝右，规则与其它窗口动作按钮一致。 */
+.char-trigger{position:relative;width:22px;height:22px;flex:0 0 22px;display:grid;place-items:center;padding:0;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--muted);cursor:pointer}
+.char-trigger:hover{border-color:var(--border-strong);background:var(--surface);color:var(--text)}
+.char-trigger.is-open{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent-down)}
+.char-trigger svg{display:block;transition:transform 150ms}
+.char-trigger:not(.is-open) svg{transform:rotate(-90deg)}
+.char-trigger-dot{position:absolute;right:2px;top:2px;width:5px;height:5px;border-radius:50%;background:var(--accent)}
+
+/* 工作台外层（图生图 / 恢复工作台时用）：抽屉定位参考系，禁止在 transform 容器里放浮层 */
+.gen-stage{position:relative;display:flex;flex:1;min-height:0}
+.gen-stage>*:not(.char-drawer){flex:1 1 auto;min-width:0}
+/* 抽屉本体：贴右侧内缘、上下铺满容器；关着时整体移出并被容器裁掉。
+   放进画布外壳（.cw-shell）就是与画布区同高的右侧面板，放进 .gen-stage 就退一个 gap。 */
+.char-drawer{position:absolute;top:0;bottom:0;right:0;width:clamp(300px,30vw,420px);z-index:var(--z-panel);display:flex;flex-direction:column;min-height:0;overflow:hidden;background:var(--surface);border-left:1px solid var(--border);box-shadow:-18px 0 44px rgba(42,38,32,.14);visibility:hidden;opacity:0;pointer-events:none;transform:translateX(100%);transition:transform .24s cubic-bezier(.32,.72,.28,1),opacity .18s,visibility 0s .24s}
+/* visibility 一起收：关着的抽屉不参与 Tab 顺序，也不留在无障碍树里 */
+.char-drawer.is-open{visibility:visible;opacity:1;pointer-events:auto;transform:translateX(0);transition:transform .24s cubic-bezier(.32,.72,.28,1),opacity .18s,visibility 0s 0s}
+.gen-stage>.char-drawer{top:var(--gap-3);bottom:var(--gap-3);right:var(--gap-3);border:1px solid var(--border);border-radius:var(--r-lg)}
+.char-drawer-hint{margin:0;padding:var(--gap-2) var(--gap-3);border-bottom:1px dashed var(--border);color:var(--muted);font-size:var(--fs-xs);line-height:1.5}
+.char-drawer-hint.is-warning{color:var(--warning,var(--accent))}
+.char-drawer .drawer-tools{padding:var(--gap-2) var(--gap-3)}
+.char-drawer .drawer-tools .mini{display:inline-flex;align-items:center;gap:4px}
+.char-drawer .drawer-tools .mini svg{display:block}
+/* 两个滚动区：左侧是 bench-prompts-body，右侧是这里，各自 overflow 互不影响 */
+.char-drawer-body{flex:1 1 auto;min-height:0;overflow:auto;padding:var(--gap-3);display:flex;flex-direction:column;gap:var(--gap-2)}
+.char-prompt-empty{margin:0;line-height:1.6}
+.char-prompt-list{display:flex;flex-direction:column;gap:var(--gap-2)}
+.char-prompt-row{display:flex;flex-direction:column;gap:var(--gap-2);padding:var(--gap-2) var(--gap-3) var(--gap-3);border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface-2)}
+.char-prompt-row-head{display:flex;align-items:center;gap:var(--gap-2);min-width:0}
+.char-prompt-index{flex:0 0 auto;color:var(--faint);font:11px/1 var(--font-mono)}
+.char-prompt-row-head>input{flex:1 1 auto;min-width:0;width:0;height:var(--h-xs);font-size:var(--fs-sm)}
+/* 删除按钮只用图标按钮本体（不挂 .danger，那个类会把它变成 36 高的实心按钮） */
+.char-row-del{flex:0 0 auto;width:var(--h-xs);height:var(--h-xs);color:var(--faint)}
+.char-row-del:hover{color:var(--danger);background:var(--danger-soft)}
+.char-row-del svg{display:block;width:13px;height:13px}
+.char-prompt-switch{flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;color:var(--text-2);font-size:var(--fs-xs);white-space:nowrap}
+.char-prompt-switch input{width:14px;height:14px}
+.char-prompt-field{display:grid;gap:3px;min-width:0;color:var(--text-2);font-size:var(--fs-xs)}
+.char-prompt-field textarea{width:100%;min-width:0;resize:vertical;padding:5px 6px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface);color:var(--text);font:11.5px/1.5 var(--font-mono)}
+/* 窄窗：抽屉不许超出容器，宽度收到容器以内 */
+@media(max-width:760px){.char-drawer{left:0;width:auto;max-width:none}}

@@ -30,7 +30,7 @@
   padding-left: 16px;
   border-left: 1px solid var(--border);
   font-family: var(--font-sans);
-  font-size: 10px; font-weight: 400;
+  font-size: var(--fs-xs); font-weight: 400;
   letter-spacing: .24em;
   color: var(--faint);
 }
@@ -70,7 +70,7 @@
 .side-head {
   padding: 16px 18px 10px;
   border-bottom: 0;
-  font-size: 10px; font-weight: 500;
+  font-size: var(--fs-xs); font-weight: 500;
   letter-spacing: .18em;
   color: var(--faint);
 }
@@ -78,7 +78,7 @@
 .tree-section { margin-top: 2px; }
 .tree-folder {
   padding: 15px 18px 6px;
-  font-size: 10px; letter-spacing: .16em;
+  font-size: var(--fs-xs); letter-spacing: .16em;
   color: var(--faint);
 }
 /* 分组行：4px 色卡条贴左缘 + 固定行高 + 等宽计数 */
@@ -103,7 +103,7 @@
 .tree-row.is-active .tree-count { color: var(--accent); }
 .tree-count {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
@@ -122,7 +122,7 @@
   padding: 0 20px;
   background: transparent;
   border-bottom: 1px dashed var(--border);
-  font-size: 11px;
+  font-size: var(--fs-sm);
   letter-spacing: .02em;
 }
 .library-cards { padding: 18px 20px 56px; }
@@ -169,7 +169,7 @@
 }
 /* 中文释义：卡面的第二行，等宽感的小字，承担「标本标签」的信息 */
 .tag-card-note {
-  font-size: 11px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -201,7 +201,7 @@
 /* 分组标题：像档案分类标签 */
 .group-heading {
   padding: 4px 2px 12px;
-  font-size: 11px; font-weight: 600;
+  font-size: var(--fs-sm); font-weight: 600;
   letter-spacing: .14em;
   text-transform: uppercase;
   color: var(--faint);
@@ -233,7 +233,7 @@
   content: counter(specimen, decimal-leading-zero);
   flex: none;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   letter-spacing: .02em;
   color: var(--accent);
@@ -247,7 +247,7 @@
 }
 .drawer-count {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--accent);
 }
 
@@ -270,7 +270,7 @@
 /* 计数改回无衬线 + 等宽数字，避免等宽字体把小数字拉成「1 9 5」 */
 .tree-count {
   font-family: var(--font-sans);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
   color: var(--faint);
@@ -298,7 +298,7 @@
   flex: none;
   width: 18px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--accent);
   opacity: .65;
@@ -339,9 +339,11 @@
 .ss-trigger:disabled { opacity: .55; cursor: not-allowed; }
 .ss-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ss-value.is-empty { color: var(--muted); }
-.ss-caret { flex: none; font-size: 9px; color: var(--muted); }
+.ss-caret { flex: none; font-size: var(--fs-xs); color: var(--muted); }
 .ss-pop {
-  position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 12;
+  /* 浮层挂 body + fixed：滚动容器（导入确认表）与 transform 容器里都不会被裁掉。
+     坐标由组件实测写内联样式，这里只管外观；层级取 --z-popover（高于弹窗，低于右键菜单）。 */
+  position: fixed; z-index: var(--z-popover);
   display: flex; flex-direction: column; gap: 5px; padding: 6px;
   background: var(--surface); border: 1px solid var(--border-strong);
   border-radius: var(--r-md); box-shadow: 0 14px 32px rgba(42,38,32,.16);
@@ -356,13 +358,13 @@
 .ss-opt:hover { background: var(--accent-softer); }
 .ss-opt.is-active { background: var(--accent-soft); color: var(--accent-down); font-weight: 600; }
 .ss-opt-label { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ss-opt-hint { flex: 1; min-width: 0; color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ss-empty { margin: 6px; font-size: 11px; color: var(--muted); }
+.ss-opt-hint { flex: 1; min-width: 0; color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-empty { margin: 6px; font-size: var(--fs-sm); color: var(--muted); }
 
 /* 确认入库：跨分组重复的「移入本组 / 去重跳过」开关 */
 .review-row { grid-template-columns: 28px minmax(0,1.5fr) 76px minmax(0,1.2fr) 160px 172px; }
 .review-match { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
-.review-match .mini { flex: none; height: 20px; padding: 0 6px; font-size: 10px; white-space: nowrap; }
+.review-match .mini { flex: none; height: 20px; padding: 0 6px; font-size: var(--fs-xs); white-space: nowrap; }
 .review-match .mini.is-active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-down); font-weight: 600; }
 
 /* ===== 生图历史与素材：两列卡片（对齐 Langbai 参考） ===== */
@@ -382,7 +384,7 @@
   padding: 0; border: 0; background: var(--panel-2); overflow: hidden; cursor: pointer;
 }
 .history-card-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.history-card-img .no-thumb { width: 100%; height: 100%; display: grid; place-items: center; color: var(--muted); font-size: 11px; }
+.history-card-img .no-thumb { width: 100%; height: 100%; display: grid; place-items: center; color: var(--muted); font-size: var(--fs-sm); }
 /* 星标即收藏：未收藏淡显、悬停卡片浮出，已收藏金色常显；点它不触发预览。 */
 .history-card-fav {
   position: absolute; top: 4px; right: 5px; z-index: 2;
@@ -398,15 +400,15 @@
 .history-card-fav.is-on { color: #f2c245; }
 .history-card-multi {
   position: absolute; top: 5px; left: 6px; padding: 1px 5px; border-radius: 8px;
-  background: rgba(0,0,0,.55); color: #fff; font-size: 10px; font-variant-numeric: tabular-nums;
+  background: rgba(0,0,0,.55); color: #fff; font-size: var(--fs-xs); font-variant-numeric: tabular-nums;
 }
 .history-card-foot { position: relative; height: 26px; display: flex; align-items: center; padding: 0 8px; }
 .history-card-model {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 10.5px; color: var(--muted); transition: opacity .12s ease;
+  font-size: var(--fs-xs); color: var(--muted); transition: opacity .12s ease;
 }
 .history-card-group {
-  position: absolute; inset: 3px 6px; max-width: none; font-size: 10.5px; padding: 1px 4px;
+  position: absolute; inset: 3px 6px; max-width: none; font-size: var(--fs-xs); padding: 1px 4px;
   opacity: 0; pointer-events: none; transition: opacity .12s ease;
 }
 .history-card:hover .history-card-group,
@@ -418,7 +420,7 @@
   display: inline-flex; align-items: center; gap: 3px; flex: none;
   height: 22px; padding: 0 3px 0 9px; border-radius: 999px;
   background: var(--accent-softer); color: var(--accent-down);
-  font-size: 11px; white-space: nowrap;
+  font-size: var(--fs-sm); white-space: nowrap;
 }
 .gen-parent button {
   width: 16px; height: 16px; display: grid; place-items: center; padding: 0;

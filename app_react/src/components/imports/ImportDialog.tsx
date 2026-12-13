@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getApi } from '../../lib/api';
 import {
-  breakdownText, categoryOptions, defaultTargetFor, findLibraryMatches, groupPathHint, isParentGroup,
+  breakdownText, categoryOptions, defaultTargetFor, findLibraryMatches, isParentGroup,
   isSectionMarkerText, groupLabel, pasteModeFor, targetOptionsFor, MERGE_GROUP
 } from '../../lib/domain';
 import { useLibrary } from '../../store/library';
 import type { ParsedEntry } from '../../types';
 import { Modal } from '../ui/Modal';
-import { SearchSelect } from '../ui/SearchSelect';
+import { GroupSelect } from '../library/GroupSelect';
 import { PasteMatchPanel } from './PasteMatchPanel';
 
 type Mode = 'merge' | 'artist' | 'tag';
@@ -62,6 +62,12 @@ export function ImportDialog({ open, onClose, onOpenCombo }: {
   const options = useMemo(() => categoryOptions(groups), [groups]);
   // 目标分组按模式收敛：画师只列画师分组，质量词只列非画师分组（与旧版一致）。
   const modeOptions = useMemo(() => targetOptionsFor(groups, mode), [groups, mode]);
+  // 确认表每行的目标分组同样只用 GroupSelect（全项目唯一控件），模式判据交给它过滤；
+  // 整串模式不按类别收窄，可写分组都能选。
+  const targetFilter = useMemo(() => {
+    if (mode !== 'artist' && mode !== 'tag') return undefined;
+    return (key: string) => modeOptions.some(option => option.key === key);
+  }, [mode, modeOptions]);
   // 整串可以放任意可写分组（父文件夹只作目录，不能挂词条）；「整合串」仍可选，只是不再被强制。
   const stringOptions = useMemo(() => {
     if (groups[MERGE_GROUP] && !isParentGroup(groups, MERGE_GROUP) && !options.some(option => option.key === MERGE_GROUP)) {
@@ -356,17 +362,11 @@ export function ImportDialog({ open, onClose, onOpenCombo }: {
               {usesString && (
                 <div className="form-row">
                   <span className="form-label">整串存放在</span>
-                  <SearchSelect
+                  <GroupSelect
                     value={stringTarget}
                     onChange={setStringTarget}
-                    options={stringOptions.map(option => ({
-                      key: option.key,
-                      label: groupLabel(groups, option.key),
-                      hint: groupPathHint(groups, sections, option.key) || undefined
-                    }))}
+                    extra={[MERGE_GROUP]}
                     placeholder="选择分组…"
-                    searchPlaceholder="搜索分组名…"
-                    emptyText="没有匹配的分组"
                     ariaLabel="整串存放分组"
                   />
                 </div>
@@ -374,17 +374,11 @@ export function ImportDialog({ open, onClose, onOpenCombo }: {
               {usesTags && mode !== 'merge' && (
                 <div className="form-row">
                   <span className="form-label">词组归到</span>
-                  <SearchSelect
+                  <GroupSelect
                     value={target}
                     onChange={setTarget}
-                    options={modeOptions.map(option => ({
-                      key: option.key,
-                      label: groupLabel(groups, option.key),
-                      hint: groupPathHint(groups, sections, option.key) || undefined
-                    }))}
+                    filter={name => modeOptions.some(option => option.key === name)}
                     placeholder="选择分组…"
-                    searchPlaceholder="搜索分组名…"
-                    emptyText="没有匹配的分组"
                     ariaLabel="入库目标分组"
                   />
                 </div>
@@ -479,19 +473,17 @@ export function ImportDialog({ open, onClose, onOpenCombo }: {
                     value={entry.zh || ''}
                     onChange={event => setReview(prev => prev.map((item, i) => (i === index ? { ...item, zh: event.target.value } : item)))}
                   />
-                  <select
+                  <GroupSelect
                     value={entry.target}
-                    onChange={event => setReview(prev => prev.map((item, i) => {
+                    ariaLabel={`第 ${index + 1} 条的目标分组`}
+                    placeholder="待选择…"
+                    filter={targetFilter}
+                    onChange={nextTarget => setReview(prev => prev.map((item, i) => {
                       if (i !== index) return item;
-                      const nextTarget = event.target.value;
                       const origin = item.matched && item.matched.group !== nextTarget ? item.matched.group : undefined;
                       return { ...item, target: nextTarget, origin, move: origin ? item.move : false };
                     }))}
-                  >
-                    {!entry.target && <option value="">待选择…</option>}
-                    {entry.target && !groups[entry.target] && <option value={entry.target}>{entry.target}</option>}
-                    {options.map(option => <option key={option.key} value={option.key}>{groupLabel(groups, option.key)}</option>)}
-                  </select>
+                  />
                   <span className="review-match">
                     {entry.matched ? `已在「${groupLabel(groups, entry.matched.group)}」` : '新词条'}
                     {entry.origin && (

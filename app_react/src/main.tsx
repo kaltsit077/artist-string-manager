@@ -1,6 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { QuickApp } from './QuickApp';
 import { applyTheme, getTheme, watchSystemTheme } from './lib/theme';
 // 样式按域拆分，导入顺序即层叠顺序，不要重排。
 import './styles/tokens.css';
@@ -16,12 +17,19 @@ import './styles/version.css';
 import './styles/refinements.css';
 import './styles/identity.css';
 import './styles/canvas.css';
+import './styles/history.css';
+import './styles/archive.css';
+import './styles/ai.css';
 
 applyTheme(getTheme());
 watchSystemTheme();
 
+// 主窗与小窗共用同一个渲染入口与同一份构建产物：小窗靠 ?quick=1 区分，
+// 内容仍是词库本体（LibraryModule），不另写页面。
+const quickWindow = new URLSearchParams(window.location.search).has('quick');
+
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <App />
+    {quickWindow ? <QuickApp /> : <App />}
   </React.StrictMode>
 );

@@ -65,4 +65,5 @@ docs/screenshots.bak-before-cinnabar/
 # 本地归档 / 临时工作区 / 安装包产物：只在本机保留，不入库
 /_archive/
 /.scratch/
+app_react/.scratch/
 /release/

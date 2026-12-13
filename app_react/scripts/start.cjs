@@ -98,7 +98,6 @@ function buildState() {
   const sources = [
     path.join(APP_DIR, 'src'),
     path.join(APP_DIR, 'electron'),
-    path.join(APP_DIR, 'quick'),
     path.join(APP_DIR, 'index.html'),
     path.join(APP_DIR, 'vite.config.ts'),
     path.join(APP_DIR, 'tsconfig.json'),

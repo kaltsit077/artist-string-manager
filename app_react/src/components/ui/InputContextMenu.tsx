@@ -1,13 +1,38 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getApi } from '../../lib/api';
+import { parseTagWeight, reweightSelection, WEIGHT_PRESETS } from '../../lib/format';
 import { ContextMenu, type MenuItem } from './Modal';
+import { TranslateCard } from './TranslateCard';
 
 const TEXT_INPUTS = ['text', 'search', 'url', 'tel', 'email', 'password', 'number', ''];
 
-// 提示词框选中内容入库：由生图页注册处理器，输入框右键菜单只负责把选中的文字递过去。
-let selectionLibraryHandler: ((text: string) => void) | null = null;
-export function registerSelectionLibrary(handler: ((text: string) => void) | null) {
+// 选中词加权的档位：小于 1 是减弱，大于 1 是强调。数值写法与词库权重同一套（`1.2::tag::`）。
+// 档位本身来自 lib/format 的 WEIGHT_PRESETS（0.1~2.0，步长 0.1），与词条清单下拉共用一份。
+
+/** 选区里真正会被改写的词条数（按逗号/换行切）。 */
+function countSelectionTags(text: string): number {
+  return String(text || '').split(/[\n,，]+/).filter(part => part.trim()).length;
+}
+
+/** 选区里已经带权重的词条数：决定「取消权重」是否可点。 */
+function countWeightedTags(text: string): number {
+  return String(text || '').split(/[\n,，]+/)
+    .map(part => part.trim())
+    .filter(Boolean)
+    .filter(part => parseTagWeight(part).weight !== 1).length;
+}
+
+// 提示词框选中内容入库：由生图页注册处理器，输入框右键菜单只负责把选中的文字和
+// 它所在的正文段（正面 / 负面）一起递过去——存整串时要分得清哪段是正面、哪段是负面。
+let selectionLibraryHandler: ((text: string, field: 'text' | 'negative') => void) | null = null;
+export function registerSelectionLibrary(handler: ((text: string, field: 'text' | 'negative') => void) | null) {
   selectionLibraryHandler = handler;
+}
+
+// 提示词框选中画师串后抽卡：同样由生图页注册，和入库菜单项共用选区。
+let selectionDrawHandler: ((text: string) => void) | null = null;
+export function registerSelectionArtistDraw(handler: ((text: string) => void) | null) {
+  selectionDrawHandler = handler;
 }
 
 // 输入框右键菜单：Electron 在 Windows 上没有应用菜单时，原生右键只剩「检查」，
@@ -17,6 +42,8 @@ export function useInputContextMenu(onToast: (message: string) => void) {
   const [state, setState] = useState<{ open: boolean; x: number; y: number; items: MenuItem[]; actions: Record<string, () => void> }>({
     open: false, x: 0, y: 0, items: [], actions: {}
   });
+  // 翻译浮层：有选中就翻选中，没选中就翻这一框；只读结果，不回写提示词。
+  const [translate, setTranslate] = useState<{ text: string; at: { x: number; y: number } } | null>(null);
 
   const replaceRange = useCallback((el: HTMLInputElement | HTMLTextAreaElement, text: string, from: number, to: number) => {
     const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -45,13 +72,28 @@ export function useInputContextMenu(onToast: (message: string) => void) {
       const end = Number.isInteger(input.selectionEnd) ? input.selectionEnd! : value.length;
       const hasSelection = end > start;
       const readOnly = Boolean(input.readOnly || input.disabled);
-      const canSaveSelection = hasSelection && Boolean(selectionLibraryHandler)
-        && (el as HTMLElement).dataset.promptSelection === '1';
+      const isPromptSelection = (el as HTMLElement).dataset.promptSelection === '1';
+      const canSaveSelection = hasSelection && Boolean(selectionLibraryHandler) && isPromptSelection;
+      const canDrawSelection = hasSelection && Boolean(selectionDrawHandler) && isPromptSelection;
       const selectedText = value.slice(start, end);
+      // 加权只作用于提示词分段框，且要能写回去（只读的框不给改）。
+      const canWeightSelection = hasSelection && isPromptSelection && !readOnly;
+      const weightedCount = canWeightSelection ? countWeightedTags(selectedText) : 0;
+      const selectedTagCount = canWeightSelection ? countSelectionTags(selectedText) : 0;
+      // 翻译只给提示词框：选中就翻选中，没选中就翻整框。结果只是浮层，不改正文。
+      const translateText = hasSelection ? selectedText : value;
+      const canTranslate = isPromptSelection && !readOnly && Boolean(String(translateText || '').trim());
       const copyText = () => {
         const text = hasSelection ? value.slice(start, end) : value;
         api?.copy(text);
         onToast('已复制');
+      };
+      const applyWeight = (weight: number) => {
+        const next = reweightSelection(selectedText, weight);
+        replaceRange(input, next, start, end);
+        // 改完保持同一段仍被选中，方便连着调档位；React 受控值已经同步过，这里直接改选区不会被覆盖。
+        try { input.setSelectionRange(start, start + next.length); } catch { /* 支持不到就退化为光标在尾部 */ }
+        onToast(weight === 1 ? `已取消 ${selectedTagCount} 条权重` : `已加权 ${selectedTagCount} 条 → ${weight}`);
       };
 
       // 撤销不进右键菜单（快捷键 Ctrl+Z 仍是浏览器原生行为，不受影响）。
@@ -68,8 +110,15 @@ export function useInputContextMenu(onToast: (message: string) => void) {
           });
         },
         selectAll: () => { input.focus(); input.select(); },
-        saveSelection: () => selectionLibraryHandler?.(selectedText)
+        translate: () => setTranslate({ text: translateText, at: { x: event.clientX, y: event.clientY } }),
+        saveSelection: () => selectionLibraryHandler?.(selectedText,
+          (el as HTMLElement).dataset.promptField === 'negative' ? 'negative' : 'text'),
+        drawSelection: () => selectionDrawHandler?.(selectedText)
       };
+      if (canWeightSelection) {
+        for (const weight of WEIGHT_PRESETS) actions[`weight:${weight}`] = () => applyWeight(weight);
+        actions['weight:reset'] = () => applyWeight(1);
+      }
 
       setState({
         open: true,
@@ -81,9 +130,22 @@ export function useInputContextMenu(onToast: (message: string) => void) {
           { key: 'copy', label: '复制' },
           { key: 'paste', label: '粘贴', disabled: readOnly },
           { key: 'selectAll', label: '全选', disabled: !value },
-          ...(canSaveSelection
+          ...(canWeightSelection || canSaveSelection || canDrawSelection || canTranslate
             ? [{ key: 'sep', label: '', separator: true },
-              { key: 'saveSelection', label: '将选中内容添加到词库' }]
+              ...(canWeightSelection
+                ? [{
+                  key: 'weight',
+                  label: '加权选中词',
+                  children: [
+                    ...WEIGHT_PRESETS.filter(weight => weight !== 1).map(weight => ({ key: `weight:${weight}`, label: String(weight) })),
+                    { key: 'weight-sep', label: '', separator: true },
+                    { key: 'weight:reset', label: '取消权重', disabled: weightedCount === 0 }
+                  ]
+                }]
+                : []),
+              ...(canTranslate ? [{ key: 'translate', label: hasSelection ? '翻译选中内容' : '翻译这一段' }] : []),
+              ...(canSaveSelection ? [{ key: 'saveSelection', label: '将选中内容添加到词库' }] : []),
+              ...(canDrawSelection ? [{ key: 'drawSelection', label: '画师串抽卡' }] : [])]
             : [])
         ]
       });
@@ -94,14 +156,23 @@ export function useInputContextMenu(onToast: (message: string) => void) {
   }, [api, onToast, replaceRange]);
 
   const menu = (
-    <ContextMenu
-      open={state.open}
-      x={state.x}
-      y={state.y}
-      items={state.items}
-      onClose={() => setState(prev => ({ ...prev, open: false }))}
-      onPick={key => state.actions[key]?.()}
-    />
+    <>
+      <ContextMenu
+        open={state.open}
+        x={state.x}
+        y={state.y}
+        items={state.items}
+        onClose={() => setState(prev => ({ ...prev, open: false }))}
+        onPick={key => state.actions[key]?.()}
+      />
+      <TranslateCard
+        open={Boolean(translate)}
+        text={translate?.text || ''}
+        at={translate?.at || null}
+        onClose={() => setTranslate(null)}
+        onToast={onToast}
+      />
+    </>
   );
 
   return menu;

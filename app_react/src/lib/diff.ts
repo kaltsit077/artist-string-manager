@@ -3,10 +3,20 @@
 
 export type TokenDiff = { text: string; kind: 'same' | 'added' | 'removed' };
 export type FieldDiff = { label: string; before: string; after: string; seed?: boolean };
+/** 单段对照：tokens 是「应用后」的样子，删掉的词留在原位并标红。 */
+export type SegmentDiff = {
+  name: string;
+  beforeName: string;
+  tokens: TokenDiff[];
+  added: number;
+  removed: number;
+  kind: 'same' | 'changed' | 'added' | 'removed';
+};
 export type BackfillDiff = {
   prompt: TokenDiff[];
   negative: TokenDiff[];
   fields: FieldDiff[];
+  segments: SegmentDiff[];
   changed: boolean;
 };
 
@@ -44,6 +54,55 @@ export function promptOf(rec: any): string {
   return fields.map((item: any) => text(item?.text)).filter(Boolean).join(', ');
 }
 
+const fieldsOf = (rec: any): any[] =>
+  Array.isArray(rec?.fields) ? rec.fields.filter((item: any) => item && typeof item === 'object') : [];
+
+/**
+ * 逐段对照：先按段名对齐，剩下的按顺序补位。
+ * 段数不一致时，多出来的一段整体算新增 / 移除，不会把后面每段都标成变化。
+ */
+export function segmentDiffs(current: any, candidate: any): SegmentDiff[] {
+  const a = fieldsOf(current);
+  const b = fieldsOf(candidate);
+  if (!a.length && !b.length) return [];
+  const taken = b.map(() => false);
+  const match: number[] = a.map(() => -1);
+  a.forEach((left, index) => {
+    const name = text(left?.name);
+    if (!name) return;
+    const at = b.findIndex((right, i) => !taken[i] && text(right?.name) === name);
+    if (at < 0) return;
+    taken[at] = true;
+    match[index] = at;
+  });
+  let cursor = 0;
+  a.forEach((_left, index) => {
+    if (match[index] >= 0) return;
+    while (cursor < b.length && taken[cursor]) cursor++;
+    if (cursor < b.length) { taken[cursor] = true; match[index] = cursor; }
+  });
+  const out: SegmentDiff[] = a.map((left, index) => {
+    const at = match[index];
+    const right = at >= 0 ? b[at] : null;
+    const beforeName = text(left?.name);
+    const name = right ? text(right?.name) : beforeName;
+    const tokenDiff: TokenDiff[] = right
+      ? diffTokens(tokens(left?.text), tokens(right?.text))
+      : tokens(left?.text).map(item => ({ text: item, kind: 'removed' as const }));
+    const added = tokenDiff.filter(item => item.kind === 'added').length;
+    const removed = tokenDiff.filter(item => item.kind === 'removed').length;
+    const kind: SegmentDiff['kind'] = !right ? 'removed'
+      : added || removed || name !== beforeName ? 'changed' : 'same';
+    return { name: name || '未命名', beforeName, tokens: tokenDiff, added, removed, kind };
+  });
+  b.forEach((right, at) => {
+    if (taken[at]) return;
+    const tokenDiff: TokenDiff[] = tokens(right?.text).map(item => ({ text: item, kind: 'added' as const }));
+    out.push({ name: text(right?.name) || '未命名', beforeName: '', tokens: tokenDiff, added: tokenDiff.length, removed: 0, kind: 'added' });
+  });
+  return out;
+}
+
 const PARAM_FIELDS: Array<[string, string, (rec: any) => string]> = [
   ['model', '模型', rec => text(rec?.model)],
   ['size', '尺寸', rec => {
@@ -67,12 +126,15 @@ const PARAM_FIELDS: Array<[string, string, (rec: any) => string]> = [
 export function backfillDiff(current: any, candidate: any): BackfillDiff {
   const prompt = diffTokens(tokens(promptOf(current)), tokens(promptOf(candidate)));
   const negative = diffTokens(tokens(current?.negative), tokens(candidate?.negative));
+  const segments = segmentDiffs(current, candidate);
   const fields: FieldDiff[] = [];
   for (const [key, label, read] of PARAM_FIELDS) {
     const before = read(current), after = read(candidate);
     if (before === after) continue;
     fields.push({ label, before: before || '—', after: after || '—', seed: key === 'seed' });
   }
-  const changed = [...prompt, ...negative].some(item => item.kind !== 'same') || fields.length > 0;
-  return { prompt, negative, fields, changed };
+  const changed = [...prompt, ...negative].some(item => item.kind !== 'same')
+    || segments.some(item => item.kind !== 'same')
+    || fields.length > 0;
+  return { prompt, negative, segments, fields, changed };
 }

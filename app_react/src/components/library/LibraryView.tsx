@@ -2,18 +2,24 @@ import { useCallback, useMemo, useState } from 'react';
 import { getApi } from '../../lib/api';
 import {
   categoryOptions, cleanWeight, comboRecordText, currentEntries, duplicateGroups, formatTag, groupFullPath, groupSubtree,
-  groupLabel, HISTORY_GROUP, isArtistGroup, isParentGroup, matchesTag, MERGE_GROUP, num, pasteModeFor,
+  groupLabel, groupPathHint, HISTORY_GROUP, isArtistGroup, isParentGroup, looksLikeArtistString, matchesTag, MERGE_GROUP, num, pasteModeFor,
   sortEntries, tagIndexOf, UNSECTIONED_KEY, type GroupRow
 } from '../../lib/domain';
 import { clearThumb } from '../../lib/thumbs';
 import { useLibrary, entryKey } from '../../store/library';
-import type { Entry, Tag } from '../../types';
+import type { Entry, Tag, VariantRef } from '../../types';
 import { ContextMenu, FormDialog, Modal, type MenuItem } from '../ui/Modal';
 import { chooseAction, confirmAction } from '../ui/Confirm';
 import { GroupTree, type GroupDragPayload, type TagDragPayload } from './GroupTree';
 import { TagCard } from './TagCard';
+import { VariantDeck } from './VariantDeck';
 import { GroupEditor, SectionsManager, TagEditor, TargetPicker } from './Dialogs';
 import { BlockEditor } from '../combo/BlockEditor';
+
+/** 画师串卡的一键应用判据：分组必须是画师串，正文判据复用 domain 的同一份。 */
+function isArtistString(group: string, text: string): boolean {
+  return group === '画师串' && looksLikeArtistString(text);
+}
 
 type ContextState =
   | { kind: 'tag'; entry: Entry; x: number; y: number }
@@ -32,7 +38,17 @@ export type DictRequest = {
 };
 
 // 词库主视图：目录树 + 词条卡片 + 搜索 + 批量操作。
-export function LibraryView({ onOpenImport, onSearchDict }: { onOpenImport: () => void; onSearchDict: (request: DictRequest) => void }) {
+// compact：窄容器里用——目录树换成下拉选组，省出横向空间给卡片。宿主是词库小窗
+// （`src/QuickApp.tsx` → `LibraryModule`），画布上不再有词库模块窗口。
+export function LibraryView({ onOpenImport, onSearchDict, onApplyToGen, compact = false, combo = true }: {
+  onOpenImport: () => void;
+  onSearchDict: (request: DictRequest) => void;
+  /** 画师串卡一键应用；不传（词库小窗里）就不出这个按钮。正负两段一起带过去。 */
+  onApplyToGen?: (payload: { text: string; negative: string }) => void;
+  compact?: boolean;
+  /** 组合动作：组合抽屉只在主窗，词库小窗传 false——否则「加入组合」会写进一份看不见也带不走的列表。 */
+  combo?: boolean;
+}) {
   const lib = useLibrary();
   const api = getApi();
   const { groups, sections, current, items, selecting, selected, separator, toast, mutate } = lib;
@@ -41,6 +57,9 @@ export function LibraryView({ onOpenImport, onSearchDict }: { onOpenImport: () =
   const [context, setContext] = useState<ContextState>(null);
   const [tagEditor, setTagEditor] = useState<Entry | null>(null);
   const [blockEntry, setBlockEntry] = useState<Entry | null>(null);
+  const [deckEntry, setDeckEntry] = useState<Entry | null>(null);
+  // 画师串卡 → 绑到某条质量串：只在提交时写质量卡的 variants。
+  const [bindTo, setBindTo] = useState<Entry | null>(null);
   const [groupEditor, setGroupEditor] = useState<{ name: string | null; parent: string | null } | null>(null);
   const [sectionsOpen, setSectionsOpen] = useState(false);
   const [target, setTarget] = useState<TargetRequest>(null);
@@ -55,10 +74,46 @@ export function LibraryView({ onOpenImport, onSearchDict }: { onOpenImport: () =
   const favOnly = sortMode === 'fav';
   const search = query.trim().toLocaleLowerCase();
 
-  const sectionsData = useMemo(() => {
-    if (!search) {
-      if (!current) return [];
-      return [{ group: current, items: sortEntries(groups, currentEntries(groups, current), sortMode), history: false }];
+  // 小窗里若当前分组是空的（默认停在「整合串」时常见），退回「全部分组」，
+  // 免得窗口一打开就是一片空白。只影响显示，不改词库状态。
+  const viewCurrent = compact && current && currentEntries(groups, current).length === 0 ? '' : current;
+
+  // 下拉选项：带目录前缀便于区分同名分组；当前分组不在常规选项里时补一条（整合串、父分类）。
+  const compactOptions = useMemo(() => {
+    const list = categoryOptions(groups).map(option => {
+      const hint = groupPathHint(groups, sections, option.key);
+      return { key: option.key, label: hint ? `${hint} · ${option.label}` : option.label };
+    });
+    if (current && !list.some(option => option.key === current)) {
+      list.unshift({ key: current, label: groupLabel(groups, current) });
+    }
+    return list;
+  }, [groups, sections, current]);
+
+  // 「绑定到画面质量串…」的候选：除画师串分组以外的整串卡（画面质量及其子分组）。
+  // 只列卡片式分组，单条词条当不了底座。
+  const bindTargetOptions = useMemo(() => {
+    const out: Array<{ key: string; label: string }> = [];
+    for (const [group, data] of Object.entries(groups)) {
+      if (group === '画师串' || data?.layout === 'compact') continue;
+      for (const tag of data?.tags || []) {
+        const label = String(tag.display_name || tag.text).trim();
+        if (!label) continue;
+        out.push({ key: `${group}\u0000${label}`, label: `${groupLabel(groups, group)} · ${label}` });
+      }
+    }
+    return out;
+  }, [groups]);
+
+  const sectionsData = useMemo(() => {    if (!search) {
+      if (!viewCurrent) {
+        // 全部分组：按名字列出所有有词条的分组，跳过父分类（否则子分组的词会被列两遍）。
+        return Object.keys(groups)
+          .filter(name => name !== MERGE_GROUP && !isParentGroup(groups, name) && (groups[name]?.tags || []).length)
+          .sort((a, b) => groupLabel(groups, a).localeCompare(groupLabel(groups, b), 'zh-Hans-CN'))
+          .map(name => ({ group: name, items: sortEntries(groups, currentEntries(groups, name), 'asc'), history: false }));
+      }
+      return [{ group: viewCurrent, items: sortEntries(groups, currentEntries(groups, viewCurrent), sortMode), history: false }];
     }
     const out: Array<{ group: string; items: Entry[]; history: boolean }> = [];
     for (const [group, data] of Object.entries(groups)) {
@@ -78,7 +133,7 @@ export function LibraryView({ onOpenImport, onSearchDict }: { onOpenImport: () =
       });
     }
     return out;
-  }, [groups, current, search, sortMode, favOnly, lib.history]);
+  }, [groups, viewCurrent, current, search, sortMode, favOnly, lib.history]);
 
   const total = sectionsData.reduce((n, section) => n + section.items.length, 0);
   const selectedEntries = useMemo(
@@ -92,6 +147,13 @@ export function LibraryView({ onOpenImport, onSearchDict }: { onOpenImport: () =
       `已复制 ${num(entry.tag.weight)} ${String(entry.tag.text).slice(0, 24)}`
     );
   }, [groups, lib]);
+
+  // 画师串卡的「应用到生图」：只把纯画师串送过去，整串画风词仍然走复制/变体面板。
+  // 带负面时一并送过去：正负两段在生图页分别落到正向/负向分段，不合并成一段。
+  const applyEntry = useCallback((entry: Entry) => {
+    if (!onApplyToGen) return;
+    onApplyToGen({ text: entry.tag.text, negative: entry.tag.negative || '' });
+  }, [onApplyToGen]);
 
   // 顶栏「复制整组」与右键「复制整组」共用同一实现。
   const copyGroupBy = useCallback((name: string) => {
@@ -248,9 +310,41 @@ export function LibraryView({ onOpenImport, onSearchDict }: { onOpenImport: () =
   // 画师分组走「搜作品」，其余走「查词典」：与旧版右键菜单同一套判断。
   const contextIsArtist = context?.kind === 'tag' ? isArtistGroup(groups, context.entry.group) : false;
 
+  // 变体绑定：只存引用（组名 + 卡名），画师串卡改了权重变体跟着变；改名后要在面板里重新勾。
+  const bindVariants = async (refs: VariantRef[]) => {
+    const entry = deckEntry;
+    if (!entry) return;
+    const at = entry.index ?? tagIndexOf(groups[entry.group]?.tags || [], entry.tag);
+    await mutate(draft => {
+      const tag = draft[entry.group]?.tags?.[at];
+      if (!tag) return;
+      if (refs.length) tag.variants = refs;
+      else delete tag.variants;
+    });
+    setDeckEntry(prev => prev ? { ...prev, tag: { ...prev.tag, variants: refs.length ? refs : undefined } } : prev);
+    toast(refs.length ? `已绑定 ${refs.length} 版画师串` : '已清空变体绑定');
+  };
+
+  // 变体面板里直接改整串正文：正面写回 text，负面留空就删掉这个键（不留空字符串）。
+  const saveCardPatch = async (patch: Partial<Tag>) => {
+    const entry = deckEntry;
+    if (!entry) return;
+    const at = entry.index ?? tagIndexOf(groups[entry.group]?.tags || [], entry.tag);
+    const next: Tag = { ...entry.tag, ...patch };
+    if (!String(next.negative || '').trim()) delete next.negative;
+    await mutate(draft => {
+      const list = draft[entry.group]?.tags;
+      if (list && at >= 0 && list[at]) list[at] = next;
+    });
+    setDeckEntry(prev => prev ? { ...prev, tag: next } : prev);
+  };
+
   const tagMenu: MenuItem[] = context?.kind === 'tag' ? [
-    { key: 'combo', label: '加入组合' },
+    ...(combo ? [{ key: 'combo', label: '加入组合' }] : []),
     { key: 'copy', label: '复制词条' },
+    ...(onApplyToGen && isArtistString(context.entry.group, context.entry.tag.text)
+      ? [{ key: 'apply', label: '应用到生图（画师段）' }]
+      : []),
     { key: 'copyZh', label: '复制中文说明' },
     contextIsArtist
       ? { key: 'danbooru', label: '搜索该画师的作品' }
@@ -259,6 +353,12 @@ export function LibraryView({ onOpenImport, onSearchDict }: { onOpenImport: () =
     { key: 'sep1', label: '', separator: true },
     { key: 'edit', label: '编辑词条…' },
     { key: 'blocks', label: '块视图（看结构）…' },
+    { key: 'variants', label: context?.kind === 'tag' && context.entry.tag.variants?.length ? '画师串变体…（已绑）' : '画师串变体…' },
+    // 反向入口：在画师串卡上直接把这一版挂到某条画面质量串下。
+    // 引用只存在质量卡的 variants 里，所以这里不要另存一份「我属于谁」。
+    ...(context?.kind === 'tag' && isArtistGroup(groups, context.entry.group)
+      ? [{ key: 'bindTo', label: '绑定到画面质量串…' }]
+      : []),
     { key: 'images', label: '导入图片…' },
     { key: 'open', label: '打开图片目录', disabled: !context.entry.tag.folder },
     { key: 'sep2', label: '', separator: true },
@@ -317,6 +417,7 @@ export function LibraryView({ onOpenImport, onSearchDict }: { onOpenImport: () =
     const entry = context.entry;
     if (key === 'combo') return lib.addCombo(entry);
     if (key === 'copy') return copyEntry(entry);
+    if (key === 'apply') { applyEntry(entry); return; }
     if (key === 'copyZh') {
       if (entry.tag.note?.trim()) { void lib.copyText(entry.tag.note.trim(), '中文说明已复制'); return; }
       const result = await api?.translate(entry.tag.text, entry.group).catch(() => null);
@@ -339,6 +440,8 @@ export function LibraryView({ onOpenImport, onSearchDict }: { onOpenImport: () =
     }
     if (key === 'edit') { setTagEditor(entry); return; }
     if (key === 'blocks') { setBlockEntry(entry); return; }
+    if (key === 'variants') { setDeckEntry(entry); return; }
+    if (key === 'bindTo') { setBindTo(entry); return; }
     if (key === 'images') return lib.importImages(entry);
     if (key === 'open') { if (entry.tag.folder) api?.openFolder(entry.tag.folder); return; }
     if (key === 'move') { setTarget({ title: `移动「${entry.tag.text}」到分组`, entries: [entry], copy: false }); return; }
@@ -484,11 +587,14 @@ export function LibraryView({ onOpenImport, onSearchDict }: { onOpenImport: () =
             selecting={selecting}
             selected={selected.has(entryKey(entry))}
             onOpen={item => (selecting ? lib.toggleSelected(item) : copyEntry(item))}
+            onOpenVariants={item => setDeckEntry(item)}
             onToggleSelect={lib.toggleSelected}
-            onCombo={lib.addCombo}
+            onCombo={combo ? lib.addCombo : undefined}
             onContext={(item, event) => setContext({ kind: 'tag', entry: item, x: event.clientX, y: event.clientY })}
             onSetPreview={(item, file) => { void lib.setPreviewImage(item, file); }}
             onImportPreview={item => { void lib.importPreviewImages(item); }}
+            onImportHistoryPreview={(item, source) => lib.importHistoryPreview(item, source)}
+            onApply={onApplyToGen && isArtistString(entry.group, entry.tag.text) ? applyEntry : undefined}
           />
         ))}
       </div>
@@ -496,7 +602,8 @@ export function LibraryView({ onOpenImport, onSearchDict }: { onOpenImport: () =
   };
 
   return (
-    <div className="library-view">
+    <div className={`library-view${compact ? ' is-canvas' : ''}`}>
+      {!compact && (
       <aside className="library-side">
         <div className="side-head">
           <span>词库目录</span>
@@ -520,9 +627,25 @@ export function LibraryView({ onOpenImport, onSearchDict }: { onOpenImport: () =
           onContextSection={(sectionKey, event) => setContext({ kind: 'section', sectionKey, x: event.clientX, y: event.clientY })}
         />
       </aside>
+      )}
 
       <section className="library-main">
         <header className="library-toolbar">
+          {compact && (
+            <div className="tb-group is-grow">
+              <select
+                className="canvas-group-select"
+                value={viewCurrent || ''}
+                onChange={event => lib.setCurrent(event.target.value)}
+                aria-label="选择分组"
+              >
+                <option value="">全部分组</option>
+                {compactOptions.map(option => (
+                  <option key={option.key} value={option.key}>{option.label}</option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="tb-group is-grow">
             <input
               className="search-input"
@@ -569,16 +692,13 @@ export function LibraryView({ onOpenImport, onSearchDict }: { onOpenImport: () =
         </header>
 
         <div className="library-stats">
-          <span>{search ? '全部分组' : current ? groupLabel(groups, current) : '全部分组'}</span>
-          <span className="muted">{total} 条{search ? ' · 全部' : ''}</span>
+          <span>{search || !viewCurrent ? '全部分组' : groupLabel(groups, viewCurrent)}</span>
+          <span className="muted">{total} 条{search || !viewCurrent ? ' · 全部' : ''}</span>
           <span className="grow" />
           {retranslate && (
             <button type="button" className="quiet small" onClick={undoRetranslate}>
               撤回「{groupLabel(groups, retranslate.group)}」译名修正
             </button>
-          )}
-          {api && (
-            <button type="button" className="ghost small" onClick={() => { api.openQuickPalette(); }}>打开小窗</button>
           )}
         </div>
 
@@ -625,11 +745,13 @@ export function LibraryView({ onOpenImport, onSearchDict }: { onOpenImport: () =
                 void lib.copyText(text, `已复制 ${selectedEntries.length} 条`);
               }}
             >复制所选</button>
-            <button
-              type="button" className="ghost small"
-              disabled={!selectedEntries.length}
-              onClick={() => selectedEntries.forEach(entry => lib.addCombo(entry))}
-            >加入组合</button>
+            {combo && (
+              <button
+                type="button" className="ghost small"
+                disabled={!selectedEntries.length}
+                onClick={() => selectedEntries.forEach(entry => lib.addCombo(entry))}
+              >加入组合</button>
+            )}
             <span className="grow" />
             <button type="button" className="ghost small danger" disabled={!selectedEntries.length} onClick={() => removeEntries(selectedEntries)}>删除</button>
             <button type="button" className="ghost small" onClick={() => lib.clearSelected()}>清空</button>
@@ -801,6 +923,52 @@ export function LibraryView({ onOpenImport, onSearchDict }: { onOpenImport: () =
           placeholder={'long_hair\n1.2::blue_eyes::\n银发'}
         />
       </Modal>
+      <VariantDeck
+        open={Boolean(deckEntry)}
+        base={deckEntry}
+        groups={groups}
+        onClose={() => setDeckEntry(null)}
+        onBind={refs => { void bindVariants(refs); }}
+        onEdit={patch => { void saveCardPatch(patch); }}
+        onCopy={(text, message) => { void lib.copyText(text, message); }}
+        onApply={onApplyToGen}
+        onImportPreview={(entry, source) => lib.importHistoryPreview(entry, source)}
+      />
+
+      <FormDialog
+        open={Boolean(bindTo)}
+        title="绑定到画面质量串"
+        hint="绑定只写在质量串卡的 variants 上：一条画师串可以被多条质量串共用。"
+        fields={[{
+          name: 'target',
+          label: '挂到哪条卡',
+          type: 'select',
+          required: true,
+          options: bindTargetOptions
+        }]}
+        initial={{ target: bindTargetOptions[0]?.key || '' }}
+        submitLabel="绑定"
+        onCancel={() => setBindTo(null)}
+        onSubmit={async values => {
+          const entry = bindTo;
+          setBindTo(null);
+          if (!entry) return;
+          const [group, label] = String(values.target || '').split('\u0000');
+          const at = (groups[group]?.tags || []).findIndex(tag => String(tag.display_name || tag.text).trim() === label);
+          if (!group || at < 0) { toast('目标卡已不存在'); return; }
+          const name = String(entry.tag.display_name || entry.tag.text).trim();
+          const current = groups[group].tags![at];
+          if ((current.variants || []).some(ref => ref.group === entry.group && ref.name === name)) {
+            toast('这条画师串已经绑在这张卡上了');
+            return;
+          }
+          const refs = [...(current.variants || []), { group: entry.group, name }];
+          await mutate(draft => {
+            const tag = draft[group]?.tags?.[at];
+            if (tag) tag.variants = refs;
+          });
+          toast(`已把「${name}」绑到「${label}」`);
+        }} />
     </div>
   );
 }

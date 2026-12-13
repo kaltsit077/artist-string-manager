@@ -11,7 +11,11 @@
 .tab:hover { background: var(--surface-2); color: var(--text); }
 .tab.is-active { background: var(--accent-soft); color: var(--accent-down); font-weight: 600; }
 .shell { flex: 1; min-height: 0; display: flex; }
-.shell > * { flex: 1; min-width: 0; min-height: 0; }
+.shell > *, .tab-host > * { flex: 1; min-width: 0; min-height: 0; }
+/* 页签宿主：每个页签常驻在一个 .tab-host 里，切页签只改 hidden。
+   可见时与原先「页签根元素直接做 .shell 子项」尺寸完全一致；hidden 时必须压掉 display。 */
+.tab-host { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.tab-host[hidden] { display: none; }
 .gen-view, .library-main, .danbooru-pane {display: flex; flex-direction: column; min-height: 0;}
 .empty-hint { color: var(--muted); font-size: 12px; padding: 18px 4px; }
 .icon-button {
@@ -28,12 +32,12 @@ button.mini {
   display: inline-flex; align-items: center; justify-content: center;
   height: var(--h-xs); padding: 0 9px;
   background: transparent; border: 1px solid transparent; border-radius: var(--r-sm);
-  font-size: 11.5px; color: var(--text-2);
+  font-size: var(--fs-sm); color: var(--text-2);
   transition: background .14s ease, color .14s ease;
 }
 button.mini:hover { color: var(--accent-down); background: var(--accent-soft); }
 button.mini.danger:hover { color: var(--danger); background: var(--danger-soft); }
-.small-text, .muted.small { font-size: 11px; }
+.small-text, .muted.small { font-size: var(--fs-sm); font-weight: 500; }
 /* 分类色：一套「印刷油墨」——同明度、中低饱和，取代原来的彩虹色
    （彩虹分类色是 AI 面板最典型的破绽：好看但不可记忆、彼此抢眼） */
 .cat-artist { --cat: var(--cat-artist); }
@@ -70,21 +74,21 @@ button.mini.danger:hover { color: var(--danger); background: var(--danger-soft);
   padding: 7px 9px; text-align: left; font-size: 12.5px; color: var(--text);
   transition: background .14s ease, border-color .14s ease;
 }
-.tree-folder { color: var(--muted); font-size: 11px; letter-spacing: .04em; padding: 9px 8px 4px; }
+.tree-folder { color: var(--muted); font-size: var(--fs-sm); letter-spacing: .04em; padding: 9px 8px 4px; }
 .tree-row:hover, .tag-row:hover, .dict-row:hover {background: rgba(178,59,46,.08);}
 .tree-row.is-active { background: rgba(178,59,46,.16); border-color: rgba(178,59,46,.45); }
 .tree-row.is-drop, .tree-folder.is-drop { border-color: var(--accent-2); background: rgba(178,59,46,.12); }
 .tree-merge { margin: 2px 4px 6px; }
 .tree-caret {
   width: 16px; height: 16px; flex: none; display: grid; place-items: center;
-  background: transparent; border: 0; color: var(--muted); font-size: 10px;
+  background: transparent; border: 0; color: var(--muted); font-size: var(--fs-xs);
 }
 .tree-caret svg, .ss-caret svg { display: block; }
 .tree-caret.is-empty { opacity: .25; }
 .tree-label, .tree-folder-label {flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
-.tree-count { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.tree-count { color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .tree-root-drop {
-  margin: 14px 8px 0; padding: 10px; text-align: center; font-size: 11px;
+  margin: 14px 8px 0; padding: 10px; text-align: center; font-size: var(--fs-sm);
   color: var(--muted); border: 1px dashed var(--border); border-radius: 8px;
 }
 .tree-root-drop[data-drop="active"] { border-color: var(--accent); color: var(--accent); }
@@ -103,7 +107,7 @@ button.mini.danger:hover { color: var(--danger); background: var(--danger-soft);
 .library-stats {
   display: flex; align-items: center; gap: 10px;
   padding: 0 16px; min-height: 38px;
-  font-size: 11.5px; color: var(--muted);
+  font-size: var(--fs-sm); color: var(--muted);
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
 }
@@ -134,7 +138,7 @@ button.mini.danger:hover { color: var(--danger); background: var(--danger-soft);
 .tag-card.is-selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .section-row, .be-sep {display: flex; align-items: center; gap: 7px;}
 .weight-badge {
-  font-size: 10px; color: var(--accent-down); background: var(--accent-soft);
+  font-size: var(--fs-xs); color: var(--accent-down); background: var(--accent-soft);
   border-radius: var(--r-pill); padding: 1px 6px; flex: none;
   font-variant-numeric: tabular-nums; font-weight: 600;
 }
@@ -144,13 +148,13 @@ button.mini.danger:hover { color: var(--danger); background: var(--danger-soft);
   background: var(--surface-2); border: 1px solid var(--border);
   display: grid; place-items: center;
 }
-.tag-thumb-empty, .be-zh {color: var(--faint); font-size: 10.5px;}
+.tag-thumb-empty, .be-zh {color: var(--faint); font-size: var(--fs-xs);}
 .tag-card-name { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .tag-card-text {
   font-size: 12.5px; font-weight: 500; color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.tag-star { flex: none; color: var(--warn); font-size: 10px; line-height: 1; }
+.tag-star { flex: none; color: var(--warn); font-size: var(--fs-xs); line-height: 1; }
 /* 静止态只留一个「＋」，其余操作悬停或右键时才出现 */
 .tag-card-actions { display: flex; gap: 1px; }
 .tag-card-actions .card-act:first-child { color: var(--accent-down); }
@@ -183,3 +187,113 @@ button.mini.danger:hover { color: var(--danger); background: var(--danger-soft);
   border-top: 1px solid var(--border); background: var(--panel);
   font-size: 12px;
 }
+
+/* 变体角标：有变体的卡在名称后标「N 版」，提示可双击打开变体面板 */
+.variant-badge {
+  font-size: var(--fs-xs); color: var(--text-2); background: var(--surface-3);
+  border-radius: var(--r-pill); padding: 1px 6px; flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 变体面板：左边大图左右翻页，右边权重明细，底部缩略条 */
+.vd { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--gap-4); }
+.vd-stage {
+  position: relative; display: grid; place-items: center; min-height: 340px;
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: var(--radius); overflow: hidden;
+}
+.vd-image { display: block; max-width: 100%; max-height: min(58vh, 560px); object-fit: contain; }
+.vd-empty { display: grid; place-items: center; width: 100%; min-height: 200px; color: var(--faint); }
+.vd-placeholder { display: grid; gap: var(--gap-2); place-items: center; padding: 32px 16px; color: var(--faint); text-align: center; }
+.vd-placeholder p { margin: 0; }
+.vd-nav {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  width: 34px; height: 34px; display: grid; place-items: center;
+  border-radius: 50%; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text-2); cursor: pointer;
+}
+.vd-nav:hover { border-color: var(--accent-line); color: var(--accent); }
+.vd-nav.is-prev { left: var(--gap-3); }
+.vd-nav.is-next { right: var(--gap-3); }
+.vd-side { display: grid; align-content: start; gap: var(--gap-2); min-width: 0; max-height: min(62vh, 620px); overflow: auto; }
+/* 整串正文：正面与负面各一块，可改；与历史详情的「正面 / 负面」同一套次序。 */
+.vd-label { margin: var(--gap-1) 0 0; font-size: var(--fs-xs); color: var(--faint); }
+.vd-text { width: 100%; min-width: 0; resize: vertical; font: 12px/1.55 var(--font-mono); }
+.vd-title { display: flex; align-items: center; gap: var(--gap-2); flex-wrap: wrap; font-size: 13px; }
+.vd-stale { font-size: var(--fs-xs); color: var(--danger); background: var(--danger-soft); border-radius: var(--r-pill); padding: 1px 6px; }
+.vd-weights { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; max-height: 42vh; overflow: auto; }
+.vd-weights li { display: flex; align-items: baseline; gap: var(--gap-2); font-size: 12px; }
+.vd-weight { flex: none; min-width: 30px; text-align: right; font-variant-numeric: tabular-nums; color: var(--accent-down); font-weight: 600; }
+.vd-weight.is-plain { color: var(--faint); font-weight: 400; }
+.vd-tag { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.vd-strip { display: flex; gap: var(--gap-2); margin-top: var(--gap-4); padding-bottom: 2px; overflow-x: auto; }
+.vd-thumb {
+  flex: none; width: 112px; display: grid; gap: 3px; padding: 4px;
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--surface); cursor: pointer;
+}
+.vd-thumb.is-current { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.vd-thumb img { width: 100%; height: 58px; object-fit: cover; border-radius: 3px; display: block; }
+.vd-thumb .vd-empty { height: 58px; min-height: 0; border-radius: 3px; }
+.vd-thumb-name {
+  font-size: var(--fs-xs); color: var(--muted); text-align: left; line-height: 1.25;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.vd-bind { display: grid; gap: var(--gap-3); }
+.vd-bind-group h3 { margin: 0 0 var(--gap-1); font-size: var(--fs-sm); color: var(--muted); font-weight: 600; }
+.vd-bind-row { display: flex; align-items: center; gap: var(--gap-2); padding: 3px 4px; border-radius: 4px; font-size: 12px; cursor: pointer; }
+.vd-bind-row:hover { background: var(--surface-2); }
+.vd-bind-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vd-bind-row .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 860px) {
+  .vd { grid-template-columns: minmax(0, 1fr); }
+  .vd-weights { max-height: 28vh; }
+}
+
+/* ===== 画布模块内的词库（compact）===== */
+/* 目录树换成下拉选组，卡片区独占整宽；工具栏按可用宽度折行，不挤成一条。 */
+.library-view.is-canvas { grid-template-columns: minmax(0, 1fr); }
+.library-view.is-canvas .library-toolbar { padding: 8px 10px; gap: 6px; }
+.library-view.is-canvas .library-toolbar .tb-group.is-grow { flex: 1 1 120px; min-width: 0; }
+.library-view.is-canvas .library-toolbar .search-input { width: 100%; min-width: 0; }
+.library-view.is-canvas .library-stats { padding: 0 10px; gap: 6px; }
+.library-view.is-canvas .library-cards { padding: 10px 10px 32px; }
+/* 小窗/画布词库模块：卡片要能显示词条名称，112px 时名称列被挤为 0。 */
+.library-view.is-canvas .tag-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.canvas-group-select {
+  width: 100%; min-width: 0; height: 28px;
+  padding: 0 26px 0 8px; font-size: 12px;
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--surface); color: var(--text);
+  text-overflow: ellipsis;
+}
+
+/* 串内含负向权重的卡：卡面直接标「负向」，和纯正向画师串区分开 */
+.tag-badge.is-neg {
+  font-size: var(--fs-xs); color: var(--accent); background: var(--accent-soft);
+  border-radius: var(--r-pill); padding: 1px 5px; flex: none; line-height: 1.45;
+}
+
+/* ===== 生图画布里的「词库」模块：词库 / 词典两个页签 =====
+   坞里只留一个入口；两个页签各自整块铺满，滚动归各自的列表管。 */
+.lib-module { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.lib-module-tabs { flex: 0 0 auto; align-self: flex-start; margin: var(--gap-2) var(--gap-2) 0; }
+.lib-module-body { flex: 1 1 auto; min-height: 0; }
+.lib-module-pane { height: 100%; min-height: 0; }
+.lib-module-pane[hidden] { display: none; }
+.lib-module-pane > .library-view, .lib-module-pane > .dict-view { height: 100%; min-height: 0; }
+
+/* ===== 词库小窗（独立置顶窗口，?quick=1）= 同一个 .lib-module =====
+   外壳只留一条置顶栏，内容区整块交给 LibraryModule，不再有第二套词条列表。 */
+.quick-shell { display: flex; flex-direction: column; height: 100vh; min-height: 0; background: var(--bg); }
+.quick-bar {
+  flex: 0 0 auto; display: flex; align-items: center; gap: var(--gap-2);
+  min-height: 30px; padding: 0 var(--gap-3);
+  border-bottom: 1px solid var(--border); background: var(--surface-2);
+}
+.quick-bar-title { font-size: var(--fs-xs); letter-spacing: .12em; color: var(--muted); }
+.quick-pin {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--fs-xs); color: var(--muted); cursor: pointer; user-select: none;
+}
+.quick-body { flex: 1 1 auto; min-height: 0; }

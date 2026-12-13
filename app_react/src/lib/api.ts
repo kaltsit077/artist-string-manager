@@ -4,13 +4,87 @@
 import type {
   ComboRecord, DictItem, DictStatus, Groups, ImportRecord, ParsedPrompt, Section, Snapshot, Tag
 } from '../types';
+// AI 模块的类型定义在主进程侧（electron/lib/ai/types.ts），只有 type、不含运行时代码，可以安全跨引。
+import type {
+  AiCaps, AiContextState, AiErrorCode, AiMessage, AiModel, AiProviderInput, AiProviderView,
+  AiRoutes, AiSession, AiSessionMeta, AiUsage
+} from '../../electron/lib/ai/types';
 
 type Unwrap<T> = T extends (...args: any[]) => Promise<infer R> ? R : never;
+
+/** 主进程推流进度：frame=每解出一帧（逐帧预览），image=落盘一张；runId 用来丢弃上一轮残留事件。 */
+export type GenProgressEvent = {
+  runId: string;
+  stage: 'start' | 'frame' | 'image';
+  done: number;
+  total: number;
+  batch?: number;
+  step?: number;
+  totalSteps?: number;
+  eventType?: 'intermediate' | 'final';
+  frame?: { dataUrl: string; seed: number };
+  image?: { file: string; url: string; seed: number };
+};
+
+/** AI：服务商列表（密文永不出主进程）。 */
+export type AiProvidersPayload = {
+  ok: true;
+  providers: AiProviderView[];
+  models: AiModel[];
+  routes: AiRoutes;
+  fallback: { enabled: boolean; order: string[] };
+  /** 系统安全存储是否可用；false 时界面要提前说明「保存 Key 会失败」。 */
+  encryption: { available: boolean };
+};
+
+export type AiFail = { ok: false; code: AiErrorCode; message: string };
+
+/** 模型表单的输入形状；不填的数值字段由主进程给保守默认值。 */
+export type AiModelInput = {
+  id?: string;
+  providerId?: string;
+  modelId?: string;
+  displayName?: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  caps?: Partial<AiCaps>;
+  capsSource?: 'declared' | 'manual';
+  params?: { temperature?: number | null; topP?: number | null; reasoningEffort?: 'low' | 'medium' | 'high' | null };
+};
+
+/** 主进程推给渲染层的 AI 事件：按 seq 去重，按 messageId 落到对应消息。 */
+export type AiEvent = {
+  sessionId: string;
+  seq: number;
+  kind: 'start' | 'delta' | 'done' | 'trimmed' | 'session';
+  messageId?: string;
+  text?: string;
+  status?: 'complete' | 'error' | 'aborted' | 'streaming';
+  error?: string;
+  usage?: AiUsage | null;
+  context?: AiContextState;
+  /** trimmed：本次丢弃的历史条数与实际发送用量。 */
+  dropped?: number;
+  used?: number;
+  limit?: number;
+  modelId?: string;
+};
+
+export type AiTestResponse = {
+  ok: boolean;
+  code: AiErrorCode;
+  message: string;
+  /** /models 探测到的模型 id（只回本次，不落盘）。 */
+  models?: string[];
+  provider?: AiProviderView;
+};
 
 export type ArtistApi = {
   snapshot: () => Promise<Snapshot>;
   save: (groups: Groups) => Promise<Snapshot>;
   saveSections: (sections: Section[]) => Promise<Snapshot>;
+  /** 另一个窗口改写词库后的推送；返回取消订阅函数。 */
+  onLibraryChanged: (cb: () => void) => () => void;
   deleteGroup: (name: string) => Promise<{ trash: string; group: unknown }>;
 
   pickImages: (multiple?: boolean) => Promise<string[]>;
@@ -54,12 +128,14 @@ export type ArtistApi = {
 
   dictStatus: () => Promise<DictStatus>;
   dictSearch: (query: string, limit?: number) => Promise<DictItem[]>;
+  dictSearchPage: (query: string, limit: number, offset: number) => Promise<{ items: DictItem[]; total: number }>;
   dictLookup: (texts: string[]) => Promise<string[]>;
   dictImport: () => Promise<DictStatus & { filled?: number } | null>;
   dictDownload: () => Promise<DictStatus & { filled?: number; sourceUrl?: string }>;
   dictUrls: () => Promise<string[]>;
 
-  danbooruSearch: (query: string, limit?: number) => Promise<any>;
+  danbooruSearch: (query: string, limit?: number, page?: number) => Promise<any>;
+  danbooruCount: (query: string) => Promise<number>;
   danbooruImage: (url: string) => Promise<string>;
   danbooruImport: (payload: any) => Promise<any>;
 
@@ -68,16 +144,20 @@ export type ArtistApi = {
   promptReadFile: (path: string) => Promise<{ text: string; fileName: string }>;
 
   genOptions: () => Promise<{ models: Array<{ key: string; label: string }>; samplers: Array<{ key: string; label: string }>; sizes: Array<{ key: string; width: number; height: number }> }>;
-  genSettings: () => Promise<{ hasKey: boolean; model: string; groups?: string[]; favorites?: string[]; stylePresets?: any[]; charCaptions?: any[]; generationGroup?: string; fileNamePrefix?: string; steps?: number; batchCount?: number; batchInterval?: number; keyTail?: string; endpoint?: string; accounts?: Array<{ id: string; name: string; tail: string; kind?: 'official' | 'relay'; endpoint?: string; imageEndpoint?: string; hasKey?: boolean }>; activeId?: string; proxy?: { mode: string; url: string }; subscription?: { anlas: number | null; tier: string; expiresAt: string; active: boolean }; canvasMode?: boolean; canvasLayout?: any; promptSegments?: Array<{ id: string; name: string; text: string; negative?: string; group?: string; enabled?: boolean }>; negativeSegments?: Array<{ id: string; name: string; text: string; negative?: string; group?: string; enabled?: boolean }>; promptSegmentPresets?: Array<{ id: string; name: string; segments: Array<{ id: string; name: string; text: string; negative?: string; group?: string; enabled?: boolean }> }> }>;
+  genSettings: () => Promise<{ hasKey: boolean; model: string; groups?: string[]; favorites?: string[]; stylePresets?: any[]; charCaptions?: any[]; generationGroup?: string; fileNamePrefix?: string; steps?: number; batchCount?: number; batchInterval?: number; keyTail?: string; endpoint?: string; accounts?: Array<{ id: string; name: string; tail: string; kind?: 'official' | 'relay'; endpoint?: string; imageEndpoint?: string; hasKey?: boolean }>; activeId?: string; proxy?: { mode: string; url: string }; subscription?: { anlas: number | null; tier: string; expiresAt: string; active: boolean }; canvasMode?: boolean; canvasLayout?: any; textView?: 'bench' | 'canvas'; promptSegments?: Array<{ id: string; name: string; text: string; negative?: string; group?: string; enabled?: boolean }>; negativeSegments?: Array<{ id: string; name: string; text: string; negative?: string; group?: string; enabled?: boolean }>; promptSegmentPresets?: Array<{ id: string; name: string; segments: Array<{ id: string; name: string; text: string; negative?: string; group?: string; enabled?: boolean }> }> }>;
   genSave: (payload: any) => Promise<any>;
   genTest: () => Promise<{ ok: boolean; subscription?: any }>;
   genRun: (payload: any) => Promise<{ record: any; records?: any[]; total: number; subscription?: any }>;
+  onGenProgress: (cb: (event: GenProgressEvent) => void) => () => void;
   genHistory: () => Promise<any[]>;
+  genThumb: (rel: string) => Promise<string | null>;
   genSaveHistory: (list: any[]) => Promise<boolean>;
   genDelete: (id: string | number) => Promise<unknown>;
+  /** 回收站批量永久删除：一次写盘，返回真正删掉的条数。 */
+  genDeleteMany: (ids: Array<string | number>) => Promise<number>;
   genOpenFolder: () => Promise<unknown>;
   genShowInFolder: (rel: string) => Promise<boolean>;
-  genQuote: (payload: any) => Promise<{ amount: number; perImage: number; count: number; details: string[]; balance: number | null; remaining: number | null }>;
+  genQuote: (payload: any) => Promise<{ amount: number; perImage: number; count: number; details: string[]; balance: number | null; remaining: number | null; remainingCount: number | null; free: boolean }>;
   genExportZip: (ids?: string[]) => Promise<boolean>;
   genConvertIndex: () => Promise<string[]>;
   genCopyImage: (file: string) => Promise<boolean>;
@@ -85,6 +165,26 @@ export type ArtistApi = {
   trashImages: (rel: string) => Promise<string>;
   trashImagesMany: (rels: string[]) => Promise<Array<{ rel: string; trash: string }>>;
   trashRestore: (trash: string, rel: string) => Promise<boolean>;
+
+  // AI 创作（阶段 1）：服务商 / 模型 / 会话 / 对话通道。全部走主进程，渲染层不出网。
+  aiProviders: () => Promise<AiProvidersPayload>;
+  aiProviderSave: (payload: AiProviderInput) => Promise<{ ok: true; provider: AiProviderView } | AiFail>;
+  aiProviderTest: (payload: { id?: string; providerId?: string; baseUrl?: string; key?: string; modelId?: string }) => Promise<AiTestResponse>;
+  aiProviderDelete: (id: string) => Promise<{ ok: true; providers: AiProviderView[]; models: AiModel[]; routes: AiRoutes } | AiFail>;
+  aiModelSave: (payload: AiModelInput) => Promise<{ ok: true; model: AiModel; routes: AiRoutes } | AiFail>;
+  aiModelDelete: (id: string) => Promise<{ ok: true; models: AiModel[]; routes: AiRoutes } | AiFail>;
+  aiRouteSave: (payload: { chat: string }) => Promise<{ ok: true; routes: AiRoutes } | AiFail>;
+
+  aiSessions: () => Promise<{ ok: true; sessions: AiSessionMeta[] }>;
+  aiSession: (id: string) => Promise<{ ok: true; session: AiSession } | AiFail>;
+  aiSessionNew: (payload: { modelId?: string }) => Promise<{ ok: true; session: AiSession } | AiFail>;
+  /** 只改这个会话用的模型，不动当次对话内容。 */
+  aiSessionModel: (payload: { id: string; modelId: string }) => Promise<{ ok: true; session: AiSession } | AiFail>;
+  aiSessionDelete: (id: string) => Promise<{ ok: boolean }>;
+  aiSend: (payload: { sessionId: string; text: string; modelId?: string }) =>
+    Promise<{ ok: true; session: AiSession; messageId: string } | AiFail>;
+  aiCancel: (payload: { sessionId: string }) => Promise<{ ok: true; cancelled: boolean } | AiFail>;
+  onAiEvent: (cb: (event: AiEvent) => void) => () => void;
 
   filePath: (file: File) => string;
 };

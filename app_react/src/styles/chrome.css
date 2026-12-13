@@ -26,7 +26,7 @@
   color: var(--on-accent); font-size: 13px; font-weight: 700;
 }
 .badge {
-  font-size: 11px; font-weight: 500; color: var(--accent-down);
+  font-size: var(--fs-sm); font-weight: 500; color: var(--accent-down);
   background: var(--accent-soft); border-radius: var(--r-pill);
   padding: 2px 8px; margin-left: 2px; vertical-align: 1px;
 }
@@ -71,7 +71,7 @@ button.small {
   height: var(--h-sm); padding: 0 12px;
   font-size: 12.5px; border-radius: var(--r-sm); gap: 5px;
 }
-button.xs { height: var(--h-xs); padding: 0 9px; font-size: 11.5px; border-radius: var(--r-sm); }
+button.xs { height: var(--h-xs); padding: 0 9px; font-size: var(--fs-sm); border-radius: var(--r-sm); }
 
 /* 工具栏里的输入/下拉也压到 30，和按钮同基线 */
 .library-toolbar input, .library-toolbar select, .import-tools input, .dict-foot input { height: var(--h-sm); }

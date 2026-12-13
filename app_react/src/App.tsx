@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Settings2 } from 'lucide-react';
 import { getApi } from './lib/api';
 import { LibraryProvider, useLibrary } from './store/library';
@@ -12,14 +12,19 @@ import { ConfirmHost } from './components/ui/Confirm';
 import { SettingsDialog } from './components/ui/SettingsDialog';
 import { useInputContextMenu } from './components/ui/InputContextMenu';
 import { ComicCardView } from './components/comic/ComicCardView';
+import { HistoryView } from './components/history/HistoryView';
+import { AiStoreProvider } from './store/ai';
+import { AiView } from './components/ai/AiView';
 
-type TabKey = 'gen' | 'library' | 'dict' | 'comic';
+type TabKey = 'gen' | 'history' | 'library' | 'dict' | 'comic' | 'ai';
 
 const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'gen', label: '生图' },
+  { key: 'history', label: '历史' },
   { key: 'library', label: '词库' },
   { key: 'dict', label: '词典' },
-  { key: 'comic', label: '图片创作' }
+  { key: 'comic', label: '图片创作' },
+  { key: 'ai', label: 'AI 创作' }
 ];
 
 export function App() {
@@ -34,10 +39,16 @@ function Shell() {
   const api = getApi();
   const lib = useLibrary();
   const [tab, setTab] = useState<TabKey>('library');
-  const [prefill, setPrefill] = useState<{ text: string; at: number } | null>(null);
+  const [prefill, setPrefill] = useState<{
+    text: string; at: number; hint?: 'artist' | 'replace'; negative?: string; params?: Record<string, any>;
+  } | null>(null);
   const [droppedImage, setDroppedImage] = useState<{ path: string; at: number } | null>(null);
   const [dictIntent, setDictIntent] = useState<DictIntent | null>(null);
   const [undoLabel, setUndoLabel] = useState('');
+  // 页签只切显隐，不卸载：首次访问才挂载（启动不白跑五个页签），之后常驻。
+  // 切走再切回来，提示词分段、画布窗口、滚动位置、搜索词都还在，也不重跑挂载副作用。
+  const visited = useRef<Set<TabKey>>(new Set<TabKey>(['library']));
+  visited.current.add(tab);
   const [comboOpen, setComboOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -69,7 +80,8 @@ function Shell() {
   }, [api, lib.toast]);
 
   useEffect(() => {
-    // 小窗关闭后主窗需要刷新词库：窗口重新获得焦点时静默同步一次。
+    // 词库小窗写盘会走 library:changed（store 内订阅），这里只是回到窗口时的兜底同步：
+    // 手改过 data/artist_group_tags.json、或推送丢失时，焦点回来还能对上磁盘。
     const onFocus = () => { void lib.reload(); };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
@@ -119,6 +131,24 @@ function Shell() {
     setComboOpen(false);
   };
 
+  // 词库「画师串」卡一键应用：正面填进画师段，负面（若有）填进负向分段，切页签由这里统一做。
+  const applyArtistToGen = (payload: { text: string; negative?: string }) => {
+    const text = String(payload?.text || '').trim();
+    if (!text) return;
+    const negative = String(payload?.negative || '').trim();
+    setPrefill({ text, at: Date.now(), hint: 'artist', negative: negative || undefined });
+    setTab('gen');
+    lib.toast(negative ? '已填进生图的画师段与负向词' : '已填进生图的画师段');
+  };
+
+  // 历史图元数据「应用到生图」：整段替换提示词，并把解析到的采样参数一起带过去。
+  const applyRecordToGen = (payload: { prompt: string; negative: string; params: Record<string, any> }) => {
+    if (!String(payload.prompt || '').trim()) { lib.toast('这张图没有可用的提示词'); return; }
+    setPrefill({ text: payload.prompt, at: Date.now(), hint: 'replace', negative: payload.negative, params: payload.params });
+    setTab('gen');
+    lib.toast('已填入生图提示词与参数');
+  };
+
   // 词库右键「搜索该画师的作品 / 在 Danbooru 标签词典中查找」→ 切到词典页并带上来源词条。
   const openDictFor = (payload: { query: string; mode: 'artist' | 'tag'; source: { group: string; tag: any } | null }) => {
     setDictIntent({ query: payload.query, mode: payload.mode, source: payload.source, at: Date.now() });
@@ -156,18 +186,46 @@ function Shell() {
             <span className="combo-count">{lib.items.length}</span>
           </button>
           <button type="button" className="ghost small" onClick={() => { void lib.reload(); }}>刷新</button>
-          <button type="button" className="ghost small" onClick={() => { void api?.openQuickPalette(); }}>小窗</button>
           <button type="button" className="ghost small settings-trigger" title="设置与关于" aria-label="设置与关于"
             onClick={() => setSettingsOpen(true)}><Settings2 size={14} /></button>
         </div>
       </header>
 
       <div className={`shell${tab === 'gen' ? ' is-gen' : ''}`}>
-        {tab === 'gen' && <GenView prefill={prefill} droppedImage={droppedImage} />}
-        {tab === 'library' && <LibraryView onOpenImport={() => setImportOpen(true)} onSearchDict={openDictFor} />}
-        {tab === 'dict' && <DictView intent={dictIntent} onIntentDone={() => setDictIntent(null)} />}
-        {/* 图片创作一直挂着，只切换显隐：切去生图/词库再回来，图片、正文、评论都还在。 */}
-        <ComicCardView active={tab === 'comic'} />
+        {visited.current.has('gen') && (
+          <div className="tab-host" hidden={tab !== 'gen'}>
+            <GenView prefill={prefill} droppedImage={droppedImage}
+              onPrefillDone={() => setPrefill(null)} onDropDone={() => setDroppedImage(null)} />
+          </div>
+        )}
+        {visited.current.has('history') && (
+          <div className="tab-host" hidden={tab !== 'history'}>
+            <HistoryView onApply={applyRecordToGen} />
+          </div>
+        )}
+        {visited.current.has('library') && (
+          <div className="tab-host" hidden={tab !== 'library'}>
+            <LibraryView onOpenImport={() => setImportOpen(true)} onSearchDict={openDictFor} onApplyToGen={applyArtistToGen} />
+          </div>
+        )}
+        {visited.current.has('dict') && (
+          <div className="tab-host" hidden={tab !== 'dict'}>
+            <DictView intent={dictIntent} onIntentDone={() => setDictIntent(null)} />
+          </div>
+        )}
+        {/* 图片创作与其它页签同一套规则：常驻，只切显隐。active 让子工具在切回来时重新量尺寸、刷新历史。 */}
+        <div className="tab-host" hidden={tab !== 'comic'}>
+          <ComicCardView active={tab === 'comic'} />
+        </div>
+        {/* AI 页同样是首次访问才挂载：不打开就不读 data/ai、不订阅事件，启动成本为零。
+            之后常驻，流式回答与滚动位置在切页签时不丢。 */}
+        {visited.current.has('ai') && (
+          <div className="tab-host" hidden={tab !== 'ai'}>
+            <AiStoreProvider>
+              <AiView />
+            </AiStoreProvider>
+          </div>
+        )}
       </div>
 
       <ComboDrawer open={comboOpen} onClose={() => setComboOpen(false)} onSendToGen={sendToGen} />

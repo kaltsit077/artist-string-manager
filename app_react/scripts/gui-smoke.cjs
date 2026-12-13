@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // 阶段 6：GUI 真机冒烟。加载真实 dist-electron/main.js，逐页签渲染 + 关键交互。
+// 只在改动涉及全局壳层（页签、窗口创建、preload 契约）时跑；改单个模块请用副本目检，
+// 常规底线是 `npm run typecheck && npm run build`。见 AGENTS.md「交付前校验」。
 // 用法（必须用 Electron 运行，不是 node）：
 //   ARTIST_DATA_DIR=<副本> electron scripts/gui-smoke.cjs
 'use strict';
@@ -141,9 +143,12 @@ const logCheck = entry => {
   checks.push([label, ok]);
 };
       logCheck(['preload 注入 window.artistApp', base.apiType === 'object']);
-      logCheck(['主窗 API 方法数 = 63（58 基线 + gen:quote / gen:export-zip / gen:convert-index / gen:copy-image / gen:show-in-folder）', base.apiCount === 63]);
-      logCheck(['四个页签：生图/词库/词典/图片创作（导入收进弹窗）',
-        base.tabs.length === 4 && ['生图', '词库', '词典', '图片创作'].every(label => base.tabs.includes(label))]);
+      // 只防「preload 契约被删方法」：基线 63 个（58 + gen:quote / gen:export-zip / gen:convert-index /
+      // gen:copy-image / gen:show-in-folder），后续新增方法不回落到基线以下就算通过。
+      logCheck([`主窗 API 方法数 ≥ 63（本次 ${base.apiCount}）`, base.apiCount >= 63]);
+      // 六个页签：阶段 1 新增「AI 创作」（导入仍收在弹窗里，没有恢复旧版的导入页签）。
+      logCheck(['六个页签：生图/历史/词库/词典/图片创作/AI 创作（导入收进弹窗）',
+        base.tabs.length === 6 && ['生图', '历史', '词库', '词典', '图片创作', 'AI 创作'].every(label => base.tabs.includes(label))]);
       logCheck(['默认进入词库页', base.hasLibrary]);
       logCheck(['目录树渲染（folder ≥ 1）', base.folders >= 1]);
       logCheck(['分组行渲染（tree-row ≥ 3）', base.treeRows >= 3]);
@@ -168,8 +173,15 @@ const logCheck = entry => {
 
       // 生图页：只有自由画布，提示词按分段输入
       await clickTab('生图');
-      // 画布布局要等 genSettings 回来才落地，太早点模块坞会被随后的 setCanvasLayout 覆盖。
+      // 文生图有「工作台 / 画布」两种视图，默认跟着设置走；画布断言需要先切到画布视图。
       await wait(700);
+      const switched = await run(`(() => {
+        if (document.querySelector('.cw-window')) return 'already';
+        const btn = [...document.querySelectorAll('.view-toggle button')].find(b => (b.textContent || '').trim() === '画布');
+        if (btn) btn.click();
+        return btn ? 'clicked' : 'missing';
+      })()`);
+      if (switched === 'clicked') await wait(900);
       // 冒烟数据可能沿用用户当前画布布局：缺哪个窗口就用模块坞补上，保证后续断言可复现。
       const ensureWindow = async title => {
         const missing = await run(`!([...document.querySelectorAll('.cw-win-title')].some(e => (e.textContent || '').includes(${JSON.stringify(title)})))`);
@@ -315,12 +327,18 @@ const logCheck = entry => {
           diff: Boolean(document.querySelector('.link-diff')),
           confirm: [...document.querySelectorAll('.link-diff button')].some(b => (b.textContent || '').includes('确认回填')),
           leftSrc: (document.querySelector('.image-preview-pane .image-preview-canvas') || {}).src || '',
-          unlink: Boolean(document.querySelector('button[aria-label="解除关联"]')),
+          unlink: Boolean(document.querySelector('button[aria-label="关闭关联图"], button[aria-label="解除关联"]')),
           previewFront: Boolean(preview) && z === topZ,
           popup: document.querySelectorAll('.image-lightbox').length
         };
       })()`);
-      logCheck(['点历史卡片只挂右侧关联图、回到看图窗，左图不变且出现差异条',
+      const linkDetail = {
+        card: cardClicked, linked: linkState.linked, panes: linkState.panes,
+        right: Boolean(linkState.rightSrc), leftSame: linkState.leftSrc === leftBefore,
+        diff: linkState.diff, confirm: linkState.confirm, unlink: linkState.unlink,
+        front: linkState.previewFront, popup: linkState.popup
+      };
+      logCheck([`点历史卡片只挂右侧关联图、回到看图窗，左图不变且出现差异条（${JSON.stringify(linkDetail)}）`,
         cardClicked && linkState.linked && linkState.panes === 2 && Boolean(linkState.rightSrc)
         && linkState.leftSrc === leftBefore && linkState.diff && linkState.confirm && linkState.unlink
         && linkState.previewFront && linkState.popup === 0]);
@@ -344,14 +362,18 @@ const logCheck = entry => {
         const close = document.querySelector('button[aria-label="关闭预览"]');
         if (close) close.click();
         await new Promise(resolve => setTimeout(resolve, 220));
-        return { ok: Math.abs(after.left - before.left) > 40 && Math.abs(after.top - before.top) > 20
-          && !document.querySelector('.viewer-panel'),
-          dx: Math.round(after.left - before.left), dy: Math.round(after.top - before.top) };
+        // 面板按设计被夹在视口内：满宽时水平只能挪一点，所以只要求「确实动了」且没有滑出视口。
+        const inside = after.left >= -1 && after.top >= -1
+          && after.right <= window.innerWidth + 1 && after.bottom <= window.innerHeight + 1;
+        return { ok: (Math.abs(after.left - before.left) >= 8 || Math.abs(after.top - before.top) >= 8)
+          && inside && !document.querySelector('.viewer-panel'),
+          dx: Math.round(after.left - before.left), dy: Math.round(after.top - before.top), inside };
       })()`);
-      logCheck([`放大窗口可拖动并关闭（位移 ${zoomDrag.dx},${zoomDrag.dy}）`, zoomDrag.ok]);
+      logCheck([`放大窗口可拖动并关闭（位移 ${zoomDrag.dx},${zoomDrag.dy} · 在视口内=${zoomDrag.inside}）`, zoomDrag.ok]);
+      // 看图窗里解除关联的入口叫「关闭关联图」（icon-button 的 aria-label）。
       const unlinked = await run(`(async () => {
         for (let i = 0; i < 6; i++) {
-          const btn = document.querySelector('button[aria-label="解除关联"]');
+          const btn = document.querySelector('button[aria-label="关闭关联图"], button[aria-label="解除关联"]');
           if (!btn) break;
           btn.click();
           await new Promise(resolve => setTimeout(resolve, 250));
@@ -488,7 +510,7 @@ const logCheck = entry => {
           el.dispatchEvent(new Event('input', { bubbles: true }));
         };
         const items = () => [...document.querySelectorAll('.pseg-item')];
-        const copyBtn = [...document.querySelectorAll('.pseg-foot button')].find(b => b.textContent.trim() === '复制提示词');
+        const copyBtn = [...document.querySelectorAll('.pseg-foot button')].find(b => b.textContent.trim() === '复制正面');
         const readPrompt = async () => {
           copyBtn.click();
           await new Promise(r => setTimeout(r, 140));
@@ -502,7 +524,13 @@ const logCheck = entry => {
         const last = items()[items().length - 1];
         setVal(last.querySelector('.pseg-name'), '冒烟自定义段');
         setVal(last.querySelector('textarea'), 'smoke_seg_tag');
-        setVal(items()[0].querySelector('textarea'), 'smoke_first_tag');
+        // 往「第一个启用中的段」写：用户可能把某段关掉（enabled=false），关掉的段不进拼接结果，
+        // 拿它当基准会让「按顺序拼接」误报成失败。删除断言也只依赖新增段，不碰停用段。
+        const firstOn = items().find(item => {
+          const box = item.querySelector('.pseg-enable input');
+          return !box || box.checked;
+        }) || items()[0];
+        setVal(firstOn.querySelector('textarea'), 'smoke_first_tag');
         await new Promise(r => setTimeout(r, 260));
         const renamed = last.querySelector('.pseg-name').value;
         const lines = await readPrompt();
@@ -514,16 +542,21 @@ const logCheck = entry => {
         del.click();
         await new Promise(r => setTimeout(r, 220));
         const after = items().length;
+        // 删掉的那段会并入相邻段；相邻段可能被用户关掉（enabled=false），那样内容只留在界面上、
+        // 不进拼接结果。所以这里同时收集各段正文，别把「用户关了一段」误判成「内容丢了」。
+        const afterTexts = items().map(item => item.querySelector('textarea').value);
         const back = await readPrompt();
-        return { before, added, renamed, lines, merged, after, back };
+        return { before, added, renamed, lines, merged, after, back, afterTexts };
       })()`);
       logCheck([`分段可自由新增（${segUi.before} → ${segUi.added} 段）并可改名`,
         segUi.added === segUi.before + 1 && segUi.renamed === '冒烟自定义段']);
       logCheck(['分段模式下按界面顺序拼接',
         segUi.lines.indexOf('smoke_first_tag') >= 0 && segUi.lines.indexOf('smoke_seg_tag') > segUi.lines.indexOf('smoke_first_tag')]);
       logCheck(['合并模式把分段折成一行逗号串', segUi.merged.includes('smoke_first_tag') && segUi.merged.includes(',') && !segUi.merged.includes('\n')]);
-      logCheck([`删掉该段后回到 ${segUi.before} 段，输出同步移除`,
-        segUi.after === segUi.before && !segUi.back.includes('smoke_seg_tag')]);
+      // 删除分段不丢内容：内容并进相邻段（首段并入下一段，其余并入上一段），段数减一。
+      logCheck([`删掉该段后回到 ${segUi.before} 段，内容并入相邻段不丢`,
+        segUi.after === segUi.before && segUi.back.includes('smoke_first_tag')
+        && segUi.afterTexts.some(text => text.includes('smoke_seg_tag'))]);
 
       // 分块收起：块头保留、输入框隐藏；全部收起/展开可恢复。
       const foldUi = await run(`(async () => {
@@ -548,7 +581,11 @@ const logCheck = entry => {
 
       // 分段预设：存当前分块 → 打乱段数 → 应用预设还原 → 删除预设
       const presetUi = await run(`(async () => {
-        const items = () => [...document.querySelectorAll('.pseg-item')];
+        // 预设属于「这一块」（正面/负面各有一份），段数也只在同一块里数：全局数会把两块加在一起。
+        const panel = (document.querySelector('.pseg-presets') || {}).closest
+          ? document.querySelector('.pseg-presets').closest('.pseg') : null;
+        const scope = panel || document;
+        const items = () => [...scope.querySelectorAll('.pseg-item')];
         const setVal = (el, v) => {
           const proto = el.tagName === 'SELECT' ? HTMLSelectElement.prototype
             : el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -556,29 +593,41 @@ const logCheck = entry => {
           el.dispatchEvent(new Event('change', { bubbles: true }));
           el.dispatchEvent(new Event('input', { bubbles: true }));
         };
-        const button = text => [...document.querySelectorAll('.pseg-presets button')].find(b => b.textContent.includes(text));
+        const button = text => [...scope.querySelectorAll('.pseg-presets button')].find(b => b.textContent.includes(text));
+        // 预设会落盘（settings#promptSegmentPresets），同一个副本反复冒烟会堆出多条同名预设，
+        // 所以每次用一个独立名字，确保选中的就是本次刚存的那条。
+        const name = '冒烟预设-' + Date.now().toString(36).slice(-5);
         const before = items().length;
-        setVal(document.querySelector('.pseg-preset-name'), '冒烟预设');
+        setVal(scope.querySelector('.pseg-preset-name'), name);
         await new Promise(r => setTimeout(r, 140));
-        button('存为预设').click();
+        const saveBtn = button('存为预设');
+        if (!saveBtn || saveBtn.disabled) return { before, saved: false, restored: false, deleted: false, why: 'save-btn' };
+        saveBtn.click();
         await new Promise(r => setTimeout(r, 220));
-        const option = [...document.querySelectorAll('.pseg-preset-list option')].find(o => o.textContent.includes('冒烟预设'));
+        const option = [...scope.querySelectorAll('.pseg-preset-list option')].find(o => o.textContent.includes(name));
         const saved = Boolean(option);
-        if (!option) return { before, saved, restored: false, deleted: false };
-        setVal(document.querySelector('.pseg-preset-list'), option.value);
-        const add = [...document.querySelectorAll('.pseg-foot button')].find(b => b.textContent.includes('添加分段'));
-        add.click();
+        if (!option) return { before, saved, restored: false, deleted: false, why: 'no-option' };
+        const savedAt = items().length;
+        const optionText = option.textContent.trim();
+        const add = [...scope.querySelectorAll('.pseg-foot button')].find(b => b.textContent.includes('添加分段'));
+        if (add) add.click();
         await new Promise(r => setTimeout(r, 160));
         const added = items().length;
-        button('应用').click();
-        await new Promise(r => setTimeout(r, 220));
-        const restored = items().length === before;
-        button('删除').click();
+        // 预设是「选中即应用」：改下拉值先弹确认框，点「应用」才真的替换分段。
+        setVal(scope.querySelector('.pseg-preset-list'), option.value);
+        await new Promise(r => setTimeout(r, 240));
+        const confirmBtn = [...document.querySelectorAll('.confirm-box button')].find(b => b.textContent.trim() === '应用');
+        if (confirmBtn) confirmBtn.click();
+        await new Promise(r => setTimeout(r, 300));
+        const at = items().length;
+        const restored = at === before;
+        const del = button('删除');
+        if (del) del.click();
         await new Promise(r => setTimeout(r, 160));
-        const deleted = ![...document.querySelectorAll('.pseg-preset-list option')].some(o => o.textContent.includes('冒烟预设'));
-        return { before, saved, added, restored, deleted };
+        const deleted = ![...scope.querySelectorAll('.pseg-preset-list option')].some(o => o.textContent.includes(name));
+        return { before, saved, savedAt, added, at, restored, deleted, optionText, confirm: Boolean(confirmBtn), why: '' };
       })()`);
-      logCheck([`分段预设可保存 / 应用还原 / 删除（${presetUi.before} → ${presetUi.added} 段）`,
+      logCheck([`分段预设可保存 / 应用还原 / 删除（${presetUi.before} → ${presetUi.added} → ${presetUi.at} 段 · 预设「${presetUi.optionText || '?'}」· 存时 ${presetUi.savedAt} 段${presetUi.why ? ` · ${presetUi.why}` : ''}${presetUi.confirm === false ? ' · 无确认框' : ''}）`,
         presetUi.saved && presetUi.added === presetUi.before + 1 && presetUi.restored && presetUi.deleted]);
 
       // 打字联想：输入词库里某个词条的前两字，候选出现后点击带入。
@@ -763,17 +812,21 @@ const logCheck = entry => {
       logCheck(['画布预设里不再出现「经典三栏」，也没有旧工作台工具条',
         !cwInitial.preset.includes('经典三栏') && cwInitial.preset.includes('常用工作台') && !cwInitial.hasWorkbench]);
       const cwAdd = await run(`(async () => {
+        const open = () => [...document.querySelectorAll('.cw-win-title')].map(e => (e.textContent || '').trim());
         const before = document.querySelectorAll('.cw-window').length;
-        const chip = [...document.querySelectorAll('.cw-chip')].find(c => (c.textContent || '').includes('词典'));
+        // 挑一个还没开的模块：已开的模块点一下只是提到最前，不会新增窗口。
+        const chip = [...document.querySelectorAll('.cw-chip')]
+          .find(c => !open().includes((c.querySelector('span')?.textContent || c.textContent || '').trim()));
         if (!chip) return { skip: true };
+        const title = (chip.querySelector('span')?.textContent || chip.textContent || '').trim();
         chip.click();
         await new Promise(r => setTimeout(r, 350));
         const added = document.querySelectorAll('.cw-window').length;
-        const win = [...document.querySelectorAll('.cw-window')].find(w => ((w.querySelector('.cw-win-title') || {}).textContent || '') === '词典');
+        const win = [...document.querySelectorAll('.cw-window')].find(w => ((w.querySelector('.cw-win-title') || {}).textContent || '').trim() === title);
         const close = win ? [...win.querySelectorAll('.cw-act')].pop() : null;
         if (close) close.click();
         await new Promise(r => setTimeout(r, 350));
-        return { skip: false, before, added, after: document.querySelectorAll('.cw-window').length };
+        return { skip: false, title, before, added, after: document.querySelectorAll('.cw-window').length };
       })()`);
       logCheck(['画布模块坞：点一下加窗口，× 能关掉',
         cwAdd.skip || (cwAdd.added === cwAdd.before + 1 && cwAdd.after === cwAdd.before)]);
@@ -970,9 +1023,11 @@ const logCheck = entry => {
         inputMenu.open && ['剪切', '复制', '粘贴', '全选'].every(x => inputMenu.items.includes(x))]);
       logCheck(['右键粘贴把剪贴板内容写入输入框', String(pasted).includes('smoke_paste_value')]);
 
-      // 从词库带入：打开选择器应出现分组下拉与行
+      // 从词库带入：段头取词按钮现在是图标（Library + title），按 aria-label 找，
+      // 不能再靠文字「从词库选」——图标按钮的 textContent 是空的。
       await run(`(() => {
-        const b = [...document.querySelectorAll('.pseg-item button')].find(x => (x.textContent || '').includes('从词库选'));
+        const b = document.querySelector('.pseg-item [aria-label^="从词库取词"]')
+          || [...document.querySelectorAll('.pseg-item button')].find(x => (x.textContent || '').includes('从词库选'));
         if (b) b.click();
       })()`);
       await wait(250);
@@ -1008,7 +1063,7 @@ const logCheck = entry => {
       })()`);
       logCheck(['组合抽屉：按钮呼出 + 记录区 + 应用到生图 + 整组加入',
         combo.open && combo.hasRecord && combo.hasSend && combo.hasAddGroup]);
-      logCheck(['组合页签已移除（只剩 4 个页签）', combo.tabs === 4]);
+      logCheck(['组合页签已移除（组合走抽屉，页签只剩六个）', combo.tabs === 6]);
       await run(`(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', altKey: true, bubbles: true })); return true; })()`);
       await wait(380);
       const comboClosed = await run(`(() => { const d = document.querySelector('.combo-drawer'); return !d || !d.classList.contains('is-open'); })()`);
@@ -1176,9 +1231,30 @@ const logCheck = entry => {
       await wait(900);
       const review = await run(`(() => ({
         rows: document.querySelectorAll('.review-row').length,
-        hasTarget: [...document.querySelectorAll('.review-row select')].some(sel => sel.value)
+        // 目标分组现在是 GroupSelect（可搜索，带完整路径），不再是原生 select。
+        hasTarget: [...document.querySelectorAll('.review-row .ss-value')]
+          .some(el => !el.classList.contains('is-empty') && Boolean((el.textContent || '').trim()))
       }))()`);
       logCheck(['导入解析出确认行且带目标分组', review.rows >= 2 && review.hasTarget]);
+      // 确认表每行的目标分组是 GroupSelect：浮层必须挂在 body 上（列表 overflow:auto 会裁掉绝对定位），
+      // 且实测框在视口内——这就是 SearchSelect 改成 portal + fixed 的目的。
+      const reviewPop = await run(`(async () => {
+        const trigger = document.querySelector('.review-row .ss-trigger');
+        if (!trigger) return { skip: true };
+        trigger.click();
+        await new Promise(r => setTimeout(r, 240));
+        const pop = document.querySelector('.ss-pop');
+        const rect = pop ? pop.getBoundingClientRect() : null;
+        const inBody = Boolean(pop) && pop.parentElement === document.body;
+        const inside = Boolean(rect) && rect.top >= 0 && rect.left >= 0
+          && rect.right <= window.innerWidth + 1 && rect.bottom <= window.innerHeight + 1;
+        const opts = document.querySelectorAll('.ss-opt').length;
+        document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        await new Promise(r => setTimeout(r, 140));
+        return { skip: false, inBody, inside, opts };
+      })()`);
+      logCheck([`确认表目标分组下拉浮到 body 且夹在视口内（选项 ${reviewPop.opts || 0}）`,
+        reviewPop.skip || (reviewPop.inBody && reviewPop.inside && reviewPop.opts > 0)]);
       await run(`(() => {
         const b = [...document.querySelectorAll('.modal-foot button')].find(x => (x.textContent || '').includes('确认入库'));
         if (b) b.click();
@@ -1272,6 +1348,15 @@ const logCheck = entry => {
       const crossDedupe = await run(`(async () => {
         const api = window.artistApp;
         const snap = await api.snapshot();
+        // 断言前先清掉自己用过的探针词条：历史冒烟可能把同名 tag 留在某个分组里，
+        // 不清会让「目标分组本来就有它」被误判成去重失效。
+        const probe = 'smoke_cross_tag';
+        const dirty = Object.keys(snap.groups).some(name => (snap.groups[name].tags || []).some(t => t.text === probe));
+        if (dirty) {
+          const cleaned = JSON.parse(JSON.stringify(snap.groups));
+          for (const name of Object.keys(cleaned)) cleaned[name].tags = (cleaned[name].tags || []).filter(t => t.text !== probe);
+          await api.save(cleaned);
+        }
         const isParent = name => Object.values(snap.groups).some(g => g && g.parent === name);
         const leaves = Object.keys(snap.groups)
           .filter(name => name !== '整合串' && !isParent(name) && Array.isArray(snap.groups[name].tags));
@@ -1296,7 +1381,14 @@ const logCheck = entry => {
       if (crossDedupe.unavailable) {
         logCheck(['跨组重复去重（分组不足，跳过）', true]);
       } else {
-        logCheck(['跨组重复默认去重跳过（不写入目标分组）',
+        const dupDetail = JSON.stringify({
+          src: crossDedupe.src, dst: crossDedupe.dst,
+          skip: crossDedupe.skip && { added: crossDedupe.skip.added, skipped: crossDedupe.skip.skipped },
+          move: crossDedupe.move && { added: crossDedupe.move.added, moved: crossDedupe.move.moved },
+          inSrc: crossDedupe.inSrc, inDst1: crossDedupe.inDst1,
+          inSrc2: crossDedupe.inSrc2, inDst2: crossDedupe.inDst2
+        });
+        logCheck([`跨组重复默认去重跳过（不写入目标分组）${dupDetail}`,
           crossDedupe.skip.added === 0 && crossDedupe.skip.skipped === 1 && crossDedupe.inSrc && !crossDedupe.inDst1]);
         logCheck(['勾「移入本组」才搬词条（源分组同步清掉）',
           crossDedupe.move.added === 1 && crossDedupe.move.moved === 1 && !crossDedupe.inSrc2 && crossDedupe.inDst2]);

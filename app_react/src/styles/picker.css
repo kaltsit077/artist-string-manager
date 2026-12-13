@@ -1,7 +1,8 @@
-/* 无遮罩侧栏：只占右侧一条，左侧应用保持可点击。 */
+/* 无遮罩侧栏：只占右侧一条，左侧应用保持可点击。
+   层级别低于顶栏：从顶栏下沿开始铺，标题栏（含关闭按钮）不会被顶栏压住。 */
 .picker-mask {
-  position: fixed; inset: 0; pointer-events: none;
-  display: flex; justify-content: flex-end; z-index: 20;
+  position: fixed; inset: var(--topbar-h) 0 0 0; pointer-events: none;
+  display: flex; justify-content: flex-end; z-index: var(--z-panel);
 }
 .picker {
   width: min(460px, 92vw); height: 100%;
@@ -38,21 +39,24 @@
 .picker-check {
   width: 15px; height: 15px; border: 1px solid var(--border);
   border-radius: 4px; display: grid; place-items: center;
-  font-size: 11px; color: var(--accent); flex: none;
+  font-size: var(--fs-sm); color: var(--accent); flex: none;
 }
 .picker-text, .tag-card-text, .combo-text {
   flex: 1; font-family: var(--font-mono); font-size: 12px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .picker-note {
-  color: var(--muted); font-size: 11px; max-width: 42%;
+  color: var(--muted); font-size: var(--fs-sm); max-width: 42%;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .picker-weight {
-  font-size: 10px; color: var(--accent-2);
+  font-size: var(--fs-xs); color: var(--accent-2);
   border: 1px solid var(--border); border-radius: 8px; padding: 0 5px;
 }
 .picker-foot {
   display: flex; align-items: center; justify-content: space-between;
   border-top: 1px solid var(--border);
 }
+
+/* 页脚左侧：已选计数 + 「把这一段存进词库」——取词与存词共用一个抽屉，段头不再单留一个图标。 */
+.picker-foot-left { display: flex; align-items: center; gap: var(--gap-3); min-width: 0; }

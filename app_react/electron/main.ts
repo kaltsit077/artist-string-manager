@@ -12,16 +12,17 @@ import * as parser from './lib/prompt-parser';
 import * as dictionary from './lib/tag-dictionary';
 import * as pngMeta from './lib/png-metadata';
 import * as nai from './lib/nai-api';
+import * as naiStream from './lib/nai-stream';
 import * as genExtras from './lib/gen-extras';
 import * as zipWriter from './lib/zip-writer';
 import * as translationService from './lib/translation-service';
 import * as lineage from './lib/lineage';
+import { registerAiIpc } from './ipc/ai';
 
 // 编译后 __dirname = app_react/dist-electron；APP_DIR = app_react；PROJECT_ROOT = 项目根
 const APP_DIR = path.resolve(__dirname, '..');
 const PROJECT_ROOT = path.resolve(APP_DIR, '..');
 const RENDERER_INDEX = path.join(APP_DIR, 'dist', 'index.html');
-const QUICK_HTML = path.join(APP_DIR, 'quick', 'quick-palette.html');
 // 仅测试/便携用：未设置 ARTIST_DATA_DIR 时完全沿用「项目根/data」，行为与旧版一致。
 const DATA_DIR_OVERRIDE = process.env.ARTIST_DATA_DIR;
 
@@ -404,6 +405,14 @@ function itemFolder(group: string, tag: any) {
 }
 
 function snapshot() { return { groups, rootDir, migrated, sections }; }
+/** 词库是同一份数据、两个窗口（主窗 + 词库小窗）都能写：写盘后通知其它窗口重读，
+ *  否则各自拿着旧副本再保存，会把对方的修改覆盖掉。发送方自己不用重读。 */
+function broadcastLibrary(sender: any) {
+  for (const target of BrowserWindow.getAllWindows()) {
+    if (target.isDestroyed() || target.webContents === sender) continue;
+    target.webContents.send('library:changed');
+  }
+}
 // 右键「粘贴/复制/剪切/全选」由应用菜单的编辑角色提供；没有应用菜单时在 Windows/Linux 上
 // 输入框右键只有「检查」等项，粘贴不可用。这里补一份标准编辑菜单，保持原生粘贴可用。
 function installEditMenu() {
@@ -422,6 +431,8 @@ function createWindow() {
   const devUrl = process.env.VITE_DEV_URL;
   if (devUrl) void win.loadURL(devUrl); else win.loadFile(RENDERER_INDEX);
 }
+/** 小窗就是词库本体：加载同一个渲染入口（?quick=1），用同一份 preload、同一个 store、
+ *  同一条 groups:save 写盘。旧的 quick/quick-palette.html 自研界面已删除。 */
 function openQuickPalette(): any {
   if (quickPaletteWin && !quickPaletteWin.isDestroyed()) {
     quickPaletteWin.show();
@@ -429,13 +440,15 @@ function openQuickPalette(): any {
     return quickPaletteWin;
   }
   quickPaletteWin = new BrowserWindow({
-    width: 520, height: 760, minWidth: 380, minHeight: 480,
-    title: '提示词小窗', backgroundColor: '#181818', alwaysOnTop: true,
+    width: 520, height: 760, minWidth: 380, minHeight: 460,
+    title: '词库小窗', backgroundColor: '#0b1117', alwaysOnTop: true,
     autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, 'quick-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   quickPaletteWin.on('closed', () => { quickPaletteWin = null; });
-  quickPaletteWin.loadFile(QUICK_HTML);
+  const devUrl = process.env.VITE_DEV_URL;
+  if (devUrl) void quickPaletteWin.loadURL(`${devUrl}?quick=1`);
+  else void quickPaletteWin.loadFile(RENDERER_INDEX, { query: { quick: '1' } });
   return quickPaletteWin;
 }
 process.on('uncaughtException', (error: any) => {
@@ -503,24 +516,26 @@ if (!singleInstance) {
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 ipcMain.handle('data:snapshot', () => snapshot());
-ipcMain.handle('sections:save', (_e, value) => {
+ipcMain.handle('sections:save', (event, value) => {
   const normalized = normalizeSections(value);
   if (!normalized) throw new Error('目录数据无效');
   sections = normalized;
   saveSections();
+  broadcastLibrary(event.sender);
   return snapshot();
 });
-ipcMain.handle('quick:groups-save', (event, next) => {
-  if (!quickPaletteWin || event.sender !== quickPaletteWin.webContents) throw new Error('无权修改词库');
-  if (!next || typeof next !== 'object' || Array.isArray(next) || JSON.stringify(next).length > 20_000_000) throw new Error('词库数据无效');
-  groups = next; normalize(); save(); return snapshot();
+ipcMain.handle('groups:save', (event, next) => {
+  groups = next; normalize(); save(); broadcastLibrary(event.sender); return snapshot();
 });
-ipcMain.handle('groups:save', (_e, next) => { groups = next; normalize(); save(); return snapshot(); });
 // 删除不直接抹掉图片：先挪到 .trash，撤回时再挪回来。
 const trashRoot = () => path.join(rootDir, '.trash');
+/** 应用托管的两个图片根：词库 `images/` 与生成图 `generate/images/`。回收站对两者一视同仁，
+ *  否则「删除历史里的一张图」会因为路径不在词库根下而静默失败、文件留在原地。 */
+function appImageRoots() { return [imageRoot(), genImages()]; }
+function inAppImages(abs: string) { return appImageRoots().some(root => abs.startsWith(`${root}${path.sep}`)); }
 function trashPath(rel: any) {
   const abs = path.resolve(rootDir, String(rel || ''));
-  if (!abs.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(abs)) return '';
+  if (!inAppImages(abs) || !fs.existsSync(abs)) return '';
   const dest = path.join(trashRoot(), `${path.basename(abs)}-${Date.now()}`);
   fs.mkdirSync(trashRoot(), { recursive: true });
   fs.renameSync(abs, dest);
@@ -529,7 +544,7 @@ function trashPath(rel: any) {
 function restoreTrash(trashRel: any, rel: any) {
   const src = path.resolve(rootDir, String(trashRel || ''));
   const dst = path.resolve(rootDir, String(rel || ''));
-  if (!src.startsWith(`${trashRoot()}${path.sep}`) || !dst.startsWith(`${imageRoot()}${path.sep}`)) return false;
+  if (!src.startsWith(`${trashRoot()}${path.sep}`) || !inAppImages(dst)) return false;
   if (!fs.existsSync(src)) return false;
   fs.mkdirSync(path.dirname(dst), { recursive: true });
   if (fs.existsSync(dst)) fs.rmSync(dst, { recursive: true, force: true });
@@ -540,8 +555,11 @@ function pruneTrash() {
   try {
     const dir = trashRoot();
     if (!fs.existsSync(dir)) return;
-    const items = fs.readdirSync(dir).map(name => path.join(dir, name)).filter(item => { try { return fs.statSync(item).isDirectory(); } catch { return false; } });
-    items.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+    // 词库分组进回收站是目录，生成图是一张一张的文件：两者一起按时间留着最近的 30 项。
+    const items = fs.readdirSync(dir).map(name => path.join(dir, name));
+    items.sort((a, b) => {
+      try { return fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs; } catch { return 0; }
+    });
     for (const item of items.slice(30)) fs.rmSync(item, { recursive: true, force: true });
   } catch {}
 }
@@ -660,12 +678,12 @@ ipcMain.handle('dialog:open-folder', async (_e, rel) => { if (!rel) return false
 ipcMain.handle('dialog:open-link', (_e, url) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); });
 ipcMain.handle('clipboard:write', (_e, text) => clipboard.writeText(text));
 ipcMain.handle('clipboard:read', () => clipboard.readText());
-ipcMain.handle('window:topmost', (_e, value) => win?.setAlwaysOnTop(Boolean(value)));
-ipcMain.handle('window:quick-open', () => { openQuickPalette(); return true; });
-ipcMain.handle('window:quick-topmost', (event, value) => {
-  const senderWindow = BrowserWindow.fromWebContents(event.sender);
-  if (senderWindow && senderWindow === quickPaletteWin && !senderWindow.isDestroyed()) senderWindow.setAlwaysOnTop(Boolean(value));
+// 置顶作用于「发起请求的那个窗口」：主窗与小窗共用同一个通道，各自设自己的置顶。
+ipcMain.handle('window:topmost', (event, value) => {
+  const target = BrowserWindow.fromWebContents(event.sender);
+  if (target && !target.isDestroyed()) target.setAlwaysOnTop(Boolean(value));
 });
+ipcMain.handle('window:quick-open', () => { openQuickPalette(); return true; });
 ipcMain.handle('store:root', () => rootDir);
 ipcMain.handle('history:load', () => readJsonArray(path.join(rootDir, 'artist_combo_history.json')));
 ipcMain.handle('history:save', (_e, items) => { writeJsonFile(path.join(rootDir, 'artist_combo_history.json'), items); return true; });
@@ -812,6 +830,9 @@ function genSettingsView() {
     batchInterval: Number(genSettings.batchInterval) || 0,
     canvasMode: Boolean(genSettings.canvasMode),
     canvasLayout: genSettings.canvasLayout && typeof genSettings.canvasLayout === 'object' ? genSettings.canvasLayout : null,
+    textView: genSettings.textView === 'canvas' ? 'canvas' : 'bench',
+    // 打字联想是否顺带查离线词典：默认开（不写这个键就是开），关掉只联想自己的词库。
+    dictSuggest: genSettings.dictSuggest !== false,
     promptSegments: Array.isArray(genSettings.promptSegments) ? genSettings.promptSegments : [],
     negativeSegments: Array.isArray(genSettings.negativeSegments) ? genSettings.negativeSegments : [],
     promptSegmentPresets: Array.isArray(genSettings.promptSegmentPresets) ? genSettings.promptSegmentPresets : [],
@@ -830,9 +851,22 @@ function normalizeSegmentList(list: any[]) {
       negative: String(item.negative ?? '').slice(0, 20000),
       group: String(item.group || '').slice(0, 120),
       // 停用的分段只影响拼接，内容照样要落盘，下次启动还原。
-      enabled: item.enabled !== false
+      enabled: item.enabled !== false,
+      // 锁定状态跟分段一起存：重启后回填仍要跳过这一段。
+      locked: item.locked === true
     };
   }).filter(Boolean);
+}
+// NAI 角色提示词的落盘规范：settings 当前值与生成记录快照共用同一份，避免两处各写一版。
+function normalizeCharCaptions(value: any[]) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 22).map((item: any, index: number) => ({
+    id: String(item?.id || `char-${index + 1}`).slice(0, 60),
+    name: String(item?.name || `角色 ${index + 1}`).slice(0, 80),
+    enabled: item?.enabled !== false,
+    prompt: String(item?.prompt || '').slice(0, 20000),
+    negativePrompt: String(item?.negativePrompt || '').slice(0, 20000)
+  }));
 }
 // 读历史时顺手规范化关系字段：老记录补成「各自一条线」，悬空父版 / 重号 / 环就地修好。
 // 只迁移一次：改动过就写回，并在旁边留一份 .before-<时间>.bak。
@@ -858,6 +892,8 @@ function genHistoryWithUrls(list: any[]) {
       images: (record.files || []).map((rel: any, index: number) => ({
         file: rel,
         url: pathToFileURL(path.join(rootDir, rel)).href,
+        // 词库从历史生成选图时要拿它当 images:import 的源路径；渲染层不碰 fs。
+        abs: path.resolve(rootDir, rel),
         seed: seeds[index] ?? record?.params?.seed
       }))
     };
@@ -903,6 +939,10 @@ ipcMain.handle('gen:save', (_e, payload = {}) => {
   if (payload.batchCount != null) genSettings.batchCount = Math.min(999, Math.max(1, Math.round(Number(payload.batchCount) || 1)));
   if (payload.batchInterval != null) genSettings.batchInterval = Math.min(3600, Math.max(0, Math.round(Number(payload.batchInterval) || 0)));
   if (typeof payload.canvasMode === 'boolean') genSettings.canvasMode = payload.canvasMode;
+  // 文生图视图：固定工作台（默认）或自由画布模式。
+  if (payload.textView === 'bench' || payload.textView === 'canvas') genSettings.textView = payload.textView;
+  // 打字联想是否查离线词典；只存显式的 false，省得把默认值写进文件。
+  if (typeof payload.dictSuggest === 'boolean') genSettings.dictSuggest = payload.dictSuggest;
   // 提示词分段：名称只用于界面区分，正文原样保存；最多 30 段、单段 20k 字符。
   if (Array.isArray(payload.promptSegments)) {
     genSettings.promptSegments = normalizeSegmentList(payload.promptSegments);
@@ -926,15 +966,7 @@ ipcMain.handle('gen:save', (_e, payload = {}) => {
       return out;
     }).filter(Boolean);
   }
-  if (Array.isArray(payload.charCaptions)) {
-    genSettings.charCaptions = payload.charCaptions.slice(0, 22).map((item: any, index: number) => ({
-      id: String(item?.id || `char-${index + 1}`).slice(0, 60),
-      name: String(item?.name || `角色 ${index + 1}`).slice(0, 80),
-      enabled: item?.enabled !== false,
-      prompt: String(item?.prompt || '').slice(0, 20000),
-      negativePrompt: String(item?.negativePrompt || '').slice(0, 20000)
-    }));
-  }
+  if (Array.isArray(payload.charCaptions)) genSettings.charCaptions = normalizeCharCaptions(payload.charCaptions);
   if (payload.canvasLayout && typeof payload.canvasLayout === 'object') {
     const c = payload.canvasLayout;
     const seen = new Set<string>();
@@ -1006,7 +1038,7 @@ ipcMain.handle('gen:show-in-folder', (_e, rel) => {
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const safeFilePart = (value: any) => String(value || '').replace(/[\\/:*?"<>|\r\n]/g, '_').trim().slice(0, 60);
 
-ipcMain.handle('gen:run', async (_e, payload = {}) => {
+ipcMain.handle('gen:run', async (event, payload = {}) => {
   if (genBusy) throw new Error('上一张还在生成，稍等一下');
   if (!activeKey()) throw new Error('先在「账户管理」里添加 NovelAI API Key');
   const prompt = String(payload.prompt || '').trim();
@@ -1023,6 +1055,12 @@ ipcMain.handle('gen:run', async (_e, payload = {}) => {
     const now = new Date();
     const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
     const id = `${stamp}-${Math.random().toString(36).slice(2, 6)}`;
+    // 逐张进度只发给发起这次生成的窗口：事件里只有图片地址与本张种子，不依赖渲染层再去读历史。
+    const sendProgress = (info: any) => {
+      try { if (!event.sender.isDestroyed()) event.sender.send('gen:progress', { runId: id, ...info }); }
+      catch { /* 窗口关掉不能中断生成 */ }
+    };
+    sendProgress({ stage: 'start', done: 0, total: batchCount });
     const files: string[] = [];
     const seeds: number[] = [];
     let model = String(payload.model || genSettings.model || '');
@@ -1034,14 +1072,35 @@ ipcMain.handle('gen:run', async (_e, payload = {}) => {
       model = options.model;
       const built = nai.buildPayload(options);
       genExtras.applyGenerateExtras(built, options);
-      const images = await nai.generateBuilt(built, naiSettings());
+      // 流式优先：每解出一帧就推给渲染层，图像边生成边显示。中转站/老服务不支持该接口时回退 ZIP。
+      let images: any[];
+      try {
+        images = await nai.generateBuiltStream(built, naiSettings(), (frame: any) => {
+          const ext = naiStream.detectImageExt(frame.image);
+          const mime = ext === 'jpg' ? 'image/jpeg' : 'image/png';
+          sendProgress({
+            stage: 'frame', runId: id, done: files.length, total: batchCount,
+            batch, seed: Number(seed), step: frame.step, totalSteps: Number(options.steps),
+            eventType: frame.eventType,
+            frame: { dataUrl: `data:${mime};base64,${frame.image.toString('base64')}`, seed: Number(seed) }
+          });
+        });
+      } catch {
+        images = await nai.generateBuilt(built, naiSettings());
+      }
       fs.mkdirSync(genImages(), { recursive: true });
       const prefix = safeFilePart(payload.fileNamePrefix);
       images.forEach((image: any) => {
-        const name = prefix ? `${prefix}_${id}_${files.length + 1}.png` : `${id}_${files.length + 1}.png`;
-        fs.writeFileSync(path.join(genImages(), name), image.data);
-        files.push(path.relative(rootDir, path.join(genImages(), name)).replaceAll('\\', '/'));
+        const ext = naiStream.detectImageExt(image.data);
+        const name = prefix ? `${prefix}_${id}_${files.length + 1}.${ext}` : `${id}_${files.length + 1}.${ext}`;
+        const abs = path.join(genImages(), name);
+        fs.writeFileSync(abs, image.data);
+        const rel = path.relative(rootDir, abs).replaceAll('\\', '/');
+        files.push(rel);
         seeds.push(Number(seed));
+        // 一张落盘就推一张：批量生成时先出的图先在画布里看得到，同时清掉该批的流式帧。
+        sendProgress({ stage: 'image', done: files.length, total: batchCount, batch,
+          image: { file: rel, url: pathToFileURL(abs).href, seed: Number(seed) } });
       });
     }
     if (!files.length) throw new Error('没有返回图片');
@@ -1060,6 +1119,8 @@ ipcMain.handle('gen:run', async (_e, payload = {}) => {
       vibe: Array.isArray(payload.vibeImages) && payload.vibeImages.length > 0,
       group,
       fields: payload.fields && typeof payload.fields === 'object' ? payload.fields : null,
+      // 角色提示词快照：settings 里只有当前值，历史必须自带当时的版本，回填才拿得回来。
+      charCaptions: normalizeCharCaptions(payload.charCaptions),
       params: {
         width: Number(payload.width) || 832, height: Number(payload.height) || 1216,
         steps: Number(payload.steps) || 14, scale: Number(payload.scale) || 5,
@@ -1149,6 +1210,31 @@ ipcMain.handle('gen:copy-image', (_e, rel) => {
   clipboard.writeImage(img);
   return true;
 });
+// 历史网格缩略图：原图普遍 1024² 以上，一页几十张直接解码会把界面拖卡。
+// 首次请求时用 nativeImage 缩到长边 420 存成 JPEG 缓存，命中缓存直接返回路径。
+const THUMB_MAX = 420;
+const genThumbDir = () => path.join(rootDir, '.cache', 'gen-thumbs');
+ipcMain.handle('gen:thumb', (_e, rel) => {
+  const input = String(rel || '').trim();
+  if (!input) return null;
+  const abs = path.resolve(rootDir, input);
+  if (!abs.startsWith(`${genRoot()}${path.sep}`) || !fs.existsSync(abs)) return null;
+  const stat = fs.statSync(abs);
+  const name = `${path.basename(abs, path.extname(abs))}-${stat.mtimeMs.toString(36)}-${stat.size.toString(36)}.jpg`;
+  const out = path.join(genThumbDir(), name);
+  if (!fs.existsSync(out)) {
+    const img = nativeImage.createFromPath(abs);
+    if (img.isEmpty()) return null;
+    const { width, height } = img.getSize();
+    const scale = Math.min(1, THUMB_MAX / Math.max(width || 1, height || 1));
+    const small = scale < 1
+      ? img.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)), quality: 'good' })
+      : img;
+    fs.mkdirSync(genThumbDir(), { recursive: true });
+    fs.writeFileSync(out, small.toJPEG(80));
+  }
+  return pathToFileURL(out).href;
+});
 // 读取图片为 base64（参考图用）：接受 data/ 相对路径或用户选择的绝对路径。
 ipcMain.handle('image:base64', (_e, input) => {
   if (typeof input !== 'string' || !input.trim()) return null;
@@ -1166,16 +1252,39 @@ ipcMain.handle('gen:save-history', (_e, list) => {
   writeGenHistory(lineage.trimHistory(normalized));
   return true;
 });
+// 永久删除记录的图片文件：只动生成目录里的，避免历史 JSON 里混进外部路径时误删。
+function removeGenFiles(files: string[]) {
+  for (const rel of files) {
+    const abs = path.resolve(rootDir, rel);
+    if (abs.startsWith(`${genRoot()}${path.sep}`)) { try { fs.unlinkSync(abs); } catch {} }
+  }
+}
 // 删除一版：有子版就把子版接到上一版；删的是根则把每个子版提升为独立作品。
 ipcMain.handle('gen:delete', (_e, id) => {
   const { list, removed } = lineage.deleteVersion(readGenHistory(), String(id));
   if (!removed) return false;
-  for (const rel of removed.files || []) {
-    const abs = path.resolve(rootDir, rel);
-    if (abs.startsWith(`${genRoot()}${path.sep}`)) { try { fs.unlinkSync(abs); } catch {} }
-  }
+  removeGenFiles(removed.files || []);
   writeGenHistory(list);
   return true;
+});
+// 批量永久删除（回收站多选）：与单条同一套重挂 / 提升规则，只写一次盘、只刷新一次历史。
+ipcMain.handle('gen:delete-many', (_e, ids) => {
+  const wanted = Array.isArray(ids) ? ids.map((id: any) => String(id)) : [];
+  if (!wanted.length) return 0;
+  let list = readGenHistory();
+  const files: string[] = [];
+  let removed = 0;
+  for (const id of wanted) {
+    const result = lineage.deleteVersion(list, id);
+    if (!result.removed) continue;
+    list = result.list;
+    removed += 1;
+    files.push(...(result.removed.files || []));
+  }
+  if (!removed) return 0;
+  removeGenFiles(files);
+  writeGenHistory(list);
+  return removed;
 });
 
 const importsPath = () => path.join(rootDir, 'prompt_imports.json');
@@ -1228,10 +1337,16 @@ async function fetchOnce(url: string, headers: any, timeoutMs = 20000) {
 async function fetchDanbooru(url: string, headers: any, timeoutMs = 20000) {
   return fetchOnce(url, headers, timeoutMs);
 }
-ipcMain.handle('danbooru:search', async (_e, query, limit = 24) => {
-  const q = String(query || '').trim().replace(/^artist\s*[:：]\s*/i, '').trim();
+// 搜索词清洗：search 与 count 必须走同一份，否则总数与列表对不上。
+function danbooruQuery(raw: any): string {
+  return String(raw || '').trim().replace(/^artist\s*[:：]\s*/i, '').trim();
+}
+ipcMain.handle('danbooru:search', async (_e, query, limit = 24, page = 1) => {
+  const q = danbooruQuery(query);
   if (!q) return [];
-  const url = `https://danbooru.donmai.us/posts.json?tags=${encodeURIComponent(q)}&limit=${Math.min(48, Number(limit) || 24)}`;
+  const size = Math.min(48, Number(limit) || 24);
+  const targetPage = Math.max(1, Math.floor(Number(page) || 1));
+  const url = `https://danbooru.donmai.us/posts.json?tags=${encodeURIComponent(q)}&limit=${size}&page=${targetPage}`;
   const response = await fetchDanbooru(url, danbooruJsonHeaders, 12000);
   if (!response.ok) throw new Error(`Danbooru 返回 ${response.status}`);
   const posts: any = await response.json();
@@ -1252,6 +1367,21 @@ ipcMain.handle('danbooru:search', async (_e, query, limit = 24) => {
     width: post.image_width || 0,
     height: post.image_height || 0
   }));
+});
+// 计数单独一个 IPC：搜索与计数错开成两次请求，避免 Danbooru 匿名限流；失败返回 0，由界面降级成「第 X 页」。
+ipcMain.handle('danbooru:count', async (_e, query) => {
+  const q = danbooruQuery(query);
+  if (!q) return 0;
+  try {
+    const url = `https://danbooru.donmai.us/counts/posts.json?tags=${encodeURIComponent(q)}`;
+    const response = await fetchDanbooru(url, danbooruJsonHeaders, 12000);
+    if (!response.ok) return 0;
+    const data: any = await response.json();
+    const count = Number(data?.counts?.posts);
+    return Number.isFinite(count) && count > 0 ? count : 0;
+  } catch {
+    return 0;
+  }
 });
 async function ensureDanbooruImage(imageUrl: any) {
   const target = danbooruImagePath(imageUrl);
@@ -1288,6 +1418,8 @@ ipcMain.handle('danbooru:import', async (_e, payload = {}) => {
 ipcMain.handle('dict:status', () => ({ ...dictMeta }));
 ipcMain.handle('dict:lookup', (_e, texts) => (Array.isArray(texts) ? texts : []).map(text => dict.zh(String(text))));
 ipcMain.handle('dict:search', (_e, query, limit) => dict.search(query, limit));
+// 面板翻页专用：offset 起取 limit 条并回传命中总数；与 dict:search 共用底层 rankAll。
+ipcMain.handle('dict:search-page', (_e, query, limit, offset) => dict.searchPage(query, limit, offset));
 // 词典下载：GitHub raw 在国内经常连不上，按「CDN → 镜像 → 原站」多地址回退，net/Node 两种网络栈都试。
 const DICT_DOWNLOAD_URLS = [
   'https://cdn.jsdelivr.net/gh/LBEILC/NovelAIPromptStudio@main/electron/data/dso-dictionary.json',
@@ -1518,3 +1650,7 @@ ipcMain.handle('prompt:commit', (_e, payload) => {
   return { added, skipped, moved, created, mergeSaved, rawTarget: rawSavedTo, breakdown: record.breakdown };
 });
 ipcMain.handle('prompt:imports', () => readImports());
+
+// AI 创作（阶段 1）：通道与逻辑都在 ipc/ai.ts，这里只把「当前数据目录」交出去。
+// rootDir 在 app.whenReady 内才赋值，所以传函数而不是值。
+registerAiIpc({ getRootDir: () => rootDir });

@@ -195,11 +195,11 @@ function createApi(source: any): any {
     if (zhText && zhText.includes(rawQuery)) return 3.5;
     return Infinity;
   };
-  const search = (query: any, limit: number = 30): any[] => {
+  // 打分 + 排序只做一份：search（联想，取前 N）与 searchPage（面板翻页）都走它。
+  const rankAll = (query: any): any[] => {
     const rawQuery = String(query || '').trim();
     const q = normalizeKey(rawQuery);
     if (!q && !rawQuery) return [];
-    const max = Math.max(1, Math.min(50, Number(limit) || 30));
     const out: any[] = [];
     for (const [tag, entry] of entries) {
       const score = rank(tag, entry.zh, q, rawQuery);
@@ -207,9 +207,20 @@ function createApi(source: any): any {
       out.push({ tag, zh: entry.zh, cat: entry.cat, score });
     }
     out.sort((a, b) => a.score - b.score || a.tag.length - b.tag.length || a.tag.localeCompare(b.tag));
-    return out.slice(0, max);
+    return out;
   };
-  return { get, zh, category, toEn, search, size: entries.size };
+  const search = (query: any, limit: number = 30): any[] => {
+    const max = Math.max(1, Math.min(50, Number(limit) || 30));
+    return rankAll(query).slice(0, max);
+  };
+  // 翻页：offset 起取 limit 条，同时回传命中总数供界面算页数。总数来自同一份 rankAll，与切片必一致。
+  const searchPage = (query: any, limit: number = 30, offset: number = 0): any => {
+    const max = Math.max(1, Math.min(50, Number(limit) || 30));
+    const start = Math.max(0, Math.floor(Number(offset) || 0));
+    const all = rankAll(query);
+    return { items: all.slice(start, start + max), total: all.length };
+  };
+  return { get, zh, category, toEn, search, searchPage, size: entries.size };
 }
 
 function empty(): any { return createApi(new Map()); }

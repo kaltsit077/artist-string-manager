@@ -1,10 +1,10 @@
-.comic-page{height:100%;min-height:0;display:grid;grid-template-columns:minmax(310px,390px) 1fr;background:var(--bg);overflow:auto}.comic-editor{padding:22px 20px 40px;border-right:1px solid var(--line);overflow:auto}.comic-heading,.comic-section-title,.comic-inline,.comic-preview-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px}.comic-heading{margin-bottom:20px}.comic-heading small{color:var(--muted)}.comic-heading h1{font-size:21px;margin:4px 0}.comic-heading button,.comic-editor button{display:inline-flex;align-items:center;gap:6px}.comic-upload{display:flex;align-items:center;gap:14px;padding:18px;border:1px dashed var(--accent);border-radius:12px;background:var(--accent-soft);cursor:pointer}.comic-upload input{display:none}.comic-upload span{display:grid;gap:4px}.comic-upload small,.comic-hint{color:var(--muted);font-size:12px}.comic-fields{padding:18px 0;border-bottom:1px solid var(--line)}.comic-fields h2{font-size:14px;margin:0 0 12px}.comic-fields>label,.comic-inline label{display:grid;gap:7px;flex:1;margin:10px 0;font-size:12px;color:var(--text-2)}.comic-fields input:not([type=file]),.comic-fields textarea,.comic-fields select,.comic-preview-toolbar select{width:100%;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--surface);color:var(--text);font:inherit}.comic-fields input[type=file]{max-width:100%;font-size:11px}.comic-fields input[type=range]{padding:0}.comic-comment-edit{padding:10px;margin:10px 0;border-radius:10px;background:var(--surface-2)}.comic-comment-edit>input{margin-top:7px}.comic-section-title h2{margin:0}.comic-preview-area{padding:22px;display:flex;flex-direction:column;align-items:center;overflow:auto;background:#dedede}.comic-preview-toolbar{width:min(100%,568px);margin-bottom:16px;color:#555;font-size:13px}.comic-card{width:min(100%,568px);flex:none;background:#fff;border-radius:22px;overflow:hidden;box-shadow:0 12px 32px rgba(0,0,0,.14);color:#252525}.comic-card-top{height:46px;padding:0 22px;display:flex;align-items:center;font-size:14px;font-weight:600;letter-spacing:.02em;color:#666}.comic-image-wrap{aspect-ratio:568 / var(--comic-frame-h,610);height:auto;min-height:200px;margin:0;position:relative;overflow:hidden;background:#ece8e4}.comic-main-image{width:100%;height:100%;display:block}.comic-publisher{position:absolute;left:20px;top:16px;display:flex;align-items:center;gap:10px;padding:0;background:transparent;font-size:13px;z-index:2}.comic-avatar{width:34px;height:34px;flex:none;border-radius:50%;object-fit:cover}.comic-avatar-fallback{display:inline-grid;place-items:center;background:#dcc9bd;color:#533f36;font-size:14px}.comic-empty-image{width:100%;height:100%;display:grid;place-content:center;justify-items:center;gap:10px;color:#888;background:#f0efed;border:0}.comic-caption{padding:24px 22px 0}.comic-caption strong{font-size:18px;line-height:26px;color:#1d1d1d}.comic-caption p{margin:10px 0 0;color:#4a4a4a;font-size:15px;line-height:22px;white-space:pre-wrap}.comic-interaction{padding:0 0 22px;position:relative}.comic-icons{font-size:23px;padding:4px 0 12px}.comic-icons span{float:right;font-size:15px}.comic-comment-float{margin:20px 22px 0;padding:10px;background:#faf9f7;border:1px solid #f0ede9;border-radius:14px;max-height:220px;overflow:auto}.comic-comment{display:flex;gap:9px;align-items:flex-start;padding:5px 0}.comic-comment>div{display:grid;gap:3px;font-size:12px;min-width:0;overflow-wrap:anywhere}.comic-comment>div span{color:#555}.comic-interaction>small{display:block;color:#9a9289;margin:12px 0 0;padding:0 30px;font-size:12px}@media(max-width:900px){.comic-page{grid-template-columns:1fr}.comic-editor{border-right:0;border-bottom:1px solid var(--line);max-height:none}.comic-preview-area{min-height:700px}.comic-image-wrap{height:auto}}
+.comic-page{height:100%;min-height:0;display:grid;grid-template-columns:minmax(310px,390px) 1fr;background:var(--bg);overflow:auto}.comic-editor{padding:22px 20px 40px;border-right:1px solid var(--line);overflow:auto}.comic-heading,.comic-section-title,.comic-inline,.comic-preview-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px}.comic-heading{margin-bottom:20px}.comic-heading small{color:var(--muted)}.comic-heading h1{font-size:21px;margin:4px 0}.comic-heading button,.comic-editor button{display:inline-flex;align-items:center;gap:6px}.comic-upload{display:flex;align-items:center;gap:14px;padding:18px;border:1px dashed var(--accent);border-radius:12px;background:var(--accent-soft);cursor:pointer}.comic-upload input{display:none}.comic-upload span{display:grid;gap:4px}.comic-upload small,.comic-hint{color:var(--muted);font-size:12px}.comic-fields{padding:18px 0;border-bottom:1px solid var(--line)}.comic-fields h2{font-size:14px;margin:0 0 12px}.comic-fields>label,.comic-inline label{display:grid;gap:7px;flex:1;margin:10px 0;font-size:12px;color:var(--text-2)}.comic-fields input:not([type=file]),.comic-fields textarea,.comic-fields select,.comic-preview-toolbar select{width:100%;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--surface);color:var(--text);font:inherit}.comic-fields input[type=file]{max-width:100%;font-size: var(--fs-sm)}.comic-fields input[type=range]{padding:0}.comic-section-title h2{margin:0}.comic-preview-area{padding:22px;display:flex;flex-direction:column;align-items:center;overflow:auto;background:#dedede}.comic-preview-toolbar{width:min(100%,568px);margin-bottom:16px;color:#555;font-size:13px}.comic-card{width:min(100%,568px);flex:none;background:#fff;border-radius:22px;overflow:hidden;box-shadow:0 12px 32px rgba(0,0,0,.14);color:#252525}.comic-card-top{height:46px;padding:0 22px;display:flex;align-items:center;font-size:14px;font-weight:600;letter-spacing:.02em;color:#666}.comic-image-wrap{aspect-ratio:568 / var(--comic-frame-h,610);height:auto;min-height:200px;margin:0;position:relative;overflow:hidden;background:#ece8e4}.comic-publisher{position:absolute;left:20px;top:16px;display:flex;align-items:center;gap:10px;padding:0;background:transparent;font-size:13px;z-index:2}.comic-avatar{width:34px;height:34px;flex:none;border-radius:50%;object-fit:cover}.comic-avatar-fallback{display:inline-grid;place-items:center;background:#dcc9bd;color:#533f36;font-size:14px}.comic-empty-image{width:100%;height:100%;display:grid;place-content:center;justify-items:center;gap:10px;color:#888;background:#f0efed;border:0}.comic-caption{padding:24px 22px 0}.comic-caption strong{font-size:18px;line-height:26px;color:#1d1d1d}.comic-caption p{margin:10px 0 0;color:#4a4a4a;font-size:15px;line-height:22px;white-space:pre-wrap}.comic-interaction{padding:0 0 22px;position:relative}.comic-icons{font-size:23px;padding:4px 0 12px}.comic-icons span{float:right;font-size:15px}.comic-comment-float{margin:20px 22px 0;padding:10px;max-height:220px;overflow:auto}.comic-comment{display:flex;gap:9px;align-items:flex-start;padding:5px 0}.comic-comment>div{display:grid;gap:3px;font-size:12px;min-width:0;overflow-wrap:anywhere}.comic-comment>div span{color:#555}.comic-interaction>small{display:block;color:#9a9289;margin:12px 0 0;padding:0 30px;font-size:12px}@media(max-width:900px){.comic-page{grid-template-columns:1fr}.comic-editor{border-right:0;border-bottom:1px solid var(--line);max-height:none}.comic-preview-area{min-height:700px}.comic-image-wrap{height:auto}}
 .comic-text-edit{padding:12px;margin:12px 0;border:1px solid var(--line);border-radius:11px;background:var(--surface-2)}.comic-text-edit.is-selected{border-color:var(--accent)}.comic-text-edit textarea{width:100%;resize:vertical;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--surface);color:var(--text);font:inherit}.comic-text-edit .comic-inline{align-items:flex-end}.comic-text-edit .comic-inline label{min-width:0}.comic-text-edit input[type=number]{width:72px}.comic-text-edit input[type=color]{width:42px;height:34px;padding:2px}.comic-text-options{display:flex;align-items:center;gap:14px;margin-top:8px;color:var(--text-2);font-size:12px}.comic-text-options label{white-space:nowrap}.comic-text-options label{display:flex;align-items:center;gap:5px}.comic-text-options small{margin-left:auto;color:var(--muted)}.comic-image-wrap{isolation:isolate}.comic-text-layer{position:absolute;z-index:3;white-space:pre-wrap;font-family:sans-serif;line-height:1.12;cursor:grab;touch-action:none;user-select:none;paint-order:stroke fill;-webkit-text-stroke-linejoin:round;text-shadow:0 1px 3px #0006;max-width:90%;outline:1px solid transparent}.comic-text-layer:active{cursor:grabbing}.comic-text-layer.is-selected{outline:1px dashed #13a89c;outline-offset:4px}.comic-empty-image{position:absolute;inset:0;width:100%;height:100%;display:grid;place-items:center;background:#f0efed;border:0}.comic-empty-image button{display:flex;align-items:center;justify-content:center;gap:10px;min-width:180px;padding:15px 22px;border:1px dashed var(--accent);border-radius:12px;background:white;color:#666;cursor:pointer;font:inherit}.comic-empty-image button:hover{color:var(--accent);background:var(--accent-soft)}
-.comic-studio{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}.comic-subnav{display:flex;gap:6px;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--surface)}.comic-subnav button{border:0;border-radius:8px;padding:9px 14px;background:transparent;color:var(--text-2);font:inherit;cursor:pointer}.comic-subnav button:hover{background:var(--surface-2)}.comic-subnav button.is-active{background:var(--accent-soft);color:var(--accent);font-weight:650}.comic-studio>.comic-page{flex:1;min-height:0}.image-text-preview{justify-content:flex-start}.image-text-canvas{position:relative;flex:none;min-width:0;margin:auto;background:#f2f0ec;overflow:hidden;box-shadow:0 8px 28px #0002}.image-text-canvas>img{width:100%;height:100%;position:absolute;inset:0;object-fit:contain}.image-text-canvas .comic-text-layer{z-index:2}.comic-history-trigger{margin-top:10px}
-.comic-image-tools{display:flex;align-items:center;gap:6px;white-space:nowrap}.comic-image-tools>span{min-width:34px;text-align:center;font-variant-numeric:tabular-nums}.comic-image-tools button{flex:0 0 auto;white-space:nowrap}.comic-main-image{cursor:grab;touch-action:none;user-select:none}.comic-main-image:active{cursor:grabbing}
-.comic-preview-area.has-history{position:relative;padding-right:156px}.comic-history-rail{position:absolute;right:8px;top:14px;bottom:14px;width:140px;display:flex;flex-direction:column;gap:5px;padding:8px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);box-shadow:var(--sh-1);min-height:0}.comic-history-rail>small{font-size:10px;color:var(--muted)}.comic-history-list{display:flex;flex-direction:column;gap:7px;min-height:0;overflow-y:auto;padding-right:3px}.comic-history-list button{display:grid;gap:3px;min-width:0;padding:4px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);cursor:pointer;text-align:left}.comic-history-list button:hover{border-color:var(--accent);background:var(--accent-soft)}.comic-history-list img{width:100%;height:86px;object-fit:cover;border-radius:4px}.comic-history-list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:var(--text-2)}@media(max-width:900px){.comic-preview-area.has-history{padding-right:14px;padding-bottom:200px}.comic-history-rail{top:auto;left:10px;right:10px;bottom:10px;width:auto;height:180px}.comic-history-list{flex-direction:row;overflow-x:auto;overflow-y:hidden}.comic-history-list button{width:90px;flex:0 0 90px}.comic-history-list img{height:115px}}
+.comic-studio{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}.comic-subnav{display:flex;gap:6px;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--surface)}.comic-subnav button{border:0;border-radius:8px;padding:9px 14px;background:transparent;color:var(--text-2);font:inherit;cursor:pointer}.comic-subnav button:hover{background:var(--surface-2)}.comic-subnav button.is-active{background:var(--accent-soft);color:var(--accent);font-weight:650}.comic-studio>.comic-page{flex:1;min-height:0}.comic-history-trigger{margin-top:10px}
+.comic-image-tools{display:flex;align-items:center;gap:6px;white-space:nowrap}.comic-image-tools>span{min-width:34px;text-align:center;font-variant-numeric:tabular-nums}.comic-image-tools button{flex:0 0 auto;white-space:nowrap}
+.comic-preview-area.has-history{position:relative;padding-right:156px}.comic-history-rail{position:absolute;right:8px;top:14px;bottom:14px;width:140px;display:flex;flex-direction:column;gap:5px;padding:8px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);box-shadow:var(--sh-1);min-height:0}.comic-history-rail>small{font-size: var(--fs-xs);color:var(--muted)}.comic-history-list{display:flex;flex-direction:column;gap:7px;min-height:0;overflow-y:auto;padding-right:3px}.comic-history-list button{display:grid;gap:3px;min-width:0;padding:4px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);cursor:pointer;text-align:left}.comic-history-list button:hover{border-color:var(--accent);background:var(--accent-soft)}.comic-history-list img{width:100%;height:86px;object-fit:cover;border-radius:4px}.comic-history-list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size: var(--fs-xs);color:var(--text-2)}@media(max-width:900px){.comic-preview-area.has-history{padding-right:14px;padding-bottom:200px}.comic-history-rail{top:auto;left:10px;right:10px;bottom:10px;width:auto;height:180px}.comic-history-list{flex-direction:row;overflow-x:auto;overflow-y:hidden}.comic-history-list button{width:90px;flex:0 0 90px}.comic-history-list img{height:115px}}
 .comic-upload.is-drag-over,.comic-file-dropzone.is-drag-over{border:2px dashed var(--accent);outline:2px dashed color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:3px;background:var(--accent-soft);color:var(--accent);box-shadow:0 0 0 5px color-mix(in srgb,var(--accent) 12%,transparent)}.comic-upload{transition:border-color .12s,background .12s,box-shadow .12s}.comic-file-dropzone{display:grid!important;gap:7px!important;padding:10px 12px;border:1px dashed var(--line);border-radius:9px;background:var(--surface-2);color:var(--text-2);transition:border-color .12s,background .12s,box-shadow .12s}.comic-file-dropzone span{font-size:12px}.comic-file-dropzone input[type=file]{width:100%;max-width:100%;color:var(--muted)}.comic-file-dropzone.compact{margin:8px 0}.comic-check-option{display:flex!important;align-items:center;gap:7px!important;margin:4px 0 12px!important}.comic-check-option input{width:auto!important}
-.comic-file-dropzone{position:relative;min-height:54px;place-content:center;cursor:pointer}.comic-file-dropzone input[type=file]{position:absolute;inset:0;z-index:2;width:100%;height:100%;max-width:none;opacity:0;cursor:pointer}.comic-file-dropzone.compact{min-height:48px}.comic-preview-toolbar>label{display:flex;align-items:center;gap:8px;flex:0 0 auto;margin:0;white-space:nowrap}.comic-preview-toolbar select{width:88px!important;height:42px;box-sizing:border-box}.comic-publisher{padding:0!important;background:transparent!important;color:#fff!important}.comic-publisher b{color:#fff;text-shadow:0 1px 6px rgba(0,0,0,.72),0 0 2px rgba(0,0,0,.45)}.comic-avatar-drop{position:relative;flex:none;border-radius:50%;outline:1px solid transparent;outline-offset:3px}.comic-avatar-drop.is-drag-over{outline:2px dashed var(--accent);background:var(--accent-soft);box-shadow:0 0 0 5px color-mix(in srgb,var(--accent) 20%,transparent)}.comic-image-wrap.is-drag-over::after{content:'松开以导入漫画图片';position:absolute;z-index:5;inset:8px;display:grid;place-items:center;border:3px dashed var(--accent);background:rgba(255,255,255,.72);color:var(--accent-down);font-size:18px;font-weight:700;pointer-events:none}.comic-publisher.is-drag-over{outline:2px dashed var(--accent);outline-offset:6px;border-radius:8px}.comic-icons{display:flex;align-items:center;gap:16px}.comic-icons>span{float:none}.comic-icon-unit{display:inline-flex;align-items:center;gap:5px}.comic-icon-unit small{font-size:13px;color:#555}.comic-more-icons{margin-left:auto}.comic-check-option{padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2)}.image-text-canvas.is-drag-over::after{content:'松开以导入图片';position:absolute;z-index:4;inset:8px;display:grid;place-items:center;border:3px dashed var(--accent);background:rgba(255,255,255,.72);color:var(--accent-down);font-size:18px;font-weight:700;pointer-events:none}
+.comic-file-dropzone{position:relative;min-height:54px;place-content:center;cursor:pointer}.comic-file-dropzone input[type=file]{position:absolute;inset:0;z-index:2;width:100%;height:100%;max-width:none;opacity:0;cursor:pointer}.comic-file-dropzone.compact{min-height:48px}.comic-preview-toolbar>label{display:flex;align-items:center;gap:8px;flex:0 0 auto;margin:0;white-space:nowrap}.comic-preview-toolbar select{width:88px!important;height:42px;box-sizing:border-box}.comic-publisher{padding:0!important;background:transparent!important;color:#fff!important}.comic-publisher b{color:#fff;text-shadow:0 1px 6px rgba(0,0,0,.72),0 0 2px rgba(0,0,0,.45)}.comic-avatar-drop{position:relative;flex:none;border-radius:50%;outline:1px solid transparent;outline-offset:3px}.comic-avatar-drop.is-drag-over{outline:2px dashed var(--accent);background:var(--accent-soft);box-shadow:0 0 0 5px color-mix(in srgb,var(--accent) 20%,transparent)}.comic-image-wrap.is-drag-over::after{content:'松开以导入漫画图片';position:absolute;z-index:5;inset:8px;display:grid;place-items:center;border:3px dashed var(--accent);background:rgba(255,255,255,.72);color:var(--accent-down);font-size:18px;font-weight:700;pointer-events:none}.comic-publisher.is-drag-over{outline:2px dashed var(--accent);outline-offset:6px;border-radius:8px}.comic-icons{display:flex;align-items:center;gap:16px}.comic-icons>span{float:none}.comic-icon-unit{display:inline-flex;align-items:center;gap:5px}.comic-icon-unit small{font-size:13px;color:#555}.comic-more-icons{margin-left:auto}.comic-check-option{padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2)}.image-stage.is-drag-over::after{content:'松开以导入图片';position:absolute;z-index:4;inset:8px;display:grid;place-items:center;border:3px dashed var(--accent);background:rgba(255,255,255,.72);color:var(--accent-down);font-size:18px;font-weight:700;pointer-events:none}
 
 /* 人物槽位：发布者 / 评论者共用一套「选人物 + 换头像 + 删预设」控件。 */
 .comic-person-block { padding-top: 6px; border-top: 1px dashed var(--line); margin-top: 14px; }
@@ -26,17 +26,36 @@
 .comic-person-actions { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .comic-person-size { display: grid; gap: 6px; font-size: 12px; color: var(--text-2); margin: 0; }
 .comic-person-size input[type=range] { width: 100%; }
+/* 点赞者：从已创建的人物里直接点选，可多选；卡片按点选顺序排成「甲，乙，丙 点赞了此帖」。 */
+.comic-liker { display: grid; gap: var(--gap-2); }
+.comic-liker-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.comic-liker-chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--surface); color: var(--text-2); font: inherit; font-size: 12px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+.comic-liker-chip:hover { border-color: var(--accent); color: var(--text); }
+.comic-liker-chip.is-on { border-color: #19b3ac; background: var(--accent-soft); color: #127d78; font-weight: 600; }
+.comic-liker-chip img, .comic-liker-dot { width: 18px; height: 18px; flex: none; border-radius: 50%; object-fit: cover; background: var(--surface-2); }
+.comic-liker-chip.is-on .comic-liker-dot { background: #19b3ac; }
 .comic-export-preview { display: grid; place-items: center; padding: 4px; background: repeating-conic-gradient(var(--surface-2) 0% 25%, var(--surface) 0% 50%) 50% / 16px 16px; border: 1px solid var(--line); border-radius: var(--r-sm); max-height: 62vh; overflow: auto; }
 .comic-export-preview img { max-width: 100%; max-height: 56vh; width: auto; display: block; border-radius: 12px; box-shadow: var(--sh-2); }
 /* 文字编辑导出的是整张图，竖图很高：按可视高度缩到整图可见，不用在弹窗里滚动找边。 */
-.image-text-export img { max-height: 52vh; width: auto; }
+.image-export img { max-height: 52vh; width: auto; }
 /* 发布者头像大小跟着卡片上的 --comic-avatar-size 走，预览与导出一致。 */
 .comic-publisher .comic-avatar { width: var(--comic-avatar-size, 34px); height: var(--comic-avatar-size, 34px); box-shadow: 0 0 0 2px rgba(255, 255, 255, .92); }
 .comic-publisher .comic-avatar-fallback { width: var(--comic-avatar-size, 34px); height: var(--comic-avatar-size, 34px); box-shadow: 0 0 0 2px rgba(255, 255, 255, .92); }
 
-/* 二级回复：整行右缩进 22px，「回复 @某某：」用浅灰前缀，与导出 canvas 同一套排版。 */
-.comic-comment.is-reply { padding-left: 22px; }
+/* 二级回复：整行右缩进 22px、单独带浅蓝底；一级评论无底色，直接落在白卡上。
+   色值与 render.ts#COMMENT_REPLY_BG 一致（#e8f2fb），预览和导出不能各画一种底色。 */
+.comic-comment.is-reply {
+  margin-left: 22px; padding: 6px 8px; border-radius: 10px;
+  background: #e8f2fb;
+}
 .comic-comment .comic-reply-to { font-style: normal; color: #8a8276; }
+.comic-comment.is-reply .comic-comment-tools button { background: transparent; }
+.comic-comment.is-reply .comic-comment-tools button:hover { background: #dbe9f7; }
 
 /* 预览里双击评论就地编辑：跟正文同字号，回车保存、Esc 取消。 */
 .comic-comment-inline {
@@ -47,26 +66,35 @@
 
 /* 评论编辑器：回复 / 删除按钮，以及「回复 @某某」这个可取消的标签。 */
 .comic-comment-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
-.comic-reply-chip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 3px 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; }
+.comic-reply-chip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 3px 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: var(--fs-sm); }
 .comic-reply-chip button { display: inline-flex; align-items: center; padding: 2px; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
 .comic-reply-chip button:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 
 /* 多图拼接：预览里按设计坐标铺成一列，位移按框高换算，和导出保持同一套算法。 */
-.comic-image-strip { position: absolute; top: 0; left: 0; display: flex; flex-direction: column; }
-.comic-image-strip img { display: block; width: 100%; height: auto; }
-/* 图片列表：序号 + 缩略图 + 上移 / 下移 / 删除。 */
+/* 图片列表：序号 + 缩略图 + 上移 / 下移 / 删除；多图时第二行是该张自己的左右位置。 */
 .comic-image-list { display: flex; flex-direction: column; gap: var(--gap-2); margin: var(--gap-2) 0 0; }
-.comic-image-item { display: flex; align-items: center; gap: var(--gap-2); padding: 6px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); }
+.comic-image-item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-2); padding: 6px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); }
 .comic-image-item img { width: 54px; height: 40px; flex: none; object-fit: cover; border-radius: 5px; }
 .comic-image-item > span { font-size: 12px; color: var(--text-2); }
 .comic-image-actions { margin-left: auto; display: flex; gap: 4px; }
-/* 参考图版式：红心 + 点赞行、轻量评论、发布者压图。 */
-.comic-image-wrap::before{content:'';position:absolute;left:0;right:0;bottom:0;height:120px;background:linear-gradient(to bottom,rgba(255,255,255,0),#fff);pointer-events:none;z-index:1}
+/* 每张图自己的左右：0 = 左移半张、50 = 居中、100 = 右移半张。只改这一张，不牵动整块拼接。 */
+.comic-image-offset { flex: 1 0 100%; display: flex; align-items: center; gap: var(--gap-2); font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.comic-image-offset input { flex: 1; width: auto; padding: 0; }
+/* 参考图版式：红心 + 点赞行、轻量评论、发布者压图。
+   图片区底部的渐隐画在 canvas 里（paint.ts#fadeBottom + render.ts#FRAME_FADE_H），预览与导出同一份，
+   这里不再用 ::before 画第二层——伪元素只有 DOM 有，导出图会丢掉它。 */
 .comic-publisher .comic-avatar{width:var(--comic-avatar-size,40px);height:var(--comic-avatar-size,40px)}
 .comic-publisher b{font-size:15px;font-weight:600}
-.comic-like{display:flex;align-items:center;gap:14px;padding:22px 30px 0;color:#19b3ac}
-.comic-like-circle{width:46px;height:46px;flex:none;border-radius:50%;background:#23c7c9;color:#fff;display:grid;place-items:center}
+/* 点赞两态：未点赞是灰色描边圆 +「点赞」；已点赞换成青色实心圆并写出点赞的人。 */
+.comic-like{display:flex;align-items:center;gap:14px;padding:22px 30px 0;color:#8f8880}
+.comic-like-circle{width:46px;height:46px;flex:none;border-radius:50%;background:transparent;color:#9c9c9c;display:grid;place-items:center;box-shadow:inset 0 0 0 2px #9c9c9c}
 .comic-like b{font-size:15px;font-weight:600}
+.comic-like.is-liked{color:#444}
+.comic-like.is-liked .comic-like-circle{background:#29ddd7;color:#fff;box-shadow:none}
+/* 点赞文字：名字青色在前，末尾统一跟一个加粗的「点赞了此帖」；名字多时按名字换行。 */
+.comic-like-text{min-width:0;font-size:15px;line-height:22px;color:#444;overflow-wrap:anywhere}
+.comic-like-text b{color:#19b3ac;font-weight:700}
+.comic-like-text .comic-like-suffix{color:#444;font-weight:700;white-space:nowrap}
 .comic-comment .comic-avatar{width:30px;height:30px}
 .comic-comment{padding:6px 0}
 
@@ -86,9 +114,31 @@
 .text-card-author .comic-avatar{width:44px;height:44px}
 .text-card-author b{font-size:16px;font-weight:600;color:#202020}
 .text-card-body{margin:16px 0 0;font-size:14px;line-height:24px;color:#333;white-space:pre-wrap;overflow-wrap:anywhere}
-.text-card-like{margin-top:auto;padding-top:16px;display:flex;align-items:center;gap:12px;color:#9a9289}
-.text-card-like-circle{width:36px;height:36px;flex:none;border-radius:50%;background:#23c7c9;color:#fff;display:grid;place-items:center}
+.text-card-like{margin-top:auto;padding-top:16px;display:flex;align-items:center;gap:12px;color:#8f8880}
+.text-card-like-circle{width:36px;height:36px;flex:none;border-radius:50%;background:transparent;color:#9c9c9c;display:grid;place-items:center;box-shadow:inset 0 0 0 2px #9c9c9c}
 .text-card-like b{font-size:14px;font-weight:600}
+.text-card-like.is-liked{color:#444}
+.text-card-like.is-liked .text-card-like-circle{background:#29ddd7;color:#fff;box-shadow:none}
+.text-card-like-text{min-width:0;font-size:14px;line-height:22px;color:#444;overflow-wrap:anywhere}
+.text-card-like-text b{color:#19b3ac;font-weight:700}
+.text-card-like-text .text-card-like-suffix{color:#444;font-weight:700;white-space:nowrap}
+
+/* 打码：正文/标题/评论用行内马赛克段；图片上的打码是画笔涂抹（canvas 里取样，见 mosaic.paintStrokes）。 */
+/* 图片区：scene 画到一块 canvas 上，预览与导出同一个绘制函数。 */
+.comic-scene, .image-tool-scene { position: absolute; inset: 0; z-index: 0; }
+.comic-scene canvas, .image-tool-scene canvas { width: 100%; height: 100%; display: block; }
+.comic-scene canvas, .image-tool-scene canvas { cursor: grab; }
+.comic-scene canvas:active, .image-tool-scene canvas:active { cursor: grabbing; }
+/* 涂抹模式：光标变成笔，压在图上的发布者头像/名字不再抢指针（否则画不到左上角）。 */
+.is-painting canvas, .is-painting canvas:active { cursor: crosshair; }
+.comic-image-wrap.is-painting .comic-publisher { pointer-events: none; }
+
+/* 纸面打码（正文 / 标题 / 评论）：白纸上没有像素可采，用近黑块（「口口」式涂黑）；格子与 canvas 里的马赛克同尺寸。 */
+.comic-mosaic {
+  color: transparent; background-repeat: repeat; border-radius: 1px;
+  box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+.comic-brush-count { margin-left: auto; color: var(--muted); font-size: var(--fs-xs); }
 
 /* 预览里就地改标题 / 正文：字号行高与静态文字一致，位置不跳。 */
 .comic-caption strong, .comic-caption p, .text-card-body { cursor: text; }
@@ -107,3 +157,208 @@
   border: 1px solid var(--accent); border-radius: 8px; background: #fff; color: #333;
   font: inherit; font-size: 14px; line-height: 24px; resize: vertical;
 }
+
+/* 预览里直接改名字：输入框沿用原名字的字号，不把整行撑开。 */
+.comic-name-inline {
+  min-width: 0; max-width: 100%; padding: 1px 5px; border: 1px solid var(--accent); border-radius: 5px;
+  background: #fff; color: #222; font: inherit; font-size: 12px; font-weight: 600; line-height: 1.5;
+}
+.comic-name-inline.is-on-image {
+  background: rgba(0, 0, 0, .55); color: #fff; border-color: #fff; font-size: 15px; text-shadow: none;
+}
+
+/* 评论浮层底部：保留设计里的「查看全部评论」，右侧给出直接添加评论的入口。 */
+.comic-comment-links {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin: 12px 30px 0; color: #9a9289; font-size: 12px;
+}
+.comic-add-comment {
+  padding: 0; border: 0; background: transparent; color: #19b3ac;
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.comic-add-comment:hover { color: #23c7c9; text-decoration: underline; }
+.comic-comment.is-new .comic-comment-inline { flex: 1; min-width: 0; }
+
+/* 评论就地编辑：铅笔只在悬停/聚焦时出现，绝对定位、不占正文宽度（评论换行与导出保持一致）；头像本身也可点开同一浮层。 */
+.comic-comment { position: relative; }
+.comic-comment > .comic-comment-tools { position: absolute; top: 2px; right: -2px; display: flex; align-items: center; }
+.comic-comment-tools button {
+  display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
+  padding: 0; border: 0; border-radius: 5px; background: #faf9f7; color: #a49c92;
+  cursor: pointer; opacity: 0; transition: opacity .12s, background .12s, color .12s;
+}
+.comic-comment:hover .comic-comment-tools button,
+.comic-comment-tools button:focus-visible { opacity: 1; }
+.comic-comment-tools button:hover { background: #efeae3; color: #127d78; }
+.comic-comment .comic-avatar-drop { cursor: pointer; }
+
+/* 评论就地编辑条：展开在这条评论的正文下方（宽度跟着正文走），不是浮层。
+   控件是 PersonField 的紧凑变体，配色按「纸面」取浅色，和白色气泡一致，不套深色主题。 */
+.comic-comment-float.is-editing { max-height: min(72vh, 620px); }
+.comic-comment-inline-edit {
+  display: grid; gap: 6px; margin: 4px 0 2px; padding: 7px 8px;
+  border: 1px solid #e6e0d8; border-radius: 10px; background: #fff;
+}
+.comic-comment-inline-reply { display: flex; }
+.comic-comment-inline-edit .comic-reply-chip { background: #e9f6f4; color: #127d78; }
+.comic-comment-inline-edit .comic-person.is-compact { gap: 6px; }
+.comic-comment-inline-edit .comic-person-row { gap: 4px; }
+.comic-comment-inline-edit .comic-person-row.is-compact-body { align-items: center; }
+.comic-comment-inline-edit .comic-person-avatar.is-compact {
+  width: 26px; height: 26px; border-color: #e2dcd4; background: #f4f0ea; color: #8a8276;
+}
+.comic-comment-inline-edit .comic-person-avatar.is-compact span { font-size: 11px; }
+.comic-comment-inline-edit select,
+.comic-comment-inline-edit input:not([type=file]) {
+  width: 100%; min-width: 0; height: 26px; box-sizing: border-box;
+  border: 1px solid #e2dcd4; border-radius: 7px; background: #fff; color: #3a3530;
+  font: inherit; font-size: 12px; padding: 0 7px;
+}
+.comic-comment-inline-edit input.comic-comment-inline-text { flex: 1; }
+.comic-comment-inline-edit button.ghost,
+.comic-comment-inline-edit button.danger {
+  flex: none; height: 26px; min-width: 26px; padding: 0 5px;
+  border: 1px solid transparent; border-radius: 7px; background: transparent; color: #8a8276;
+}
+.comic-comment-inline-edit button.ghost:hover:not(:disabled),
+.comic-comment-inline-edit button.danger:hover:not(:disabled) {
+  border-color: #e2dcd4; background: #f6f2ed; color: #127d78;
+}
+.comic-comment-inline-edit button.danger:hover:not(:disabled) { color: #b23b2e; }
+
+/* ===== 图片工具（裁剪 + 文字，同一份文档） ===== */
+
+/* 舞台只有一个：裁剪时是整图，文字时是裁剪窗口，尺寸与比例由组件按原图算好后内联给出。 */
+.image-tool-preview { justify-content: flex-start; }
+/* 工具栏与舞台同宽：一列包住两者，宽度只由组件按取景比例算一次。 */
+.image-tool-column {
+  display: flex; flex-direction: column; gap: var(--gap-3);
+  flex: none; min-width: 0; margin: auto;
+}
+.image-tool-column .comic-preview-toolbar { width: 100%; margin-bottom: 0; flex-wrap: wrap; row-gap: var(--gap-2); }
+.image-stage {
+  position: relative; width: 100%; flex: none; min-width: 0;
+  overflow: hidden; background: #f2f0ec; box-shadow: 0 8px 28px rgba(0, 0, 0, .13);
+  isolation: isolate;
+}
+.image-stage-img {
+  position: absolute; display: block; max-width: none; max-height: none;
+  object-fit: fill; user-select: none; -webkit-user-drag: none;
+}
+.image-stage .comic-text-layer { z-index: 2; }
+/* 裁剪时文字只作参考，不能抢走指针，否则会误拖动图层。 */
+.image-stage .comic-text-layer.is-locked { pointer-events: none; }
+.image-stage-loading {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  color: var(--muted); font-size: var(--fs-sm);
+}
+
+/* 裁剪框：框外一层压暗由超大的 box-shadow 完成，只需要一个元素，不额外铺四块遮罩。 */
+.image-crop-box {
+  position: absolute; z-index: 5; cursor: move; touch-action: none;
+  border: 1px solid rgba(255, 255, 255, .95);
+  outline: 1px solid rgba(24, 20, 16, .45);
+  box-shadow: 0 0 0 9999px rgba(20, 17, 13, .55);
+}
+.image-crop-line { position: absolute; background: rgba(255, 255, 255, .42); pointer-events: none; }
+.image-crop-line.is-v { top: 0; bottom: 0; width: 1px; }
+.image-crop-line.is-h { left: 0; right: 0; height: 1px; }
+
+/* 把手贴在框内侧：框贴到图片边缘时不会被舞台的 overflow 裁掉一半，仍然抓得住。
+   裁剪层压在照片上，所以用固定的白底深边，不跟主题走，浅图深图上都看得见。 */
+.image-crop-handle {
+  position: absolute; z-index: 1; background: #fff;
+  border: 1px solid rgba(24, 20, 16, .62);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .55), 0 1px 3px rgba(0, 0, 0, .35);
+  touch-action: none;
+}
+.image-crop-handle.is-nw, .image-crop-handle.is-ne,
+.image-crop-handle.is-se, .image-crop-handle.is-sw { width: 14px; height: 14px; border-radius: 3px; }
+.image-crop-handle.is-nw { left: 0; top: 0; cursor: nwse-resize; }
+.image-crop-handle.is-ne { right: 0; top: 0; cursor: nesw-resize; }
+.image-crop-handle.is-se { right: 0; bottom: 0; cursor: nwse-resize; }
+.image-crop-handle.is-sw { left: 0; bottom: 0; cursor: nesw-resize; }
+.image-crop-handle.is-n, .image-crop-handle.is-s {
+  left: 50%; width: 26px; height: 9px; margin-left: -13px; border-radius: 3px; cursor: ns-resize;
+}
+.image-crop-handle.is-n { top: 0; }
+.image-crop-handle.is-s { bottom: 0; }
+.image-crop-handle.is-e, .image-crop-handle.is-w {
+  top: 50%; width: 9px; height: 26px; margin-top: -13px; border-radius: 3px; cursor: ew-resize;
+}
+.image-crop-handle.is-e { right: 0; }
+.image-crop-handle.is-w { left: 0; }
+
+/* 工具切换与比例档位：同一套「纸面小胶囊」，不引入新控件语言。 */
+.image-tool-switch {
+  display: flex; gap: var(--gap-1); padding: var(--gap-1);
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2);
+}
+.image-tool-switch button {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: var(--gap-1);
+  height: var(--h-sm); border-radius: var(--r-sm); color: var(--text-2); white-space: nowrap;
+}
+.image-tool-switch button:hover { background: var(--surface); }
+.image-tool-switch button.is-active { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
+.image-tool-switch button:disabled { opacity: .45; cursor: default; }
+.image-ratio-row { display: flex; flex-wrap: wrap; gap: var(--gap-1); }
+.image-ratio-row button {
+  flex: 0 0 auto; height: var(--h-xs); padding: 0 9px;
+  border: 1px solid var(--line); border-radius: var(--r-pill);
+  background: var(--surface); color: var(--text-2); font-size: var(--fs-sm);
+}
+.image-ratio-row button:hover { border-color: var(--accent-line); }
+.image-ratio-row button.is-active {
+  border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 650;
+}
+.image-crop-meta {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--gap-2);
+  margin-top: var(--gap-3); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; color: var(--text-2);
+}
+.image-tool-page .comic-fields input[readonly] { background: var(--surface-2); color: var(--muted); }
+/* 裁好的图交给卡片：两个入口并排，窄栏时自动折行 */
+.image-send-row { display: flex; flex-wrap: wrap; gap: var(--gap-2); }
+.image-send-row button { flex: 1 1 128px; justify-content: center; white-space: nowrap; }
+/* 图层锚点落在裁剪框外：列表里标一下，说明它在文字模式里会被窗口裁掉。 */
+.image-layer-outside {
+  margin-left: var(--gap-2); padding: 0 5px; border-radius: var(--r-pill);
+  background: var(--warn-soft); color: var(--warn); font-size: var(--fs-xs); font-weight: 600;
+}
+
+/* 裁剪舞台：一张 contain 的图 + 一个框。图片工具、漫画卡片、文字卡片共用，尺寸由调用方给。
+   遮罩是超大 box-shadow，靠这里的 overflow 收边，不会压到别的区块上。 */
+.crop-stage { position: relative; width: 100%; height: 100%; overflow: hidden; isolation: isolate; }
+.crop-stage.is-absolute { position: absolute; inset: 0; }
+.crop-stage-img {
+  position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+  object-fit: contain; user-select: none; -webkit-user-drag: none;
+}
+.crop-stage-loading {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  color: var(--muted); font-size: var(--fs-sm);
+}
+.crop-stage .image-crop-box { cursor: move; }
+
+/* 裁剪弹窗：比例档位在上、图占主要面积，确认按钮沿用弹窗页脚。 */
+.image-crop-dialog { display: grid; gap: var(--gap-4); }
+.image-crop-dialog-stage {
+  height: min(58vh, 520px); border-radius: var(--r-lg);
+  background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+/* 缩略图上的「已裁剪」小标记：只占几个字，不把列表挤成两行。 */
+.comic-image-tag {
+  margin-left: var(--gap-1); padding: 1px 5px; border-radius: var(--r-sm);
+  background: var(--accent-soft); color: var(--accent-down); font-size: 11px;
+}
+
+/* 窄窗：舞台与工具栏先收，左栏字段照常纵向排，不出现横向滚动。 */
+@media (max-width: 900px) {
+  .image-tool-column { width: 100%; }
+}
+
+/* 预览列 + 历史栏共用一个定位壳：滚动只发生在 .comic-preview-area 内部，
+   历史栏挂在壳上（壳高 = 窗口高），不再跟着卡片一起向上滑走。
+   壳只给漫画卡这一页用；图片工具与文字卡片仍把历史栏放在各自的预览区里。 */
+.comic-preview-wrap { position: relative; display: flex; min-width: 0; min-height: 0; }
+.comic-preview-wrap > .comic-preview-area { flex: 1 1 auto; min-width: 0; min-height: 0; }

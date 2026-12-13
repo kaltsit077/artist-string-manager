@@ -1,0 +1,109 @@
+import { useEffect, useRef, useState } from 'react';
+import { GripVertical } from 'lucide-react';
+
+/** 把一项从 from 移到 to（不是两两交换：跨多行拖动时保持中间各项的相对顺序）。纯函数，各列表共用。 */
+export function moveItem<T>(list: T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || from >= list.length || to < 0 || to >= list.length) return list;
+  const next = [...list];
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next;
+}
+
+/**
+ * 行拖动重排：按住手柄拖，指针经过哪一行就把它标成落点，松开才写回顺序。
+ *
+ * 两条硬约束：
+ * 1. 监听挂在 window 上，不用 setPointerCapture 绑手柄——重排会移动手柄所在的 DOM 节点，
+ *    节点一动浏览器就发 lostpointercapture，拖到一半会被强制中断；
+ * 2. 拖动途中只更新落点标记，不调用 onReorder——展开的分段里有 textarea，每经过一行就
+ *    重排一次会让它反复移动、闪烁。松开时一次性写回，DOM 只动一次。
+ */
+export function useRowDrag<T extends HTMLElement = HTMLDivElement>(
+  onReorder: (from: number, to: number) => void,
+  externalListRef?: { current: T | null }
+) {
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [overIndex, setOverIndex] = useState<number | null>(null);
+  const active = useRef<{ from: number; to: number } | null>(null);
+  const ownListRef = useRef<T | null>(null);
+  const listRef = (externalListRef ?? ownListRef) as React.RefObject<T>;
+  const reorder = useRef(onReorder);
+  reorder.current = onReorder;
+  const listeners = useRef<{ move?: (e: PointerEvent) => void; stop?: () => void }>({});
+
+  const detach = () => {
+    const handlers = listeners.current;
+    if (handlers.move) window.removeEventListener('pointermove', handlers.move);
+    if (handlers.stop) {
+      window.removeEventListener('pointerup', handlers.stop);
+      window.removeEventListener('pointercancel', handlers.stop);
+    }
+    listeners.current = {};
+    document.body.style.userSelect = '';
+  };
+
+  useEffect(() => detach, []);
+
+  const start = (event: React.PointerEvent<Element>, index: number) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    detach();
+    active.current = { from: index, to: index };
+    setDragIndex(index);
+    setOverIndex(index);
+    document.body.style.userSelect = 'none';
+
+    const move = (e: PointerEvent) => {
+      const current = active.current;
+      if (!current) return;
+      const target = document.elementFromPoint(e.clientX, e.clientY);
+      const row = target?.closest<HTMLElement>('[data-row-index]');
+      if (!row || !listRef.current?.contains(row)) return;
+      const to = Number(row.dataset.rowIndex);
+      if (!Number.isInteger(to) || to === current.to) return;
+      current.to = to;
+      setOverIndex(to);
+    };
+    const stop = () => {
+      const current = active.current;
+      active.current = null;
+      setDragIndex(null);
+      setOverIndex(null);
+      detach();
+      if (current && current.to !== current.from) reorder.current(current.from, current.to);
+    };
+    listeners.current = { move, stop };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  };
+
+  /**
+   * data-row-index 供指针命中；data-row-dragging / data-row-over 只给视觉反馈，
+   * 不占 className，四处列表不必各自拼状态类。
+   */
+  const rowProps = (index: number) => ({
+    'data-row-index': index,
+    'data-row-dragging': dragIndex === index ? '' : undefined,
+    'data-row-over': overIndex === index && dragIndex !== index ? '' : undefined
+  });
+  const isDragging = (index: number) => dragIndex === index;
+
+  return { listRef, dragIndex, start, rowProps, isDragging };
+}
+
+/** 拖动手柄：与 ↑↓ 按钮并排；只有按住它才进入拖动，不抢输入框选字和按钮点击。 */
+export function RowDragHandle(props: {
+  drag: ReturnType<typeof useRowDrag<any>>;
+  index: number;
+  label?: string;
+}) {
+  const { drag, index, label = '拖动重排' } = props;
+  return (
+    <button type="button" className="row-drag-handle" title={label} aria-label={label}
+      onPointerDown={event => drag.start(event, index)}>
+      <GripVertical size={12} aria-hidden="true" />
+    </button>
+  );
+}

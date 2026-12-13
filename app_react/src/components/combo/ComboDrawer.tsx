@@ -7,6 +7,7 @@ import {
 import { useLibrary } from '../../store/library';
 import { BlockEditor } from './BlockEditor';
 import { FormDialog } from '../ui/Modal';
+import { RowDragHandle, useRowDrag } from '../ui/useRowDrag';
 
 const WIDTH_KEY = 'combo-drawer-width';
 const MIN_W = 320;
@@ -20,6 +21,7 @@ export function ComboDrawer({ open, onClose, onSendToGen }: {
   onSendToGen: (text: string) => void;
 }) {
   const lib = useLibrary();
+  const rowDrag = useRowDrag((from, to) => lib.moveCombo(from, to));
   const api = getApi();
   const { groups, current, items, separator, history, toast } = lib;
   const separatorValue = separator.replaceAll('\\n', '\n');
@@ -144,7 +146,7 @@ export function ComboDrawer({ open, onClose, onSendToGen }: {
         <button type="button" className="quiet small danger" disabled={!items.length} onClick={() => lib.clearCombo()}>清空</button>
       </div>
 
-      <div className="combo-list">
+      <div className="combo-list" ref={rowDrag.listRef}>
         {items.length === 0 && (
           <p className="empty-hint">组合为空 · 点卡片上的 ＋ 加入</p>
         )}
@@ -154,13 +156,15 @@ export function ComboDrawer({ open, onClose, onSendToGen }: {
             {group.list.map(item => {
               const index = indexOf.get(`${item.group}\u0000${item.tag.text}`) ?? 0;
               return (
-                <div key={`${item.group}-${item.tag.text}`} className={`combo-row ${catClass(item.group)}`}>
+                <div key={`${item.group}-${item.tag.text}`} {...rowDrag.rowProps(index)}
+                  className={`combo-row ${catClass(item.group)}`}>
                   <span className="combo-index">{String(index + 1).padStart(2, '0')}</span>
                   <span className="combo-text" title={`${item.tag.text}${item.tag.note ? ` · ${item.tag.note}` : ''}`}>
                     {item.tag.text}
                     {item.tag.note && <em className="combo-zh">{item.tag.note}</em>}
                   </span>
                   <span className="combo-weight">{Number(item.tag.weight ?? 1) !== 1 ? `×${item.tag.weight}` : ''}</span>
+                  <RowDragHandle drag={rowDrag} index={index} label={`拖动第 ${index + 1} 条调整顺序`} />
                   <button type="button" className="icon-button" title="上移" disabled={index === 0} onClick={() => lib.moveCombo(index, index - 1)}>↑</button>
                   <button type="button" className="icon-button" title="下移" disabled={index === items.length - 1} onClick={() => lib.moveCombo(index, index + 1)}>↓</button>
                   <button type="button" className="icon-button danger" title="移除" onClick={() => lib.removeComboAt(index)}>×</button>

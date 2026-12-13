@@ -5,8 +5,7 @@
 export type CanvasModuleId =
   | 'style' | 'prompts'
   | 'reference' | 'batch' | 'img2img'
-  | 'preview' | 'history'
-  | 'library' | 'dict';
+  | 'preview' | 'history' | 'artistDraw';
 
 export type CanvasRect = { x: number; y: number; w: number; h: number };
 
@@ -43,8 +42,8 @@ export const CANVAS_MODULES: CanvasModuleMeta[] = [
   { id: 'img2img', title: '参考图', hint: '图生图参考图 · 强度 · 噪声', w: 300, h: 260 },
   { id: 'preview', title: '图片预览', hint: '原图比例 · 翻页 · 收藏 · 参考图', w: 560, h: 500 },
   { id: 'history', title: '历史与素材', hint: '分组 · 收藏 · 导出 ZIP', w: 272, h: 470 },
-  { id: 'library', title: '词库', hint: '词条检索与导入', w: 300, h: 430 },
-  { id: 'dict', title: '词典', hint: 'Danbooru 标签查询', w: 300, h: 380 }
+  { id: 'artistDraw', title: '画师串抽卡', hint: '选权重 · 排队出卡', w: 420, h: 560 }
+  // 词库已不在画布上开窗口：坞里的「词库」项直接打开置顶浮窗（词库小窗 = 词库本体）。
 ];
 
 export const CANVAS_MIN_W = 220;
@@ -58,7 +57,7 @@ export const CANVAS_MODULE_MIN: Record<CanvasModuleId, { w: number; h: number }>
   prompts: { w: 260, h: 180 }, reference: { w: 260, h: 160 },
   batch: { w: 260, h: 170 },
   img2img: { w: 260, h: 170 }, preview: { w: 280, h: 220 },
-  history: { w: 260, h: 200 }, library: { w: 260, h: 180 }, dict: { w: 260, h: 180 }
+  history: { w: 260, h: 200 }, artistDraw: { w: 300, h: 320 }
 };
 
 export function getModuleMin(module?: CanvasModuleId): { w: number; h: number } {
@@ -218,7 +217,9 @@ export function normalizeCanvas(input: any, bounds: { w: number; h: number }): C
       (String(a?.module) === 'preview' ? 0 : 1) - (String(b?.module) === 'preview' ? 0 : 1));
     for (const raw of rawWindows) {
       if (!raw || typeof raw !== 'object') continue;
-      // 旧「输出预览」「收藏图片」都并入「图片预览」，已保存的布局不用重建。
+      // 旧「输出预览」「收藏图片」都并入「图片预览」。
+      // 旧「词典」「词库」窗口不再保留：词库已移出画布，坞里的「词库」项直接开置顶浮窗，
+      // 这些窗口在下面按未知模块丢弃，已保存的布局下次打开时就只剩有效的窗口。
       const old = String(raw.module || '');
       const module = old === 'output' || old === 'gallery' ? 'preview' : old;
       if (!ID_SET.has(module) || seen.has(module)) continue;

@@ -1,12 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { createPortal } from 'react-dom';
-import { catClass, formatTag, groupFullPath, matchesTag, MERGE_GROUP } from '../../lib/domain';
+import { getApi } from '../../lib/api';
+import {
+  dictQueryReady, dictSuggestions, librarySuggestions, mergeSuggestions, type TagSuggestion
+} from '../../lib/tag-suggest';
 import { useLibrary } from '../../store/library';
-import type { Entry } from '../../types';
+import type { DictItem } from '../../types';
 
-type Suggestion = Entry & { key: string; label: string };
-
-/** 随内容增高、并在当前光标处的词条片段上给出全库联想的输入框。 */
+/** 随内容增高、并在当前光标处的词条片段上给出候选的输入框。
+ *  候选有两个来源：自己的词库（始终开）与离线 Danbooru 词典（由调用方用 dictSuggest 开关）。
+ *  词典查询按停止输入 180ms 触发并用 token 丢弃过期结果，不做持续轮询。 */
 export function TagSuggestTextarea(props: {
   value: string;
   onChange: (value: string) => void;
@@ -17,14 +20,23 @@ export function TagSuggestTextarea(props: {
   minHeight?: number;
   disabled?: boolean;
   textareaRef?: Ref<HTMLTextAreaElement>;
+  /** 打字时是否同时联想离线词典（中英互查）。关掉就只联想自己的词库。 */
+  dictSuggest?: boolean;
+  /** 这个框装的是正面还是负面正文：右键「添加到词库」据此判断选中文字属于哪一段。 */
+  promptField?: 'text' | 'negative';
 }) {
-  const { value, onChange, id, ariaLabel, placeholder, className, minHeight = 66, disabled, textareaRef } = props;
+  const { value, onChange, id, ariaLabel, placeholder, className, minHeight = 66, disabled, textareaRef, dictSuggest = false,
+    promptField = 'text' } = props;
+  const api = getApi();
   const { groups, sections } = useLibrary();
   const localRef = useRef<HTMLTextAreaElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [caret, setCaret] = useState(value.length);
   const [active, setActive] = useState(0);
   const [anchor, setAnchor] = useState<{ left: number; top: number; width: number } | null>(null);
+  const [dictHit, setDictHit] = useState<DictItem[]>([]);
+  // 词典检索的世代号：只认最后一次输入的结果，过期响应直接丢掉。
+  const dictToken = useRef(0);
 
   useLayoutEffect(() => {
     const el = localRef.current;
@@ -40,30 +52,22 @@ export function TagSuggestTextarea(props: {
     return before.slice(start).trim();
   }, [value, caret]);
 
-  const suggestions = useMemo<Suggestion[]>(() => {
-    const q = token.trim().toLocaleLowerCase();
-    if (q.length < 1) return [];
-    const out: Suggestion[] = [];
-    for (const [group, data] of Object.entries(groups)) {
-      if (group === MERGE_GROUP) continue;
-      for (const tag of data.tags || []) {
-        if (!tag || !String(tag.text || '').trim() || !matchesTag(tag, q)) continue;
-        const text = String(tag.text || '').toLocaleLowerCase();
-        // 前缀命中排在说明命中前面，输入的越完整越靠前。
-        if (!out.some(item => item.key === `${group}\u0000${tag.text}`)) {
-          out.push({
-            group, tag,
-            key: `${group}\u0000${tag.text}`,
-            label: formatTag(groups, group, tag),
-            prefix: text.startsWith(q) ? 0 : 1
-          } as Suggestion & { prefix: number });
-        }
-      }
-    }
-    return out
-      .sort((a, b) => (a as any).prefix - (b as any).prefix)
-      .slice(0, 8);
-  }, [groups, token]);
+  // 词典查询：停手 180ms 才发，输入变短或关闭开关就撤销本次待发查询。
+  useEffect(() => {
+    if (!dictSuggest || !api || !dictQueryReady(token)) { setDictHit([]); return; }
+    const mine = ++dictToken.current;
+    const timer = window.setTimeout(() => {
+      api.dictSearch(token, 8)
+        .then((list: any) => { if (mine === dictToken.current) setDictHit(Array.isArray(list) ? list : []); })
+        .catch(() => { if (mine === dictToken.current) setDictHit([]); });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [api, dictSuggest, token]);
+
+  const suggestions = useMemo<TagSuggestion[]>(() => mergeSuggestions(
+    librarySuggestions(groups, sections, token, 6),
+    dictSuggest ? dictSuggestions(dictHit, 6) : []
+  ), [groups, sections, token, dictSuggest, dictHit]);
 
   const place = () => {
     if (!suggestions.length || !localRef.current) { setAnchor(null); return; }
@@ -97,10 +101,10 @@ export function TagSuggestTextarea(props: {
     return () => document.removeEventListener('pointerdown', onDown, true);
   }, [anchor]);
 
-  const accept = (item: Suggestion) => {
+  const accept = (item: TagSuggestion) => {
     const before = value.slice(0, caret);
     const start = Math.max(before.lastIndexOf(','), before.lastIndexOf('，'), before.lastIndexOf('\n')) + 1;
-    const head = `${value.slice(0, start)}${item.label}, `;
+    const head = `${value.slice(0, start)}${item.text}, `;
     const next = `${head}${value.slice(caret)}`;
     const at = head.length;
     onChange(next);
@@ -141,6 +145,7 @@ export function TagSuggestTextarea(props: {
         spellCheck={false}
         autoComplete="off"
         data-prompt-selection="1"
+        data-prompt-field={promptField}
         rows={2}
         onChange={event => { onChange(event.target.value); setCaret(event.target.selectionStart); }}
         onSelect={event => setCaret(event.currentTarget.selectionStart)}
@@ -149,18 +154,21 @@ export function TagSuggestTextarea(props: {
         onBlur={() => setAnchor(null)}
       />
       {anchor && typeof document !== 'undefined' && createPortal(
-        <div ref={panelRef} className="tag-suggest" role="listbox" aria-label="词库联想"
+        <div ref={panelRef} className="tag-suggest" role="listbox" aria-label="提示词联想"
           style={{ left: anchor.left, top: anchor.top, width: anchor.width }}>
-          <div className="tag-suggest-head">词库联想 <span className="muted">↑↓ 选择 · Enter 带入 · Esc 关闭</span></div>
+          <div className="tag-suggest-head">
+            {dictSuggest ? '词库 + 词典联想' : '词库联想'}
+            <span className="muted">↑↓ 选择 · Enter 带入 · Esc 关闭</span>
+          </div>
           {suggestions.map((item, index) => (
             <button key={item.key} type="button" role="option" aria-selected={index === active}
-              className={`tag-suggest-row ${catClass(item.group)}${index === active ? ' is-active' : ''}`}
+              className={`tag-suggest-row ${item.tone}${item.kind === 'dict' ? ' is-dict' : ''}${index === active ? ' is-active' : ''}`}
               onMouseDown={event => event.preventDefault()}
               onMouseEnter={() => setActive(index)}
               onClick={() => accept(item)}>
-              <span className="tag-suggest-text">{item.label}</span>
-              {item.tag.note && <span className="tag-suggest-note">{item.tag.note}</span>}
-              <span className="tag-suggest-group">{groupFullPath(groups, sections, item.group)}</span>
+              <span className="tag-suggest-text">{item.text}</span>
+              {item.note && <span className="tag-suggest-note">{item.note}</span>}
+              <span className="tag-suggest-group">{item.kind === 'dict' ? (item.from || '词典') : item.from}</span>
             </button>
           ))}
         </div>,

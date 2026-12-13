@@ -6,16 +6,16 @@
 }
 .combo-list { flex: 1; overflow: auto; padding: 8px 10px; }
 .combo-group { margin-bottom: 10px; }
-.combo-group-head { font-size: 11px; color: var(--accent-2); margin: 4px 0 4px; }
+.combo-group-head { font-size: var(--fs-sm); color: var(--accent-2); margin: 4px 0 4px; }
 .combo-row {
   display: flex; align-items: center; gap: 6px; padding: 4px 6px;
   border-left: 3px solid var(--cat, var(--border)); border-radius: 6px;
 }
 .combo-row:hover { background: rgba(178,59,46,.07); }
-.combo-index { color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; width: 20px; }
-.combo-zh { margin-left: 8px; font-style: normal; color: var(--muted); font-size: 11px; }
-.combo-weight { color: var(--accent-2); font-size: 10px; }
-.combo-sep { display: flex; align-items: center; gap: 8px; padding: 4px 12px; font-size: 11.5px; color: var(--muted); }
+.combo-index { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; width: 20px; }
+.combo-zh { margin-left: 8px; font-style: normal; color: var(--muted); font-size: var(--fs-sm); }
+.combo-weight { color: var(--accent-2); font-size: var(--fs-xs); }
+.combo-sep { display: flex; align-items: center; gap: 8px; padding: 4px 12px; font-size: var(--fs-sm); color: var(--muted); }
 /* input 的固有宽度约 20 字符，作为 flex item 会被 min-width:auto 撑开，必须显式收窄 */
 .combo-sep input { width: 76px; min-width: 0; flex: none; padding: 4px 8px; font-size: 12px; }
 .combo-output {
@@ -32,12 +32,12 @@
 }
 .record-main:hover, .import-record:hover {background: rgba(178,59,46,.08); border-color: var(--border);}
 .record-title { font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.record-text { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.record-time { font-size: 10px; color: var(--muted); opacity: .7; }
+.record-text { font-size: var(--fs-sm); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.record-time { font-size: var(--fs-xs); color: var(--muted); opacity: .7; }
 .record-actions { display: flex; flex-direction: column; justify-content: center; }
 /* ===== 块视图 ===== */
 /* ===== 块视图 ===== */
-.be-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; font-size: 11.5px; color: var(--muted); }
+.be-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; font-size: var(--fs-sm); color: var(--muted); }
 .be-sep input { width: 60px; padding: 3px 6px; }
 .be-body { display: flex; gap: 10px; min-height: 0; }
 .be-main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
@@ -50,24 +50,24 @@
   display: flex; align-items: center; gap: 8px; padding: 6px 9px;
   background: var(--panel-2); border-radius: 8px 8px 0 0; cursor: grab;
 }
-.be-grip, .be-n, .be-empty, .post-thumb-empty {color: var(--muted); font-size: 11px;}
+.be-grip, .be-n, .be-empty, .post-thumb-empty {color: var(--muted); font-size: var(--fs-sm);}
 .be-title { flex: 1; font-size: 12px; font-weight: 600; }
 .be-tools { display: flex; gap: 4px; }
 .be-tags { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 9px; min-height: 34px; }
 .be-tag {
   display: inline-flex; align-items: center; gap: 5px;
   background: var(--panel-2); border: 1px solid var(--border); border-radius: 14px;
-  padding: 2px 6px 2px 4px; font-size: 11.5px; cursor: grab;
+  padding: 2px 6px 2px 4px; font-size: var(--fs-sm); cursor: grab;
 }
-.be-w { width: 46px; padding: 1px 3px; font-size: 11px; border-radius: 10px; }
+.be-w { width: 46px; padding: 1px 3px; font-size: var(--fs-sm); border-radius: 10px; }
 .be-name { font-family: var(--font-mono); }
 .be-del { background: transparent; border: 0; color: var(--muted); font-size: 12px; }
 .be-drawer .dict-panel { height: 62vh; }
 /* ===== 导入弹窗（原导入页收进一个弹窗） ===== */
 .import-body { display: flex; flex-direction: column; gap: 12px; }
-.import-mode-note { margin: 0; align-self: end; padding-bottom: 9px; font-size: 11.5px; color: var(--muted); }
+.import-mode-note { margin: 0; align-self: end; padding-bottom: 9px; font-size: var(--fs-sm); color: var(--muted); }
 .import-body > .import-mode-note { align-self: stretch; padding-bottom: 0; margin-top: -2px; }
-.import-foot-hint { font-size: 11.5px; color: var(--muted); }
+.import-foot-hint { font-size: var(--fs-sm); color: var(--muted); }
 .import-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 /* 记录形式 + 存放位置：形式用分段按钮，位置按需出现 */
 .import-form-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -91,7 +91,7 @@
   padding: 12px 14px; font-size: 12.5px; line-height: 1.75;
 }
 .import-raw:focus { box-shadow: none; }
-.import-hint { font-size: 11.5px; color: var(--accent-down); display: inline-flex; align-items: center; gap: 4px; }
+.import-hint { font-size: var(--fs-sm); color: var(--accent-down); display: inline-flex; align-items: center; gap: 4px; }
 .review-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .review-list { border: 1px solid var(--border); border-radius: var(--r-md); overflow: auto; max-height: 46vh; }
 .review-row {
@@ -99,8 +99,11 @@
   gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--border);
 }
 .review-row:last-child { border-bottom: 0; }
-.review-head-row { background: var(--surface-2); font-size: 11px; color: var(--muted); position: sticky; top: 0; z-index: 1; }
+.review-head-row { background: var(--surface-2); font-size: var(--fs-sm); color: var(--muted); position: sticky; top: 0; z-index: 1; }
 .review-row.is-off { opacity: .5; }
 .review-text, .review-weight, .review-zh { padding: 5px 8px; font-size: 12px; }
 .review-text { font-family: var(--font-mono); }
-.review-match { font-size: 10.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-match { font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 确认表每行的目标分组也走 GroupSelect（全项目唯一控件）：占满该列、不撑破行；
+   它的浮层已挂到 body，所以不会被这里的 overflow:auto 裁掉。 */
+.review-row .search-select { min-width: 0; }

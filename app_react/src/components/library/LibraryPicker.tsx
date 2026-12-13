@@ -14,6 +14,7 @@ function PickerThumb({ entry }: { entry: Entry }) {
 
 // 词库选择器：默认定位到该输入框对应的分类，可按目录切换；搜索时跨全部分组，
 // 勾选会跨分组保留（跨组多选），权重原样带入。
+// 同时它是「这一段 ↔ 词库」的唯一入口：取词在列表里，存词在页脚（弹层里选目标分组）。
 export function LibraryPicker(props: {
   open: boolean;
   groups: Groups;
@@ -21,8 +22,10 @@ export function LibraryPicker(props: {
   defaultGroup: string;
   onClose: () => void;
   onConfirm: (texts: string[]) => void;
+  /** 把触发它的那一段整段存进词库；不传就不显示存词入口。 */
+  onSaveSegment?: () => void;
 }) {
-  const { open, groups, sections, defaultGroup, onClose, onConfirm } = props;
+  const { open, groups, sections, defaultGroup, onClose, onConfirm, onSaveSegment } = props;
   const [group, setGroup] = useState('');
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<Record<string, Entry>>({});
@@ -145,7 +148,14 @@ export function LibraryPicker(props: {
         </div>
 
         <footer className="picker-foot">
-          <span className="muted">已选 {pickedList.length}</span>
+          <span className="picker-foot-left">
+            <span className="muted">已选 {pickedList.length}</span>
+            {onSaveSegment && (
+              <button type="button" className="linklike"
+                title="把这一段正文整段存进词库；目标分组与存入方式在弹层里选"
+                onClick={onSaveSegment}>把这一段存进词库…</button>
+            )}
+          </span>
           <div className="picker-actions">
             <button type="button" className="ghost" onClick={() => setPicked({})} disabled={!pickedList.length}>清空</button>
             <button type="button" className="primary" onClick={confirm} disabled={!pickedList.length}>带入</button>

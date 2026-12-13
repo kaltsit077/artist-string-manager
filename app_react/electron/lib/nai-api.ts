@@ -4,6 +4,7 @@
 // 纪律：函数体逐字保持旧逻辑；仅 require→import、module.exports→export、参数/动态对象补类型。
 
 import * as zlib from 'node:zlib';
+import { FrameStreamParser } from './nai-stream';
 
 const MODELS = [
   { key: 'nai-diffusion-5-full', label: 'V5 Full（最新）' },
@@ -174,6 +175,48 @@ async function generateBuilt(payload: any, settings: any): Promise<any> {
   if (!images.length) throw new Error('返回的 ZIP 里没有 PNG（可能被内容审核拦截）');
   return images;
 }
+
+/**
+ * 流式出图：POST /ai/generate-image-stream，响应是「4 字节长度前缀 + msgpack」事件流。
+ * 每解出一帧就回调 onFrame（中间帧 JPEG / final 帧 PNG），返回所有 final 帧的原始字节。
+ * 只做网络与字节处理；落盘、事件推送交给调用方。失败时由调用方回退到 generateBuilt。
+ */
+async function generateBuiltStream(payload: any, settings: any, onFrame: (frame: any) => void): Promise<any[]> {
+  const apiKey = String(settings.apiKey || '').trim();
+  if (!apiKey) throw new Error('还没有设置 API Key');
+  const request: any = {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/msgpack', 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  };
+  const timeout = Number(settings.timeout) || 180000;
+  if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) request.signal = AbortSignal.timeout(timeout);
+  const loader = typeof settings.fetcher === 'function' ? settings.fetcher : fetch;
+  const url = `${imageEndpointOf(settings)}/ai/generate-image-stream`;
+  let response: any;
+  try {
+    response = await loader(url, request);
+  } catch (error: any) {
+    const cause = error?.cause?.code || error?.cause?.message || error?.message || '';
+    throw new Error(`连接 NovelAI 流式接口失败（${cause || '网络不可达'}）`);
+  }
+  if (!response.ok) throw new Error(describeError(response.status, Buffer.from(await response.arrayBuffer())));
+
+  const parser = new FrameStreamParser();
+  const finals: any[] = [];
+  const body = response.body;
+  if (!body || typeof body[Symbol.asyncIterator] !== 'function') {
+    throw new Error('流式接口没有返回可读响应体');
+  }
+  for await (const chunk of body) {
+    for (const frame of parser.push(Buffer.from(chunk))) {
+      onFrame(frame);
+      if (frame.eventType === 'final') finals.push({ name: 'final', data: frame.image });
+    }
+  }
+  if (!finals.length) throw new Error('流式接口未返回最终图片');
+  return finals;
+}
 async function generate(options: any, settings: any): Promise<any> {
   return generateBuilt(buildPayload(options), settings);
 }
@@ -208,4 +251,4 @@ function applyEffort(options: any = {}): any {
   return { ...base, model: mapped.medium, steps: 14, sampler: 'k_euler_ancestral', negative: '' };
 }
 
-export { MODELS, SAMPLERS, SIZES, buildPayload, extractZip, generate, generateBuilt, testConnection, endpointOf, imageEndpointOf, applyEffort, normalizeEffort, EFFORT_MODELS };
+export { MODELS, SAMPLERS, SIZES, buildPayload, extractZip, generate, generateBuilt, generateBuiltStream, testConnection, endpointOf, imageEndpointOf, applyEffort, normalizeEffort, EFFORT_MODELS };

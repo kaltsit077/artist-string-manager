@@ -1,9 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { ChevronLeft, ChevronRight, Star, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, Columns2, Lock, Star, Trash2, X } from 'lucide-react';
+import { Overlay } from '../ui/Overlay';
+import { ContextMenu, type MenuItem } from '../ui/Modal';
 import { backfillDiff, type TokenDiff } from '../../lib/diff';
 
 type PreviewImage = { url: string; file: string; id: string; label: string; record: any; index: number };
-export type LinkTarget = { rec: any; index: number };
+/** 点图投递：历史页/版本线点某张图时按 id + index 定位到 images；at 去重。 */
+export type PreviewPick = { id: string; index: number; at: number };
+/** 生成进度展示：preparing=已提交、首帧未到；sampling=流帧逐张到达中。 */
+export type GenStage = { phase: 'preparing' | 'sampling'; step: number; totalSteps: number; done: number; total: number } | null;
 
 /** 看图窗口：收藏、翻页、原图比例自适应、关联对照与回填确认都在同一处。 */
 export function ImagePreview(props: {
@@ -13,15 +18,37 @@ export function ImagePreview(props: {
   onToggleFavorite: (id: string) => void;
   onUseAsReference: (file: string) => void;
   prompt: string;
-  /** onceKey 传当前图片地址：同一张图只自动适配一次；force 用于「适应图片」这类用户显式动作。 */
-  onNaturalSize: (width: number, height: number, onceKey?: string, force?: boolean) => void;
-  /** 右侧关联图：点历史素材只挂图，不替换左图。 */
-  link: LinkTarget | null;
-  onClearLink: () => void;
-  onConfirmBackfill: (rec: any, index: number) => void;
+  /** 上报图片原始尺寸（折叠窗据此定展开高度）；apply 只给「适应图片」这类显式动作，
+   *  它会按图片比例重排窗口并居中到视口——换图、翻页、挂关联图都不重排。 */
+  onNaturalSize: (width: number, height: number, apply?: boolean) => void;
+  /** 「加载参数」的一次性投递：把左图切到加载的那张，按 at 去重。 */
+  focus?: PreviewPick | null;
+  /** 点图投递：历史页/版本线点图时发来。非对照模式切左图，对照模式切右图；按 at 去重。 */
+  pick?: PreviewPick | null;
+  /** 编辑器里锁定的分段数：回填时这些段保持原样，面板里要写明白。 */
+  lockedCount?: number;
+  /** 被锁定分段的段名：差异块据此标出「锁定，不应用」。 */
+  lockedNames?: string[];
+  /** 左半栏的 ×：关掉看图窗；不传时不显示。 */
+  onClosePreview?: () => void;
+  /** 生成进度：准备阶段显示居中卡片，采样阶段显示横条；不传时不显示。 */
+  genStage?: GenStage;
+  /** 右键「加载参数」：回填这张图的提示词与参数，并把下一次生成接在这一版后面（与历史卡同一动作）。 */
+  onLoadParams?: (rec: any, index: number) => void;
 }) {
   const { result, history, favorites, onToggleFavorite, onUseAsReference, prompt, onNaturalSize,
-    link, onClearLink, onConfirmBackfill } = props;
+    pick = null, lockedCount = 0, lockedNames = [], onClosePreview, genStage = null,
+    focus = null, onLoadParams } = props;
+  const [ctx, setCtx] = useState<{ x: number; y: number; rec: any; index: number } | null>(null);
+  const [removedOpen, setRemovedOpen] = useState(false);
+  // 对照（PK）模式：左右各存一张图的稳定标识（id#index），而非数字下标——
+  // 生成新图插到历史头部时，按下标记录会让两栏的图悄悄跳走；按标识重新定位则维持当前图不变。
+  // 「固定」只是模式开关：进入时右栏留空等待选择，两栏随后各自独立翻遍全部历史。
+  const [pkMode, setPkMode] = useState(false);
+  const [rightKey, setRightKey] = useState<string | null>(null);
+  // 用记录 id + 图片文件名做标识（文件名在批次内唯一）：历史头部插入新图、或某条记录内部删图
+  // 导致 index 前移时，标识仍指向同一张图；只有这张图真被删掉才失效。
+  const imageKey = (img: PreviewImage) => `${img.id}#${img.file}`;
 
   const images = useMemo<PreviewImage[]>(() => {
     const list: PreviewImage[] = [];
@@ -40,58 +67,92 @@ export function ImagePreview(props: {
     return list;
   }, [history, result]);
 
-  const linked = useMemo<PreviewImage | null>(() => {
-    if (!link?.rec) return null;
-    const list = Array.isArray(link.rec.images) ? link.rec.images : [];
-    const index = Math.min(Math.max(link.index || 0, 0), Math.max(0, list.length - 1));
-    const img = list[index];
-    if (!img?.url) return null;
-    return {
-      url: img.url, file: img.file || '', id: String(link.rec.id),
-      label: `${link.rec.createdAt || ''} · ${link.rec.model || ''}`, record: link.rec, index
-    };
-  }, [link]);
-
-  const [pos, setPos] = useState(0);
+  const [leftKey, setLeftKey] = useState<string | null>(null);
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [zoom, setZoom] = useState(false);
   const [zoomPos, setZoomPos] = useState({ x: 0, y: 0 });
   const zoomPanelRef = useRef<HTMLDivElement>(null);
+  // 当前下标由稳定标识反查：新图插到头部时，key 不变 → 索引自动 +1，指向的还是同一张图。
+  const pos = Math.max(0, leftKey ? images.findIndex(img => imageKey(img) === leftKey) : 0);
+  const rightPos = rightKey ? images.findIndex(img => imageKey(img) === rightKey) : -1;
   const shown = images[pos] || null;
+  // 右图留空（未选）时不显示，差异面板也随之下线；进入 PK 只是开启对照，不等于已选好第二张。
+  const linked = pkMode && rightPos >= 0 ? (images[rightPos] || null) : null;
   const fav = Boolean(shown && favorites.includes(shown.id));
   const linkedFav = Boolean(linked && favorites.includes(linked.id));
-  const resultId = String(result?.id || '');
   const diff = useMemo(() => shown && linked ? backfillDiff(shown.record, linked.record) : null,
     [shown?.record, linked?.record]);
-  const wasLinked = useRef(false);
 
-  useEffect(() => { setPos(0); }, [resultId]);
-  useEffect(() => { if (images.length && pos >= images.length) setPos(0); }, [images.length, pos]);
-
-  // 两图并排需要的窗口宽度约为单图两倍；挂上/解除关联时重排一次，翻页不改变窗口比例。
+  // 标识失效（图被删）才清空对应栏；新图插到历史头部时两栏 key 仍有效，pos 自动 +1，图不跳走。
+  // 换批生成不再强制回首图——那会在用户正对照时把右图抹掉。
   useEffect(() => {
-    const active = Boolean(linked);
-    if (wasLinked.current === active || !size) return;
-    wasLinked.current = active;
-    onNaturalSize(active ? size.w * 2 : size.w, size.h, undefined, true);
-  }, [linked, size, onNaturalSize]);
+    if (leftKey && !images.some(img => imageKey(img) === leftKey)) setLeftKey(null);
+    if (rightKey && !images.some(img => imageKey(img) === rightKey)) setRightKey(null);
+  }, [images, leftKey, rightKey]);
+
+  // 「加载参数」后左图就是刚加载的那张：一次性投递按 at 去重，
+  // 用户随后自己翻页/点历史不会被这层再拽回去。存 key 而非下标，抗历史头部插入。
+  const appliedFocus = useRef(0);
+  useEffect(() => {
+    if (!focus || focus.at === appliedFocus.current) return;
+    const img = images.find(item => item.id === String(focus.id) && item.index === focus.index);
+    if (!img) return;
+    appliedFocus.current = focus.at;
+    setLeftKey(imageKey(img));
+  }, [focus?.at, images]);
+
+  // 点图投递：非对照切左图，对照切右图；两个出口各记各的 at，互不覆盖。
+  const appliedPick = useRef(0);
+  const appliedRightPick = useRef(0);
+  useEffect(() => {
+    if (!pick) return;
+    const img = images.find(item => item.id === String(pick.id) && item.index === pick.index);
+    if (!img) return;
+    if (pkMode) {
+      if (pick.at === appliedRightPick.current) return;
+      appliedRightPick.current = pick.at;
+      setRightKey(imageKey(img));
+    } else {
+      if (pick.at === appliedPick.current) return;
+      appliedPick.current = pick.at;
+      setLeftKey(imageKey(img));
+    }
+  }, [pick?.at, pkMode, images]);
 
   useEffect(() => {
     if (!zoom) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setZoom(false);
-      if (event.key === 'ArrowLeft') setPos(prev => Math.max(0, prev - 1));
-      if (event.key === 'ArrowRight') setPos(prev => Math.min(images.length - 1, prev + 1));
+      if (event.key === 'ArrowLeft') setLeftStep(-1);
+      if (event.key === 'ArrowRight') setLeftStep(1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [zoom, images.length]);
+  }, [zoom, images.length, pos]);
 
-  const prev = () => setPos(value => Math.max(0, value - 1));
-  const next = () => setPos(value => Math.min(images.length - 1, value + 1));
+  // 翻页：由当前标识定位下标再 ±1，写回新标识；两栏共用同一份 images，范围完全一致。
+  const setLeftStep = (step: number) => {
+    const target = images[Math.min(images.length - 1, Math.max(0, pos + step))];
+    if (target) setLeftKey(imageKey(target));
+  };
+  const setRightStep = (step: number) => {
+    const from = rightPos >= 0 ? rightPos : pos;
+    const target = images[Math.min(images.length - 1, Math.max(0, from + step))];
+    if (target) setRightKey(imageKey(target));
+  };
+  const prev = () => setLeftStep(-1);
+  const next = () => setLeftStep(1);
+  const prevRight = () => setRightStep(-1);
+  const nextRight = () => setRightStep(1);
   const openZoom = () => { setZoomPos({ x: 0, y: 0 }); setZoom(true); };
+  // 「固定」仅切换对照模式：进入时右栏留空等待选择，不复制左图；退出时清空右栏。
+  const togglePk = () => {
+    if (pkMode) setRightKey(null);
+    setPkMode(value => !value);
+  };
 
-  // 放大窗口的标题栏是把手：被其它窗口/画布挡住时可拖走，但始终留一角在屏幕内。
+  // 放大窗口的标题栏是把手：被其它窗口/画布挡住时可拖走，但整块面板始终留在视口内。
+  // 只留一角在屏幕内是不够的——面板比视口高时，标题栏（含关闭按钮）会被推到屏幕外，人就关不掉了。
   const dragZoom = (event: ReactPointerEvent<HTMLDivElement>) => {
     if ((event.target as HTMLElement).closest('button')) return;
     event.preventDefault();
@@ -100,10 +161,12 @@ export function ImagePreview(props: {
     const rect = panel.getBoundingClientRect();
     const start = { x: event.clientX, y: event.clientY, dx: zoomPos.x, dy: zoomPos.y };
     const baseLeft = rect.left - start.dx, baseTop = rect.top - start.dy;
-    const clamp = (value: number, min: number, max: number) => min > max ? 0 : Math.min(Math.max(value, min), max);
+    const pad = 8;
+    const clamp = (value: number, min: number, max: number) => max < min ? min : Math.min(Math.max(value, min), max);
     const move = (ev: PointerEvent) => {
-      const x = clamp(start.dx + ev.clientX - start.x, 80 - panel.offsetWidth - baseLeft, window.innerWidth - 80 - baseLeft);
-      const y = clamp(start.dy + ev.clientY - start.y, 36 - panel.offsetHeight - baseTop, window.innerHeight - 36 - baseTop);
+      const w = panel.offsetWidth, h = panel.offsetHeight;
+      const x = clamp(start.dx + ev.clientX - start.x, pad - baseLeft, window.innerWidth - pad - w - baseLeft);
+      const y = clamp(start.dy + ev.clientY - start.y, pad - baseTop, window.innerHeight - pad - h - baseTop);
       setZoomPos({ x, y });
     };
     const up = () => {
@@ -113,8 +176,27 @@ export function ImagePreview(props: {
     document.addEventListener('pointermove', move);
     document.addEventListener('pointerup', up);
   };
-  const renderTokens = (tokens: TokenDiff[]) => tokens.slice(0, 160).map((token, index) =>
-    <span key={index} className={`diff-token is-${token.kind}`}>{token.text}</span>);
+  // 净结果展示：默认只呈现「应用后」的词（same + added），added 带 + 绿标；
+  // removed 词抽出来归到统一的删减抽屉，不再混在正文里。改前/改后由净结果 + 抽屉两块表达。
+  const splitTokens = (tokens: TokenDiff[]) => ({
+    kept: tokens.filter(item => item.kind !== 'removed'),
+    removed: tokens.filter(item => item.kind === 'removed').map(item => item.text)
+  });
+  const renderNetChips = (tokens: TokenDiff[]) => tokens.slice(0, 160).map((token, index) => (
+    <span key={index} className={`net-chip${token.kind === 'added' ? ' is-added' : ''}`}>
+      {token.kind === 'added' ? '+ ' : ''}{token.text}
+    </span>
+  ));
+
+  // 当前图与关联图共用同一个右键「加载参数」入口，只有携带的记录不同。
+  const openLoadCtx = (event: ReactMouseEvent, rec: any, index: number) => {
+    if (!rec || !onLoadParams || String(rec.id || '').startsWith('stream-')) return;
+    event.preventDefault();
+    setCtx({ x: event.clientX, y: event.clientY, rec, index });
+  };
+  const applyByClick = () => {
+    if (linked && onLoadParams) onLoadParams(linked.record, linked.index);
+  };
 
   return (
     <section className="stage image-preview">
@@ -124,6 +206,11 @@ export function ImagePreview(props: {
           title={fav ? '取消收藏' : '收藏图片'} onClick={() => shown && onToggleFavorite(shown.id)}>
           <Star size={13} fill={fav ? 'currentColor' : 'none'} strokeWidth={1.9} />收藏
         </button>
+        <button type="button" className={`mini${pkMode ? ' is-active' : ''}`} aria-pressed={pkMode}
+          title={pkMode ? '退出对照，恢复单图浏览' : '固定左图并进入双图对照：左右两栏可各自翻阅全部历史图'}
+          onClick={togglePk}>
+          <Columns2 size={13} />{pkMode ? '退出对照' : '固定对照'}
+        </button>
         <span className="grow" />
         <button type="button" className="mini" aria-label="上一张" title="上一张"
           disabled={pos <= 0} onClick={prev}><ChevronLeft size={14} /></button>
@@ -132,7 +219,7 @@ export function ImagePreview(props: {
           disabled={!images.length || pos >= images.length - 1} onClick={next}><ChevronRight size={14} /></button>
       </header>
 
-      <div className={`image-preview-body${linked ? ' is-linked' : ''}`}>
+      <div className={`image-preview-body${pkMode ? ' is-linked' : ''}`}>
         <div className="image-preview-pane">
           {shown?.url ? (
             <img
@@ -140,59 +227,195 @@ export function ImagePreview(props: {
               src={shown.url}
               alt="当前图片预览"
               onClick={openZoom}
+              // 流帧是临时记录（id 以 stream- 开头），没有可回填的提示词/参数，不弹菜单。
+              onContextMenu={event => openLoadCtx(event, shown.record, shown.index)}
               onLoad={event => {
                 const img = event.currentTarget;
                 if (!img.naturalWidth || !img.naturalHeight) return;
                 setSize({ w: img.naturalWidth, h: img.naturalHeight });
-                onNaturalSize(img.naturalWidth * (linked ? 2 : 1), img.naturalHeight, shown.url);
+                onNaturalSize(img.naturalWidth, img.naturalHeight);
               }}
             />
+          ) : genStage?.phase === 'preparing' ? (
+            <div className="gen-prepare-card" role="status" aria-live="polite">
+              <span className="gen-prepare-spinner" aria-hidden="true" />
+              <div className="gen-prepare-copy">
+                <strong>正在准备生成</strong>
+                <p>正在读取余额并核对本次报价，尚未开始采样。</p>
+              </div>
+              <span className="gen-prepare-track" aria-hidden="true"><i /></span>
+            </div>
           ) : (
             <div className="image-preview-empty">
               <span>图片预览</span>
               <p>{prompt ? '点击生成，图片会按原始比例显示在这里' : '先在提示词里输入内容'}</p>
             </div>
           )}
-          <span className="image-preview-pane-tag">当前</span>
-        </div>
-        {linked && (
-          <div className="image-preview-pane is-link-pane">
-            <img className="image-preview-canvas" src={linked.url} alt="关联图片" onClick={openZoom} />
-            <span className="image-preview-pane-tag">关联</span>
-            <div className="image-preview-link-tools">
-              <button type="button" className={`mini${linkedFav ? ' is-active' : ''}`}
-                aria-label={linkedFav ? '取消关联图收藏' : '收藏关联图'}
-                aria-pressed={linkedFav} onClick={() => onToggleFavorite(linked.id)}>
-                <Star size={12} fill={linkedFav ? 'currentColor' : 'none'} strokeWidth={1.9} />收藏
-              </button>
-              <button type="button" className="mini" onClick={() => onUseAsReference(linked.file)}>设为参考图</button>
-              <button type="button" className="mini" aria-label="解除关联" title="解除关联" onClick={onClearLink}>
-                <X size={13} />解除
-              </button>
+          {genStage?.phase === 'sampling' && (
+            <div className="gen-sampling-bar" role="status" aria-live="polite">
+              <strong>正在生成预览</strong>
+              <span className="gen-sampling-step">
+                第 {Math.min(genStage.step + 1, genStage.totalSteps || genStage.step + 1)}/{genStage.totalSteps || '—'} 步
+                {genStage.totalSteps > 0 ? ` · ${Math.round(((genStage.step + 1) / genStage.totalSteps) * 100)}%` : ''}
+              </span>
+              <span className="gen-sampling-track" aria-hidden="true">
+                <i style={{ width: genStage.totalSteps > 0 ? `${Math.min(100, ((genStage.step + 1) / genStage.totalSteps) * 100)}%` : '0%' }} />
+              </span>
             </div>
+          )}
+          <span className="image-preview-pane-tag">当前</span>
+          {onClosePreview && (
+            <button type="button" className="icon-button image-preview-pane-close"
+              aria-label="关闭预览" title="关闭预览" onClick={onClosePreview}><X size={14} /></button>
+          )}
+        </div>
+        {pkMode && (
+          <div className="image-preview-pane is-link-pane">
+            {linked ? (
+              <img className="image-preview-canvas" src={linked.url} alt="对照图片" onClick={openZoom}
+                onContextMenu={event => openLoadCtx(event, linked.record, linked.index)} />
+            ) : (
+              <div className="image-preview-pick-hint">
+                <Columns2 size={20} strokeWidth={1.5} />
+                <span>点一张历史图<br />加入右侧对照</span>
+              </div>
+            )}
+            <span className="image-preview-pane-tag">对照</span>
+            <button type="button" className="icon-button image-preview-pane-close"
+              aria-label="退出对照" title="退出对照" onClick={togglePk}><X size={14} /></button>
+            {linked && (
+              <>
+                <div className="image-preview-link-nav">
+                  <button type="button" className="mini" aria-label="对照图上一张" title="上一张"
+                    disabled={rightPos <= 0} onClick={prevRight}><ChevronLeft size={14} /></button>
+                  <span className="stage-count">{images.length ? rightPos + 1 : 0} / {images.length}</span>
+                  <button type="button" className="mini" aria-label="对照图下一张" title="下一张"
+                    disabled={!images.length || rightPos >= images.length - 1} onClick={nextRight}><ChevronRight size={14} /></button>
+                </div>
+                <div className="image-preview-link-tools">
+                  <button type="button" className={`mini${linkedFav ? ' is-active' : ''}`}
+                    aria-label={linkedFav ? '取消对照图收藏' : '收藏对照图'}
+                    aria-pressed={linkedFav} onClick={() => onToggleFavorite(linked.id)}>
+                    <Star size={12} fill={linkedFav ? 'currentColor' : 'none'} strokeWidth={1.9} />收藏
+                  </button>
+                  <button type="button" className="mini" onClick={() => onUseAsReference(linked.file)}>设为参考图</button>
+                </div>
+              </>
+            )}
           </div>
         )}
       </div>
 
       {diff && (
-        <div className="link-diff">
+        <div className={`link-diff${onLoadParams && linked ? ' is-clickable' : ''}`}
+          title={onLoadParams && linked ? '单击整块即可加载右图的参数到提示词' : undefined}
+          onClick={event => {
+            // 抽屉展开/收起不触发回填；只有点在净结果/段名等空白区才应用。
+            if ((event.target as HTMLElement).closest('.net-drawer')) return;
+            applyByClick();
+          }}>
           <div className="link-diff-head">
             <strong>回填差异</strong>
-            <span className="muted small-text">当前图 → 关联图</span>
+            <span className="muted small-text">左图 → 右图</span>
+            {lockedCount > 0 && (
+              <span className="link-diff-locked" title="锁定的分段回填时保持原样，可在分段头解锁">
+                <Lock size={11} />{lockedCount} 段锁定
+              </span>
+            )}
             <span className="grow" />
-            <button type="button" className="mini primary" disabled={!diff.changed}
-              onClick={() => link && onConfirmBackfill(link.rec, link.index)}>确认回填</button>
+            {onLoadParams && linked && <span className="link-diff-apply-hint">单击应用</span>}
           </div>
           {diff.changed ? (
             <div className="link-diff-body">
-              {diff.prompt.some(item => item.kind !== 'same') && (
-                <div className="link-diff-row"><span className="link-diff-label">提示词</span>
-                  <span className="link-diff-tokens">{renderTokens(diff.prompt)}</span></div>
-              )}
-              {diff.negative.some(item => item.kind !== 'same') && (
-                <div className="link-diff-row"><span className="link-diff-label">负面词</span>
-                  <span className="link-diff-tokens">{renderTokens(diff.negative)}</span></div>
-              )}
+              {diff.segments.length > 0 && diff.segments.map((seg, index) => {
+                // 同名段被锁定：这一段不会回填，块上直接标出来，避免以为它也会生效。
+                const skipped = lockedNames.includes(seg.name);
+                const { kept, removed } = splitTokens(seg.tokens);
+                return (
+                  <div className={`link-diff-seg is-${seg.kind}${skipped ? ' is-skipped' : ''}`} key={`${seg.name}-${index}`}>
+                    <div className="link-diff-seg-head">
+                      <span className="link-diff-seg-name" title={seg.name}>{seg.name}</span>
+                      {seg.beforeName && seg.beforeName !== seg.name && (
+                        <span className="link-diff-seg-rename">原名 {seg.beforeName}</span>
+                      )}
+                      {skipped && <span className="link-diff-seg-tag is-skipped">已锁定 · 不应用</span>}
+                      {!skipped && seg.kind === 'added' && <span className="link-diff-seg-tag is-added">整段新增</span>}
+                      {!skipped && seg.kind === 'removed' && <span className="link-diff-seg-tag is-removed">整段移除</span>}
+                      {!skipped && seg.kind === 'same' && <span className="link-diff-seg-same">不变</span>}
+                      <span className="grow" />
+                      {!skipped && seg.removed > 0 && <span className="link-diff-stat is-removed">−{seg.removed}</span>}
+                    </div>
+                    {!skipped && seg.kind !== 'same' && kept.length > 0 && (
+                      <div className="net-chips">{renderNetChips(kept)}</div>
+                    )}
+                    {!skipped && removed.length > 0 && (
+                      <div className="net-drawer">
+                        <button type="button" className="net-drawer-toggle" aria-expanded={removedOpen}
+                          onClick={() => setRemovedOpen(value => !value)}>
+                          已删减 {removed.length} 项
+                          <ChevronDown size={12} className={removedOpen ? 'is-open' : ''} />
+                        </button>
+                        {removedOpen && (
+                          <div className="net-drawer-body">
+                            <Trash2 size={12} aria-hidden="true" />
+                            <span>移除：{removed.join(' · ')}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {!diff.segments.length && diff.prompt.some(item => item.kind !== 'same') && (() => {
+                const { kept, removed } = splitTokens(diff.prompt);
+                return (
+                  <div className="link-diff-row"><span className="link-diff-label">提示词</span>
+                    <div className="net-row">
+                      <div className="net-chips">{renderNetChips(kept)}</div>
+                      {removed.length > 0 && (
+                        <div className="net-drawer">
+                          <button type="button" className="net-drawer-toggle" aria-expanded={removedOpen}
+                            onClick={() => setRemovedOpen(value => !value)}>
+                            已删减 {removed.length} 项
+                            <ChevronDown size={12} className={removedOpen ? 'is-open' : ''} />
+                          </button>
+                          {removedOpen && (
+                            <div className="net-drawer-body">
+                              <Trash2 size={12} aria-hidden="true" />
+                              <span>移除：{removed.join(' · ')}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+              {diff.negative.some(item => item.kind !== 'same') && (() => {
+                const { kept, removed } = splitTokens(diff.negative);
+                return (
+                  <div className="link-diff-row"><span className="link-diff-label">负面词</span>
+                    <div className="net-row">
+                      <div className="net-chips">{renderNetChips(kept)}</div>
+                      {removed.length > 0 && (
+                        <div className="net-drawer">
+                          <button type="button" className="net-drawer-toggle" aria-expanded={removedOpen}
+                            onClick={() => setRemovedOpen(value => !value)}>
+                          已删减 {removed.length} 项
+                          <ChevronDown size={12} className={removedOpen ? 'is-open' : ''} />
+                          </button>
+                          {removedOpen && (
+                            <div className="net-drawer-body">
+                              <Trash2 size={12} aria-hidden="true" />
+                              <span>移除：{removed.join(' · ')}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
               {diff.fields.map(item => (
                 <div className={`link-diff-row${item.seed ? ' is-seed' : ''}`} key={item.label}>
                   <span className="link-diff-label">{item.label}{item.seed ? '（通常不同）' : ''}</span>
@@ -209,30 +432,48 @@ export function ImagePreview(props: {
         <span className="grow" />
         {shown && <button type="button" className="mini" onClick={() => onUseAsReference(shown.file)}>设为参考图</button>}
         {shown && <button type="button" className="mini" disabled={!size}
-          onClick={() => size && onNaturalSize(size.w * (linked ? 2 : 1), size.h, undefined, true)}>适应图片</button>}
+          onClick={() => size && onNaturalSize(size.w * (pkMode ? 2 : 1), size.h, true)}>适应图片</button>}
         <button type="button" className="mini" disabled={!shown} onClick={openZoom}>放大</button>
       </footer>
 
+      {/* 放大层必须挂到 body：画布 .cw-world 带 transform，fixed 会被它当成定位父级并跟着缩放，
+          遮罩便只盖住画布、面板被放大后标题栏（关闭按钮）会被推到屏幕外。 */}
       {zoom && shown?.url && (
-        <div className="viewer-mask" onClick={() => setZoom(false)}>
-          <div ref={zoomPanelRef} className={`viewer-panel${linked ? ' is-linked' : ''}`}
-            style={{ transform: `translate(${zoomPos.x}px, ${zoomPos.y}px)` }}
-            onClick={event => event.stopPropagation()}>
-            <header className="viewer-head is-draggable" title="拖动标题栏可移动窗口" onPointerDown={dragZoom}>
-              <span className="muted small-text">{images.length ? pos + 1 : 0} / {images.length} · {shown.label}</span>
-              <button type="button" className="icon-button" aria-label="关闭预览" onClick={() => setZoom(false)}><X size={16} /></button>
-            </header>
-            <div className="viewer-image">
-              <img src={shown.url} alt="" />
-              {linked && <img src={linked.url} alt="关联图片" />}
-              <button type="button" className="viewer-nav" aria-label="上一张" disabled={pos <= 0} onClick={prev}>
-                <ChevronLeft size={18} />
-              </button>
-              <button type="button" className="viewer-nav right" aria-label="下一张"
-                disabled={pos >= images.length - 1} onClick={next}><ChevronRight size={18} /></button>
+        <Overlay>
+          <div className="viewer-mask" onClick={() => setZoom(false)}>
+            <div ref={zoomPanelRef} className={`viewer-panel${linked ? ' is-linked' : ''}`}
+              style={{ transform: `translate(${zoomPos.x}px, ${zoomPos.y}px)` }}
+              onClick={event => event.stopPropagation()}>
+              <header className="viewer-head is-draggable" title="拖动标题栏可移动窗口" onPointerDown={dragZoom}>
+                <span className="muted small-text">{images.length ? pos + 1 : 0} / {images.length} · {shown.label}</span>
+                <button type="button" className="icon-button" aria-label="关闭预览" onClick={() => setZoom(false)}><X size={16} /></button>
+              </header>
+              <div className="viewer-image">
+                <img src={shown.url} alt="" />
+                {linked && <img src={linked.url} alt="关联图片" />}
+                <button type="button" className="viewer-nav" aria-label="上一张" disabled={pos <= 0} onClick={prev}>
+                  <ChevronLeft size={18} />
+                </button>
+                <button type="button" className="viewer-nav right" aria-label="下一张"
+                  disabled={pos >= images.length - 1} onClick={next}><ChevronRight size={18} /></button>
+              </div>
             </div>
           </div>
-        </div>
+        </Overlay>
+      )}
+
+      {onLoadParams && (
+        <ContextMenu
+          open={Boolean(ctx)}
+          x={ctx?.x || 0}
+          y={ctx?.y || 0}
+          items={[{ key: 'load', label: '加载参数' }] as MenuItem[]}
+          onPick={key => {
+            if (key === 'load' && ctx) onLoadParams(ctx.rec, ctx.index);
+            setCtx(null);
+          }}
+          onClose={() => setCtx(null)}
+        />
       )}
     </section>
   );

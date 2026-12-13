@@ -11,7 +11,10 @@
 .cw-toolbar .mini svg { display: block; }
 .cw-fold-btn { display: inline-flex !important; align-items: center; gap: var(--gap-1); white-space: nowrap; }
 .cw-toolbar.is-folded { padding-bottom: var(--gap-2); }
-.cw-shell { display: flex; flex: 1; min-height: 0; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; }
+/* 外壳同理用 clip：hidden 也是可滚动容器，窗口里的 focus / scrollIntoView 会把整个壳滚歪。 */
+.cw-shell { position: relative; display: flex; flex: 1; min-height: 0; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); overflow: clip; }
+/* 外壳里的右侧抽拉面板（角色提示词抽屉）：贴内缘、铺满外壳高度，压住画布但不压工具条。 */
+.cw-shell > .char-drawer { border-radius: 0; }
 
 .cw-dock { width: 88px; flex: 0 0 88px; display: flex; flex-direction: column; align-items: center; gap: var(--gap-2); padding: var(--gap-4) var(--gap-3); border-right: 1px solid var(--border); overflow-y: auto; }
 .cw-dock-head { position: relative; width: 100%; padding-bottom: 6px; margin-bottom: 2px; border-bottom: 1px solid var(--border); text-align: center; }
@@ -20,10 +23,10 @@
 .cw-dock-head .cw-dock-toggle { position: absolute; top: -4px; right: -4px; }
 .cw-dock.is-folded { width: 30px; flex: 0 0 30px; padding: var(--gap-3) 0; overflow: visible; }
 .cw-dock.is-folded .cw-dock-toggle { width: 26px; height: auto; min-height: 88px; display: flex; flex-direction: column; gap: var(--gap-2); padding: var(--gap-2) 0; }
-.cw-dock.is-folded .cw-dock-toggle span { writing-mode: vertical-rl; letter-spacing: .12em; font-size: 10px; }
+.cw-dock.is-folded .cw-dock-toggle span { writing-mode: vertical-rl; letter-spacing: .12em; font-size: var(--fs-xs); }
 .cw-dock-head strong { display: block; font: 600 12px/1.4 var(--font-serif); }
-.cw-dock-head span { display: block; color: var(--faint); font-size: 10px; line-height: 1.35; }
-.cw-chip { position: relative; width: 66px; min-height: 54px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 5px 1px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--muted); font-size: 9.5px; line-height: 1.15; text-align: center; overflow-wrap: anywhere; transition: transform 150ms var(--ease, ease), background 150ms, color 150ms; }
+.cw-dock-head span { display: block; color: var(--faint); font-size: var(--fs-xs); line-height: 1.35; }
+.cw-chip { position: relative; width: 66px; min-height: 54px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 5px 1px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--muted); font-size: var(--fs-xs); line-height: 1.15; text-align: center; overflow-wrap: anywhere; transition: transform 150ms var(--ease, ease), background 150ms, color 150ms; }
 .cw-chip:hover { transform: translateY(-2px); background: var(--surface-2); color: var(--text); }
 .cw-chip:active { transform: translateY(0) scale(.985); }
 .cw-chip svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
@@ -31,7 +34,9 @@
 .cw-chip.is-open::after { content: ''; position: absolute; right: 5px; top: 5px; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
 
 .cw-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.cw-canvas { position: relative; flex: 1; min-height: 0; overflow: hidden; background-color: var(--bg); background-image: radial-gradient(circle at 1px 1px, rgba(122,114,102,.24) 1px, transparent 0); background-size: 24px 24px; }
+/* clip 而不是 hidden：hidden 仍然是可编程滚动的容器，窗口里任何 focus / scrollIntoView
+   都会把整块画布悄悄滚走一次（看起来像"画布自己重定位了"）。clip 不是滚动容器，挡死这条路。 */
+.cw-canvas { position: relative; flex: 1; min-height: 0; overflow: clip; background-color: var(--bg); background-image: radial-gradient(circle at 1px 1px, rgba(122,114,102,.24) 1px, transparent 0); background-size: 24px 24px; }
 .cw-canvas.is-pannable { cursor: grab; }
 .cw-reg { position: absolute; width: 13px; height: 13px; pointer-events: none; opacity: .55; }
 .cw-reg.tl { left: 8px; top: 8px; border-left: 1px solid var(--border-strong); border-top: 1px solid var(--border-strong); }
@@ -63,12 +68,14 @@
 .cw-win-head::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--kind, var(--accent)); }
 .cw-grip { width: 9px; height: 13px; flex: 0 0 9px; background-image: radial-gradient(circle, var(--faint) 1px, transparent 1.2px); background-size: 4px 4px; }
 .cw-win-title { font: 600 13px/1 var(--font-serif); letter-spacing: .02em; white-space: nowrap; }
-.cw-win-badge { color: var(--faint); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+.cw-win-badge { color: var(--faint); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
 .cw-act { width: 22px; height: 22px; flex: 0 0 22px; display: grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); font-size: 12px; line-height: 1; transition: transform 150ms, background 150ms, color 150ms; }
 .cw-act svg { width: 14px; height: 14px; display: block; }
 .cw-act:hover { transform: translateY(-1px); border-color: var(--border-strong); background: var(--surface); color: var(--text); }
 .cw-act:active { transform: translateY(1px) scale(.985); }
 .cw-win-body { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: var(--gap-3); border-radius: 0 0 var(--r-lg) var(--r-lg); }
+/* 词库已不在画布上开窗口（坞里的「词库」直接开置顶浮窗），原先给整块面板用的
+   .is-flush 让位规则随之删除；词库小窗的版式见 library.css 的 .quick-shell。 */
 .cw-win-body > .params, .cw-win-body > .stage, .cw-win-body > .image-preview { border: 0; box-shadow: none; background: transparent; }
 .cw-win-body .stage { min-height: 100%; }
 .cw-win-body .result { min-height: 100%; }

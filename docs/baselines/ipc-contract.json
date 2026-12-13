@@ -480,6 +480,17 @@
         "registered": true
       },
       {
+        "method": "genThumb",
+        "channel": "gen:thumb",
+        "params": [
+          "rel"
+        ],
+        "forwardedArgs": [
+          "rel"
+        ],
+        "registered": true
+      },
+      {
         "method": "genDelete",
         "channel": "gen:delete",
         "params": [
@@ -487,6 +498,17 @@
         ],
         "forwardedArgs": [
           "id"
+        ],
+        "registered": true
+      },
+      {
+        "method": "genDeleteMany",
+        "channel": "gen:delete-many",
+        "params": [
+          "ids"
+        ],
+        "forwardedArgs": [
+          "ids"
         ],
         "registered": true
       },
@@ -610,6 +632,7 @@
     "dict:status",
     "dict:urls",
     "gen:delete",
+    "gen:delete-many",
     "gen:history",
     "gen:open-folder",
     "gen:options",

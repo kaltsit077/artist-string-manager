@@ -6,10 +6,10 @@ export function VersionLine(props: {
   history: any[];
   currentId?: string;
   onSelect: (record: any) => void;
-  onContinue: (record: any) => void;
-  onBackfill: (record: any) => void;
+  /** 版本行只有一个动作：加载这一版的参数，并把下一次生成接在它后面 */
+  onLoadParams: (record: any) => void;
 }) {
-  const { history, currentId, onSelect, onContinue, onBackfill } = props;
+  const { history, currentId, onSelect, onLoadParams } = props;
   const works = useMemo(() => worksOf(history), [history]);
   const [workId, setWorkId] = useState(() =>
     String(history.find(rec => String(rec.id) === String(currentId))?.workId || works[0]?.workId || ''));
@@ -44,8 +44,7 @@ export function VersionLine(props: {
                   <span className="version-diff">{diff.join(' · ')}</span>
                 </div>
                 <span className="version-actions">
-                  <button type="button" className="mini" onClick={event => { event.stopPropagation(); onContinue(rec); }}>继续</button>
-                  <button type="button" className="mini" onClick={event => { event.stopPropagation(); onBackfill(rec); }}>对照回填</button>
+                  <button type="button" className="mini" onClick={event => { event.stopPropagation(); onLoadParams(rec); }}>加载参数</button>
                 </span>
               </article>
             );

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getApi } from '../../lib/api';
 import { tempComboText } from '../../lib/domain';
+import { canGoNext, PAGE_SIZE, pageCountOf } from '../../lib/pagination';
 import type { DictItem, DictStatus } from '../../types';
-import { Modal } from '../ui/Modal';
-
-let autoTried = false;
+import { Pager } from '../ui/Pager';
+import { DictSourceBar } from './DictSourceBar';
 
 function statusText(status: DictStatus | null): string {
   if (!status?.loaded) return '未载入词典';
@@ -18,7 +18,8 @@ function cleanError(message: unknown): string {
   return stripped.length > 220 ? `${stripped.slice(0, 220)}…` : stripped;
 }
 
-// 词典检索面板：全局抽屉、块视图小抽屉共用同一套 UI 与检索逻辑。
+// 词典检索面板：只管检索、选词与临时组合。词典从哪来（下载/导入/翻译）交给 DictSourceBar，
+// 进哪个分组、怎么建组交给页面（DictView 与画布模块各自决定）。
 export function DictPanel(props: {
   title?: string;
   separator: string;
@@ -35,14 +36,14 @@ export function DictPanel(props: {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<DictItem[]>([]);
   const [status, setStatus] = useState<DictStatus | null>(null);
-  const [line, setLine] = useState('');
   const [picked, setPicked] = useState<DictItem[]>([]);
   const [tempText, setTempText] = useState('');
   const [searching, setSearching] = useState(false);
-  const [downloading, setDownloading] = useState(false);
-  const [translateOpen, setTranslateOpen] = useState(false);
-  const [translateKey, setTranslateKey] = useState('');
-  const [translateState, setTranslateState] = useState<{ configured: boolean } | null>(null);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const pageCount = pageCountOf(total);
+  // 记住上次实搜词：翻页沿用它可以避免「改了输入框没搜索就翻页」用错词。
+  const searched = useRef('');
   const token = useRef(0);
   const timer = useRef<number | undefined>(undefined);
 
@@ -50,20 +51,23 @@ export function DictPanel(props: {
     try {
       const next = await api?.dictStatus();
       if (next) setStatus(next);
-      if (next?.source) setLine(next.source);
       return next;
     } catch { return null; }
   }, [api]);
 
-  const run = useCallback(async (value: string) => {
+  const run = useCallback(async (value: string, targetPage = 1) => {
     const q = value.trim();
     const mine = ++token.current;
-    if (!q) { setResults([]); setStatus(prev => prev); return; }
+    if (!q) { setResults([]); setPage(1); setTotal(0); return; }
+    searched.current = q;
     setSearching(true);
     try {
-      const list = await api?.dictSearch(q, 30);
+      // 总数与切片同一次请求返回，用同一份 rankAll，页数和列表必一致。
+      const res = await api?.dictSearchPage(q, PAGE_SIZE, (targetPage - 1) * PAGE_SIZE);
       if (mine !== token.current) return;
-      setResults(Array.isArray(list) ? list : []);
+      setResults(Array.isArray(res?.items) ? res.items : []);
+      setTotal(Number(res?.total) || 0);
+      setPage(targetPage);
     } catch (e) {
       if (mine === token.current) onToast(`检索失败：${cleanError(e)}`);
     } finally {
@@ -71,26 +75,8 @@ export function DictPanel(props: {
     }
   }, [api, onToast]);
 
-  const download = useCallback(async () => {
-    if (downloading || !api) return;
-    setDownloading(true);
-    onToast('正在下载词典（约 2 MB / 5.2 万条）…');
-    try {
-      const result = await api.dictDownload();
-      setStatus(result);
-      setLine(result?.source || '');
-      let host = '';
-      try { host = result?.sourceUrl ? `（${new URL(result.sourceUrl).hostname}）` : ''; } catch { /* 忽略 */ }
-      onToast(`词典已下载 ${Number(result.count).toLocaleString('en-US')} 条${host}${result.filled ? `，补全了 ${result.filled} 条中文说明` : ''}`);
-      await run(query);
-    } catch (e) {
-      onToast(`词典下载失败：${cleanError(e)}`);
-    } finally { setDownloading(false); }
-  }, [api, downloading, onToast, query, run]);
-
   useEffect(() => {
     void refreshStatus();
-    if (!autoTried && api) { autoTried = true; void api.dictStatus().then(s => { if (!s?.loaded) void download(); }).catch(() => { /* 忽略 */ }); }
     return () => window.clearTimeout(timer.current);
     // 只在挂载时探测一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -121,30 +107,6 @@ export function DictPanel(props: {
       if (checked) return prev.some(x => x.tag === item.tag) ? prev : [...prev, item];
       return prev.filter(x => x.tag !== item.tag);
     });
-  };
-
-  const importFile = async () => {
-    try {
-      const result = await api?.dictImport();
-      if (!result) return;
-      setStatus(result);
-      onToast(`词典已载入 ${Number(result.count).toLocaleString('en-US')} 条${result.filled ? `，补全了 ${result.filled} 条中文说明` : ''}`);
-      await run(query);
-    } catch (e) { onToast(`导入词典失败：${cleanError(e)}`); }
-  };
-
-  const copyUrls = async () => {
-    try {
-      const urls = await api?.dictUrls().catch(() => []);
-      const list = urls?.length ? urls : ['https://cdn.jsdelivr.net/gh/LBEILC/NovelAIPromptStudio@main/electron/data/dso-dictionary.json'];
-      api?.copy(list.join('\n'));
-      onToast('下载地址（含镜像）已复制');
-    } catch { onToast('复制下载地址失败'); }
-  };
-
-  const openTranslate = async () => {
-    try { setTranslateState(await api?.translationStatus() || null); } catch { setTranslateState(null); }
-    setTranslateOpen(true);
   };
 
   return (
@@ -202,6 +164,17 @@ export function DictPanel(props: {
         })}
       </div>
 
+      {results.length > 0 && (
+        <Pager
+          page={page}
+          pageCount={pageCount}
+          canNext={canGoNext(page, pageCount, results.length)}
+          label="词典翻页"
+          disabled={searching}
+          onPage={next => { void run(searched.current, next); }}
+        />
+      )}
+
       {picked.length > 0 && (
         <div className="dict-temp">
           <div className="dict-temp-head">
@@ -231,48 +204,7 @@ export function DictPanel(props: {
         </div>
       )}
 
-      <footer className="dict-foot">
-        <button type="button" className="ghost small" onClick={download} disabled={downloading}>{downloading ? '下载中…' : '下载词典'}</button>
-        <button type="button" className="ghost small" onClick={importFile}>导入文件</button>
-        <button type="button" className="ghost small" onClick={copyUrls}>复制地址</button>
-        <button type="button" className="ghost small" onClick={openTranslate}>Google 翻译设置</button>
-      </footer>
-
-      <Modal
-        open={translateOpen}
-        title="在线翻译设置"
-        subtitle={translateState?.configured ? '已配置密钥，词典未覆盖的词会自动翻译。' : '未配置：批量修正译名时，词典未覆盖的词会被跳过。'}
-        onClose={() => setTranslateOpen(false)}
-        size="sm"
-        footer={(
-          <>
-            <button type="button" className="ghost" onClick={() => setTranslateOpen(false)}>取消</button>
-            <button
-              type="button"
-              className="primary"
-              onClick={async () => {
-                try {
-                  const next = await api?.translationSave(translateKey.trim());
-                  setTranslateState(next || null);
-                  setTranslateOpen(false);
-                  onToast(next?.configured ? '翻译密钥已保存' : '翻译密钥已清除');
-                } catch (e) { onToast(`保存失败：${cleanError(e)}`); }
-              }}
-            >保存</button>
-          </>
-        )}
-      >
-        <label className="form-row">
-          <span className="form-label">Google Cloud Translation API Key</span>
-          <input
-            type="password"
-            value={translateKey}
-            placeholder={translateState?.configured ? '已保存，留空则清除' : '粘贴 API Key'}
-            onChange={event => setTranslateKey(event.target.value)}
-          />
-          <span className="form-hint">仅保存在本机 data/translation.json，不会上传。</span>
-        </label>
-      </Modal>
+      <DictSourceBar status={status} onStatus={setStatus} onRefresh={() => { void run(searched.current || query); }} onToast={onToast} />
     </div>
   );
 }

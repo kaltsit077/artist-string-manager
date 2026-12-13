@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Star } from 'lucide-react';
+import { Check, Star } from 'lucide-react';
 import { ContextMenu, Modal, type MenuItem } from '../ui/Modal';
+import { confirmAction } from '../ui/Confirm';
 import { VersionLine } from './VersionLine';
 import { BranchMap } from './BranchMap';
 import { VersionCompare } from './VersionCompare';
@@ -22,10 +23,12 @@ export function GenResult(props: {
   onTrash: (id: string) => void;
   trash: any[];
   onRestore: (id: string) => void;
+  /** 回收站多选：恢复 / 永久删除都一次处理一批，规则与单条相同（一次写盘）。 */
+  onRestoreMany: (ids: string[]) => void | Promise<void>;
+  onDeleteMany: (ids: string[]) => void | Promise<void>;
   onOpenFolder: () => void;
   /** 在资源管理器里选中某张生成图 */
   onShowInFolder: (file: string) => void;
-  onBackfill: (record: any, imageIndex?: number) => void;
   onMove: (id: string, group: string) => void;
   onCreateGroup: (name: string) => void;
   onRenameGroup: (from: string, to: string) => void;
@@ -36,14 +39,18 @@ export function GenResult(props: {
   onConvertIndex: () => void;
   onShowRecord: (record: any, index: number) => void;
   onCopyImage: (file: string) => void;
-  /** 以这一版为父继续生成 */
-  onContinue: (record: any) => void;
+  /** 删除这一张图：记录保留其余图片；只剩一张时按「移入回收站」处理，所以单图记录不显示这一项。 */
+  onDeleteImage: (record: any, index: number) => void;
+  /** 加载这一版参数（含该图的种子），并把下一次生成接到它后面 */
+  onLoadParams: (record: any, imageIndex?: number) => void;
+  /** 归档这一条生成记录（生成页与历史页共用同一个弹层） */
+  onArchive: (record: any, image: { file: string; url: string; abs: string } | null) => void;
   /** 当前接续点，卡片上打标记 */
   lineageParentId?: string;
 }) {
-  const { result, history, genGroups, favorites, onDelete, onTrash, trash, onRestore, onOpenFolder, onShowInFolder, onBackfill, onMove,
+  const { result, history, genGroups, favorites, onDelete, onTrash, trash, onRestore, onRestoreMany, onDeleteMany, onOpenFolder, onShowInFolder, onMove,
     onCreateGroup, onRenameGroup, onDeleteGroup, onUseAsReference, onToggleFavorite, onExportZip,
-    onConvertIndex, onShowRecord, onCopyImage, onContinue, lineageParentId } = props;
+    onConvertIndex, onShowRecord, onCopyImage, onDeleteImage, onLoadParams, onArchive, lineageParentId } = props;
   const images = Array.isArray(result?.images) ? result.images : [];
 
   const [dateFilter, setDateFilter] = useState('');
@@ -56,6 +63,10 @@ export function GenResult(props: {
   const [branchOpen, setBranchOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
+  // 回收站多选：与历史页同一套形态（勾选行 + 批量条），因为它是同一份记录的另一条出口。
+  const [trashPicking, setTrashPicking] = useState(false);
+  const [trashPicked, setTrashPicked] = useState<Set<string>>(new Set());
+  const [trashBusy, setTrashBusy] = useState(false);
   const [query, setQuery] = useState('');
   const [modelFilter, setModelFilter] = useState('');
 
@@ -94,16 +105,61 @@ export function GenResult(props: {
     return { before, after };
   }, [history]);
 
+  // 右键菜单只留一个「加载参数」：原来「对照并回填」与「以此版继续」做的是同一件事，
+  // 差别只有「先看差异预览」这一步——看差异仍可点图进预览，菜单里不再重复两个入口。
   const menuItems: MenuItem[] = menu ? [
     { key: 'copy', label: '复制图片' },
-    { key: 'load', label: '对照并回填' },
-    { key: 'continue', label: '以此版继续' },
+    { key: 'load', label: '加载参数' },
+    { key: 'archive', label: '归档到词库' },
     { key: 'sep', label: '', separator: true },
     { key: 'ref', label: '设为参考图' },
     { key: 'folder', label: '打开所在文件夹', disabled: !menu.rec.images?.[menu.index]?.file },
     { key: 'sep2', label: '', separator: true },
+    // 单图记录的「删这张图」和「移入回收站」是同一件事，只留后者，避免两个入口做同一动作。
+    ...((menu.rec.images?.length || 0) > 1
+      ? [{ key: 'deleteImage', label: '删除这张图片', danger: true } as MenuItem]
+      : []),
     { key: 'delete', label: '移入回收站', danger: true }
   ] : [];
+
+  const pickedTrash = useMemo(
+    () => trash.filter(rec => trashPicked.has(String(rec.id))),
+    [trash, trashPicked]
+  );
+  // 关闭弹层就退出多选：留着上一次的勾选，下次打开容易误删。
+  const closeTrash = () => { setTrashOpen(false); setTrashPicking(false); setTrashPicked(new Set()); };
+  const toggleTrashPick = (id: string) => setTrashPicked(old => {
+    const next = new Set(old);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const restorePickedTrash = async () => {
+    const ids = pickedTrash.map(rec => String(rec.id));
+    if (!ids.length || trashBusy) return;
+    setTrashBusy(true);
+    try {
+      await onRestoreMany(ids);
+      setTrashPicking(false);
+      setTrashPicked(new Set());
+    } finally { setTrashBusy(false); }
+  };
+  // 永久删除会连图片文件一起删，必须逐条说清「几条、不可恢复」再执行。
+  const deletePickedTrash = async () => {
+    const ids = pickedTrash.map(rec => String(rec.id));
+    if (!ids.length || trashBusy) return;
+    if (!await confirmAction({
+      title: `永久删除 ${ids.length} 条记录`,
+      message: `选中的 ${ids.length} 条记录及其生成图片会被永久删除，无法恢复。`,
+      confirmText: `永久删除 ${ids.length} 条`,
+      danger: true
+    })) return;
+    setTrashBusy(true);
+    try {
+      await onDeleteMany(ids);
+      setTrashPicking(false);
+      setTrashPicked(new Set());
+    } finally { setTrashBusy(false); }
+  };
 
   const onMenuPick = (key: string) => {
     const ctx = menu;
@@ -111,10 +167,14 @@ export function GenResult(props: {
     if (!ctx) return;
     const { rec, index } = ctx;
     if (key === 'copy') { const rel = rec.images?.[index]?.file; if (rel) onCopyImage(rel); }
-    else if (key === 'load') onBackfill(rec, index);
-    else if (key === 'continue') onContinue({ ...rec, params: { ...rec.params, seed: rec.params?.seeds?.[index] ?? rec.params?.seed } });
+    else if (key === 'load') onLoadParams(rec, index);
+    else if (key === 'archive') {
+      const img = rec.images?.[index];
+      onArchive(rec, img ? { file: img.file || '', url: img.url || '', abs: img.abs || '' } : null);
+    }
     else if (key === 'ref') { const img = rec.images?.[index] || rec.images?.[0]; if (img?.file) onUseAsReference(img.file); }
     else if (key === 'folder') { const rel = rec.images?.[index]?.file; if (rel) onShowInFolder(rel); }
+    else if (key === 'deleteImage') onDeleteImage(rec, index);
     else if (key === 'delete') onTrash(rec.id);
   };
 
@@ -137,9 +197,15 @@ export function GenResult(props: {
           <span className="muted small-text">本次生成 {images.length} 张</span>
           <div className="result-grid">
             {images.map((img: any, index: number) => (
-              <button key={img.file} type="button" className="shot as-button" onClick={() => onShowRecord(result, index)} title="放大预览">
-                <img src={img.url} alt={img.file} loading="lazy" />
-              </button>
+              <div key={img.file} className="shot-wrap">
+                <button type="button" className="shot as-button" onClick={() => onShowRecord(result, index)} title="放大预览">
+                  <img src={img.url} alt={img.file} loading="lazy" />
+                </button>
+                <button type="button" className="shot-archive" title="归档到词库"
+                  onClick={() => onArchive(result, { file: img.file || '', url: img.url || '', abs: img.abs || '' })}>
+                  归档
+                </button>
+              </div>
             ))}
           </div>
         </div>
@@ -196,7 +262,7 @@ export function GenResult(props: {
 
       {view === 'versions' ? (
         <VersionLine history={history} currentId={lineageParentId}
-          onSelect={rec => onShowRecord(rec, 0)} onContinue={onContinue} onBackfill={onBackfill} />
+          onSelect={rec => onShowRecord(rec, 0)} onLoadParams={onLoadParams} />
       ) : <div className="history-grid">
         {cards.map(({ rec, img, index }) => {
           const id = String(rec.id);
@@ -218,6 +284,7 @@ export function GenResult(props: {
                   ? <img src={img.url} alt={id} loading="lazy" />
                   : <span className="no-thumb">无图</span>}
                 {multi && <span className="history-card-multi">{index + 1}/{(rec.images?.length || 0)}</span>}
+                {rec.archive && <span className="history-card-archived" title="已归档到词库">已归档</span>}
               </button>
               {/* 星标直接收藏：点图进预览、点星收藏，两件事都在卡片上完成。 */}
               <button type="button" className={`history-card-fav${fav ? ' is-on' : ''}`}
@@ -250,20 +317,47 @@ export function GenResult(props: {
       </div>}
 
       <Modal open={trashOpen} title="回收站" subtitle="移入回收站的记录仍保留图片，恢复后可继续生成" size="md"
-        onClose={() => setTrashOpen(false)} footer={<button type="button" className="primary" onClick={() => setTrashOpen(false)}>完成</button>}>
+        onClose={closeTrash} footer={<button type="button" className="primary" onClick={closeTrash}>完成</button>}>
         {trash.length ? (
-          <div className="trash-list">
-            {trash.map(rec => (
-              <div className="trash-row" key={String(rec.id)}>
-                <span className="trash-thumb">{rec.images?.[0]?.url
-                  ? <img src={rec.images[0].url} alt="" /> : <span>—</span>}</span>
-                <span className="trash-main"><strong>第 {Number(rec.number || 0)} 版</strong>
-                  <small>{String(rec.createdAt || '')} · {String(rec.model || '')}</small></span>
-                <button type="button" className="mini" onClick={() => onRestore(rec.id)}>恢复</button>
-                <button type="button" className="mini danger" onClick={() => onDelete(rec.id)}>永久删除</button>
+          <>
+            <div className="trash-batch">
+              <span className="trash-batch-count">
+                共 {trash.length} 条{trashPicking ? <> · 已选 <b>{pickedTrash.length}</b> 条</> : null}
+              </span>
+              <div className="trash-batch-actions">
+                {trashPicking ? (
+                  <>
+                    <button type="button" className="mini" onClick={() => setTrashPicked(new Set(trash.map(rec => String(rec.id))))}>全选</button>
+                    <button type="button" className="mini" disabled={!pickedTrash.length} onClick={() => setTrashPicked(new Set())}>清空</button>
+                    <button type="button" className="mini" disabled={!pickedTrash.length || trashBusy} onClick={() => void restorePickedTrash()}>恢复选中</button>
+                    <button type="button" className="mini danger" disabled={!pickedTrash.length || trashBusy} onClick={() => void deletePickedTrash()}>永久删除</button>
+                    <button type="button" className="mini" onClick={() => { setTrashPicking(false); setTrashPicked(new Set()); }}>退出多选</button>
+                  </>
+                ) : <button type="button" className="mini" onClick={() => { setTrashPicking(true); setTrashPicked(new Set()); }}>选择</button>}
               </div>
-            ))}
-          </div>
+            </div>
+            <div className="trash-list">
+              {trash.map(rec => {
+                const id = String(rec.id);
+                const picked = trashPicked.has(id);
+                return (
+                  <div key={id} className={`trash-row${trashPicking ? ' is-picking' : ''}${picked ? ' is-picked' : ''}`}
+                    onClick={trashPicking ? () => toggleTrashPick(id) : undefined}>
+                    {trashPicking && <span className="trash-check" aria-hidden="true">{picked && <Check size={13} />}</span>}
+                    <span className="trash-thumb">{rec.images?.[0]?.url
+                      ? <img src={rec.images[0].url} alt="" /> : <span>—</span>}</span>
+                    <span className="trash-main"><strong>第 {Number(rec.number || 0)} 版</strong>
+                      <small>{String(rec.createdAt || '')} · {String(rec.model || '')}</small></span>
+                    {/* 多选时单行按钮退场：这一行的点击已经在做「勾选」，两个动作不挤在同一行。 */}
+                    {!trashPicking && <>
+                      <button type="button" className="mini" onClick={() => onRestore(rec.id)}>恢复</button>
+                      <button type="button" className="mini danger" onClick={() => onDelete(rec.id)}>永久删除</button>
+                    </>}
+                  </div>
+                );
+              })}
+            </div>
+          </>
         ) : <p className="empty">回收站是空的。</p>}
       </Modal>
 

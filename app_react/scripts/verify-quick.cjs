@@ -22,6 +22,8 @@ function loadModule(relPath) {
 
 const domain = loadModule('src/lib/domain.ts');
 const diff = loadModule('src/lib/diff.ts');
+const artistDraw = loadModule('src/lib/artist-draw.ts');
+const comicRender = loadModule('src/components/comic/render.ts');
 
 let pass = 0, fail = 0;
 const check = (name, fn) => {
@@ -154,6 +156,28 @@ check('父级计数区分本级与含子', () => {
   assert.equal(row.children[0].own, 2);
 });
 
+check('目录/文件夹分层：目录只列顶级，子文件夹单独列', () => {
+  const groups = {
+    A: mkGroup([tag('a')]),
+    'A/B': { ...mkGroup([tag('b')], 'A'), label: 'B' },
+    'A/B/C': { ...mkGroup([tag('c')], 'A/B'), label: 'C' },
+    'A/D': { ...mkGroup([tag('d')], 'A'), label: 'D' },
+    D: mkGroup([tag('d')])
+  };
+  assert.deepEqual(domain.dirOptions(groups).map(option => option.key), ['A', 'D']);
+  assert.equal(domain.groupDir(groups, 'A/B/C'), 'A');
+  assert.equal(domain.groupDir(groups, 'D'), 'D');
+  assert.deepEqual(domain.childFolders(groups, 'A').map(option => option.key), ['A/B', 'A/D']);
+  assert.deepEqual(domain.childFolders(groups, 'D'), []);
+  // 三级目录也要能直接选到，标签带相对路径，避免同名文件夹分不清
+  assert.deepEqual(domain.descendantFolders(groups, 'A').map(option => [option.key, option.label, option.depth]), [
+    ['A/B', 'B', 1],
+    ['A/B/C', 'B / C', 2],
+    ['A/D', 'D', 1]
+  ]);
+  assert.deepEqual(domain.descendantFolders(groups, 'D'), []);
+});
+
 // ---- 导入弹窗：默认目标优先当前分组 ----
 const importGroups = {
   '画师': mkGroup([]),
@@ -198,6 +222,24 @@ check('父文件夹与整合串按整串处理', () => {
 // ---- 提示词分段：任意段数、顺序拼接、兼容旧三框数据 ----
 const fmt = loadModule('src/lib/format.ts');
 const seg = (name, text) => ({ id: name, name, text });
+
+check('回填数值：0 是合法值，不能被 || 当作未填', () => {
+  assert.equal(fmt.numericBackfill(0, 0.6), 0);
+  assert.equal(fmt.numericBackfill('0', 0.2), 0);
+  assert.equal(fmt.numericBackfill(0.45, 0.6), 0.45);
+  assert.equal(fmt.numericBackfill(null, 0.6), 0.6);
+  assert.equal(fmt.numericBackfill(undefined, 14), 14);
+  assert.equal(fmt.numericBackfill('bad', 14), 14);
+});
+
+check('回填按像素推算分辨率档与比例键', () => {
+  assert.deepEqual(fmt.sizeKeysFromPixels(1024, 1024), { sizeKey: '1MP', aspect: '1:1' });
+  assert.deepEqual(fmt.sizeKeysFromPixels(768, 512), { sizeKey: '0.5MP', aspect: '3:2' });
+  assert.deepEqual(fmt.sizeKeysFromPixels(1216, 832), { sizeKey: '1.5MP', aspect: '3:2' });
+  const bad = fmt.sizeKeysFromPixels(0, -1);
+  assert.equal(bad.sizeKey, '1MP');
+  assert.equal(bad.aspect, '1:1');
+});
 
 check('默认单框提示词，顺序由分段列表决定', () => {
   assert.equal(fmt.DEFAULT_SEGMENTS.length, 1);
@@ -279,6 +321,12 @@ check('停用的分段不拼进提示词、不计入词条数，读回仍是停�
   assert.equal(fmt.normalizeSegments([{ id: 'x', name: 'A', text: '1' }])[0].enabled, true);
 });
 
+check('分段的锁定状态跟着数据读回，缺省视为未锁定', () => {
+  assert.equal(fmt.normalizeSegments([{ id: 'a', name: 'A', text: 'x', locked: true }])[0].locked, true);
+  assert.equal(fmt.normalizeSegments([{ id: 'b', name: 'B', text: 'y' }])[0].locked, false);
+  assert.equal(fmt.normalizeSegments([{ id: 'c', name: 'C', text: 'z', locked: 'yes' }])[0].locked, false);
+});
+
 check('整段存词库：按逗号拆条、认权重、去掉画师前缀并去重', () => {
   const entries = fmt.splitPromptTags('1::artist:frenq::, 0.7::artist:wanke::,\nartist:john zhang,\nfrenq');
   assert.deepEqual(entries.map(item => [item.text, item.weight]), [['frenq', 1], ['wanke', 0.7], ['john zhang', 1]]);
@@ -340,6 +388,114 @@ check('配置一致时不报差异，也不提示回填', () => {
   assert.equal(out.changed, false);
   assert.equal(out.fields.length, 0);
   assert.ok(out.prompt.every(item => item.kind === 'same'));
+});
+
+check('分段对照先按段名对齐，段数变少不连锁错位', () => {
+  const current = { fields: [seg('画师', 'a, b'), seg('质量', 'm, n'), seg('场景', 'x, y')] };
+  const candidate = { fields: [seg('质量', 'm, z'), seg('画师', 'a, b')] };
+  const out = diff.segmentDiffs(current, candidate);
+  assert.deepEqual(out.map(item => [item.name, item.kind]),
+    [['画师', 'same'], ['质量', 'changed'], ['场景', 'removed']]);
+  const quality = out.find(item => item.name === '质量');
+  assert.deepEqual(quality.tokens.map(item => `${item.kind}:${item.text}`),
+    ['same:m', 'removed:n', 'added:z']);
+  assert.equal(quality.added, 1);
+  assert.equal(quality.removed, 1);
+});
+
+check('分段对照：整段新增、整段移除与仅改名都能标出来', () => {
+  const added = diff.segmentDiffs({ fields: [seg('A', 'a')] }, { fields: [seg('A', 'a'), seg('B', 'b c')] });
+  assert.deepEqual(added.map(item => [item.name, item.kind, item.added]), [['A', 'same', 0], ['B', 'added', 2]]);
+  const removed = diff.segmentDiffs({ fields: [seg('A', 'a'), seg('B', 'b')] }, { fields: [seg('A', 'a')] });
+  assert.deepEqual(removed.map(item => [item.name, item.kind, item.removed]), [['A', 'same', 0], ['B', 'removed', 1]]);
+  const renamed = diff.segmentDiffs({ fields: [seg('旧名', 'a')] }, { fields: [seg('新名', 'a')] });
+  assert.equal(renamed[0].kind, 'changed');
+  assert.equal(renamed[0].beforeName, '旧名');
+  assert.equal(renamed[0].name, '新名');
+});
+
+check('没有分段快照时退回整条提示词对照', () => {
+  assert.deepEqual(diff.segmentDiffs({ prompt: 'a' }, { prompt: 'b' }), []);
+  const out = diff.backfillDiff({ prompt: 'a' }, { prompt: 'b' });
+  assert.equal(out.segments.length, 0);
+  assert.ok(out.prompt.some(item => item.kind === 'added' && item.text === 'b'));
+});
+
+check('分段差异参与 changed 判定', () => {
+  const out = diff.backfillDiff({ fields: [seg('A', 'a')] }, { fields: [seg('A', 'a, b')] });
+  assert.equal(out.segments.length, 1);
+  assert.equal(out.segments[0].kind, 'changed');
+  assert.equal(out.changed, true);
+});
+
+check('画师串抽卡：权重抽在设定区间内，手写权重可选保留', () => {
+  const input = 'artist:foo, 1.8::artist:bar::, {artist:baz:1.4}';
+  const recipes = artistDraw.drawArtistRecipes({ input, count: 12, min: 0.5, max: 1.5,
+    seedMode: 'fixed', seed: 123, keepFixed: false,
+    random: (() => { let n = 0; return () => ((n++ % 10) + 1) / 20; })() });
+  assert.equal(recipes.length, 12);
+  const tags = recipes.flatMap(recipe => recipe.tags);
+  assert.ok(tags.every(tag => tag.weight >= 0.5 && tag.weight <= 1.5));
+  assert.ok(recipes.every(recipe => recipe.seed === 123));
+  assert.ok(recipes.every(recipe => recipe.prompt.includes('artist:foo')));
+  const kept = artistDraw.drawArtistRecipes({ input, count: 1, min: 0.5, max: 1.5,
+    seedMode: 'fixed', seed: 1, keepFixed: true, random: () => 0.9 });
+  assert.equal(kept[0].tags[1].weight, 1.8);
+  assert.equal(kept[0].tags[2].weight, 1.4);
+  // 画师串卡整串都带权重：默认仍要重抽，十组不能原样复制。
+  const allWeighted = artistDraw.drawArtistRecipes({ input: '0.5::artist:a::, 1.8::artist:b::',
+    count: 10, min: 0.5, max: 1.5, seedMode: 'fixed', seed: 7, keepFixed: false });
+  assert.equal(new Set(allWeighted.map(item => item.prompt)).size, 10);
+});
+
+check('漫画打码：||…|| 只盖夹住的部分，标记不进正文', () => {
+  assert.deepEqual(comicRender.censorSegments('联系 ||Dr.漱夫|| 领取'), [
+    { text: '联系 ', censor: false }, { text: 'Dr.漱夫', censor: true }, { text: ' 领取', censor: false }
+  ]);
+  // 标记去掉、文字原样留着：展示时是盖马赛克，不是换成方块。
+  assert.equal(comicRender.plainText('联系 ||Dr.漱夫|| 领取'), '联系 Dr.漱夫 领取');
+  assert.equal(comicRender.plainText('||a||和||b||'), 'a和b');
+  assert.equal(comicRender.plainText('没有标记的正文'), '没有标记的正文');
+  // 区间按码点计（换行也算一位），跨行时下标才和逐字折行对得上。
+  assert.deepEqual(comicRender.censorRanges('第一行\n第二行||机密||'), [{ start: 7, end: 9 }]);
+  assert.deepEqual(comicRender.censorRanges('没有标记'), []);
+});
+
+check('打码图样：预览与导出共用同一张不随机的马赛克', () => {
+  const style = comicRender.mosaicStyle();
+  assert.equal(style.backgroundImage, comicRender.mosaicStyle().backgroundImage);
+  assert.ok(style.backgroundImage.startsWith('url("data:image/svg+xml,'));
+  assert.equal(style.backgroundSize, '24px 24px');
+  // 整图预览缩小时格子跟着缩小，和导出的比例一致。
+  assert.equal(comicRender.mosaicStyle(0.5).backgroundSize, '12px 12px');
+  // 不是把字换成实心方块的老做法。
+  assert.ok(!comicRender.plainText('||x||').includes('█'));
+});
+
+check('文字图层打码：预览不画字，只留一块马赛克', () => {
+  const layer = {
+    id: 'l1', text: '机密', x: 0, y: 0, fontSize: 20,
+    color: '#ff4038', outline: '#ffffff', outlineWidth: 2, bold: true, vertical: false
+  };
+  const plain = comicRender.textLayerStyle(layer);
+  assert.equal(plain.color, '#ff4038');
+  assert.equal(plain.backgroundImage, undefined);
+  assert.equal(plain.fontSize, '20px');
+  const censored = comicRender.textLayerStyle({ ...layer, censor: true });
+  assert.equal(censored.color, 'transparent');
+  assert.equal(censored.WebkitTextStroke, '0');
+  assert.ok(String(censored.backgroundImage).startsWith('url("data:image/svg+xml,'));
+  // 整图导出按预览缩放比放大字号，打码块跟着一起放大。
+  assert.equal(comicRender.textLayerStyle(layer, 2).fontSize, '40px');
+});
+
+check('点赞者名单：去重、去空、兼容旧版的单个字符串', () => {
+  assert.deepEqual(comicRender.likerNames(['甲', '乙', '甲']), ['甲', '乙']);
+  assert.deepEqual(comicRender.likerNames(['', '  ', '丙 ']), ['丙']);
+  // 旧数据把点赞者存成一个字符串（可能用逗号隔着写），一样要认。
+  assert.deepEqual(comicRender.likerNames('甲，乙'), ['甲', '乙']);
+  assert.deepEqual(comicRender.likerNames('甲, 乙、丙'), ['甲', '乙', '丙']);
+  assert.deepEqual(comicRender.likerNames(undefined), []);
 });
 
 console.log(`\nLOGIC: ${pass} passed, ${fail} failed`);

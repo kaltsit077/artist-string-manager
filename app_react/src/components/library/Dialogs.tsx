@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { categoryOptions, cleanWeight, groupLabel, groupFullPath, MERGE_GROUP, sectionLabel } from '../../lib/domain';
+import { cleanWeight, groupFullPath, groupLabel, groupTargets, MERGE_GROUP, sectionLabel } from '../../lib/domain';
 import { useThumb, clearThumb } from '../../lib/thumbs';
 import type { Entry, Groups, Section, Tag } from '../../types';
 import { Modal } from '../ui/Modal';
+import { moveItem, RowDragHandle, useRowDrag } from '../ui/useRowDrag';
 
 // 词条编辑：文本 / 权重 / 中文说明 / 显示名 / 标签 / 链接 + 配图管理。
 export function TagEditor(props: {
@@ -17,6 +18,7 @@ export function TagEditor(props: {
 }) {
   const { open, entry, groups, sections, onClose, onSave, onImportImages, onClearImages } = props;
   const [text, setText] = useState('');
+  const [negative, setNegative] = useState('');
   const [weight, setWeight] = useState('1');
   const [note, setNote] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -27,6 +29,7 @@ export function TagEditor(props: {
   useEffect(() => {
     if (!open || !entry) return;
     setText(entry.tag.text || '');
+    setNegative(entry.tag.negative || '');
     setWeight(String(entry.tag.weight ?? 1));
     setNote(entry.tag.note || '');
     setDisplayName(entry.tag.display_name || '');
@@ -36,10 +39,13 @@ export function TagEditor(props: {
 
   if (!entry) return null;
 
+  // 整串卡（卡片式分组，缺省就是卡片）才有负面：单条词条在正面里用负权重表达抑制，不需要第二个正文段。
+  const isCard = groups[entry.group]?.layout !== 'compact';
+
   const submit = () => {
     const value = text.trim();
     if (!value) return;
-    onSave({
+    const next: Tag = {
       ...entry.tag,
       text: value,
       weight: cleanWeight(weight),
@@ -47,7 +53,11 @@ export function TagEditor(props: {
       display_name: displayName.trim(),
       labels: labels.split(/[,，;；]/).map(x => x.trim()).filter(Boolean),
       link: link.trim()
-    });
+    };
+    // 负面留空就删掉这个键，旧数据里不出现空字符串字段。
+    if (isCard && negative.trim()) next.negative = negative.trim();
+    else delete next.negative;
+    onSave(next);
     onClose();
   };
 
@@ -57,7 +67,7 @@ export function TagEditor(props: {
       title="编辑词条"
       subtitle={groupFullPath(groups, sections, entry.group)}
       onClose={onClose}
-      size="sm"
+      size="md"
       footer={(
         <>
           <button type="button" className="ghost" onClick={onClose}>取消</button>
@@ -67,9 +77,18 @@ export function TagEditor(props: {
     >
       <div className="form-grid">
         <label className="form-row">
-          <span className="form-label">词条</span>
-          <input value={text} onChange={event => setText(event.target.value)} spellCheck={false} />
+          <span className="form-label">{isCard ? '正面提示词' : '词条'}</span>
+          {isCard
+            ? <textarea rows={6} value={text} spellCheck={false} onChange={event => setText(event.target.value)} />
+            : <input value={text} onChange={event => setText(event.target.value)} spellCheck={false} />}
         </label>
+        {isCard && (
+          <label className="form-row">
+            <span className="form-label">负面提示词（留空表示没有）</span>
+            <textarea rows={3} value={negative} spellCheck={false} placeholder="负面单独存一段，应用到生图时填进负向分段"
+              onChange={event => setNegative(event.target.value)} />
+          </label>
+        )}
         <label className="form-row">
           <span className="form-label">权重（-10 ~ 10）</span>
           <input type="number" step="0.1" min="-10" max="10" value={weight} onChange={event => setWeight(event.target.value)} />
@@ -212,6 +231,7 @@ export function SectionsManager(props: {
 }) {
   const { open, sections, groups, onClose, onSave } = props;
   const [draft, setDraft] = useState<Section[]>([]);
+  const rowDrag = useRowDrag((from, to) => setDraft(prev => moveItem(prev, from, to)));
 
   useEffect(() => { if (open) setDraft(sections.map(section => ({ ...section }))); }, [open, sections]);
 
@@ -246,9 +266,10 @@ export function SectionsManager(props: {
         </>
       )}
     >
-      <div className="section-rows">
+      <div className="section-rows" ref={rowDrag.listRef}>
         {draft.map((section, index) => (
-          <div key={section.key} className="section-row">
+          <div key={section.key} {...rowDrag.rowProps(index)}
+            className="section-row">
             <input
               className="section-label"
               value={section.label}
@@ -257,6 +278,7 @@ export function SectionsManager(props: {
               onChange={event => setDraft(prev => prev.map((item, i) => (i === index ? { ...item, label: event.target.value } : item)))}
             />
             <span className="muted section-usage">{usage(section.key)} 个分组</span>
+            <RowDragHandle drag={rowDrag} index={index} label={`拖动第 ${index + 1} 个目录调整顺序`} />
             <button
               type="button" className="icon-button" title="上移" disabled={index === 0}
               onClick={() => setDraft(prev => {
@@ -287,6 +309,7 @@ export function SectionsManager(props: {
 }
 
 // 选择目标分组（移动 / 复制）。父分类与整合串不作为目标，避免词条堆到不可写节点下。
+// 选项来源与 GroupSelect 同一份（domain#groupTargets），只是这里按列表铺开而不是下拉。
 export function TargetPicker(props: {
   open: boolean;
   title: string;
@@ -299,11 +322,11 @@ export function TargetPicker(props: {
   const { open, title, groups, sections, exclude = [], onClose, onPick } = props;
   const [query, setQuery] = useState('');
   useEffect(() => { if (open) setQuery(''); }, [open]);
-  const options = categoryOptions(groups)
+  const options = groupTargets(groups, sections)
     .filter(option => !exclude.includes(option.key))
     .filter(option => !query.trim()
       || option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
-      || groupFullPath(groups, sections, option.key).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+      || option.path.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
 
   return (
     <Modal open={open} title={title} onClose={onClose} size="sm">
@@ -317,7 +340,7 @@ export function TargetPicker(props: {
       <div className="target-list">
         {options.map(option => (
           <button key={option.key} type="button" className="target-row" onClick={() => { onPick(option.key); onClose(); }}>
-            <span>{groupFullPath(groups, sections, option.key)}</span>
+            <span>{option.path}</span>
             <span className="muted">{(groups[option.key]?.tags || []).length}</span>
           </button>
         ))}

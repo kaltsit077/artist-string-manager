@@ -1,33 +1,54 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getApi } from '../../lib/api';
+import { ChevronDown, Plus, X } from 'lucide-react';
+import { getApi, type GenProgressEvent } from '../../lib/api';
+import { notifyHistoryChanged } from '../../lib/history-bus';
+import { deleteHistoryImage } from '../../lib/gen-history';
+import { replaceArtistSpan } from '../../lib/artist-draw';
 import { confirmAction } from '../ui/Confirm';
 import { useLibrary } from '../../store/library';
 import {
-  DEFAULT_SEGMENTS, appendTags, buildPrompt, cleanField, cloneSegments, countSegmentsTags,
-  newPresetId, newSegment, normalizeNegativeSegments, normalizeSegmentPresets, normalizeSegments, splitPromptTags,
+  DEFAULT_SEGMENTS, appendTags, backfillSegments, buildPrompt, cleanField, cloneSegments, countSegmentsTags,
+  fillPresetSegments,
+  newPresetId, newSegment, normalizeNegativeSegments, normalizeSegmentPresets, normalizeSegments, removeSegment, splitPromptTags,
+  sizeKeysFromPixels, numericBackfill,
   type OutputMode, type PromptSegment, type PromptSegmentPreset
 } from '../../lib/format';
-import { categoryOptions, groupLabel, isArtistGroup, normKey } from '../../lib/domain';
+import { groupFullPath, groupTargets, isArtistGroup, normKey } from '../../lib/domain';
 import { LibraryPicker } from '../library/LibraryPicker';
 import { FormDialog } from '../ui/Modal';
-import { registerSelectionLibrary } from '../ui/InputContextMenu';
+import { registerSelectionArtistDraw, registerSelectionLibrary } from '../ui/InputContextMenu';
 import { GenParams, type GenCanvasModule, type GenTab } from './GenParams';
+import { CharacterPromptList, characterPromptInfo, characterPromptTools } from './CharacterPrompts';
 import { GenResult } from './GenResult';
-import { ImagePreview, type LinkTarget } from './ImagePreview';
+import { ImagePreview, type PreviewPick, type GenStage } from './ImagePreview';
+import { ArtistDraw } from './ArtistDraw';
 import { AccountPanel } from './AccountPanel';
 import { ParamDropdown } from './ParamDropdown';
+import { HistoryImagePicker } from '../ui/HistoryImagePicker';
 import { CanvasWorkbench } from '../canvas/CanvasWorkbench';
+import { ArchiveDialog } from '../archive/ArchiveDialog';
 import {
-  buildPreset, clampWorldRect, getModuleMin, normalizeCanvas, type CanvasLayout, type CanvasModuleId
+  addModule, buildPreset, clampWorldRect, getModuleMin, normalizeCanvas, type CanvasLayout, type CanvasModuleId
 } from '../../lib/canvas-layout';
 
 const EMPTY_SEGMENTS = (): PromptSegment[] => DEFAULT_SEGMENTS.map(item => ({ ...item }));
 
+/** 工作台模式暂时停用：文生图只走自由画布，三栏工作台与视图切换都先收起。
+ *  恢复时把这里改回 true（工具栏的「工作台 / 画布」切换会一起回来），不要另写一套三栏。 */
+const BENCH_ENABLED = false;
+
 // 生图页：自由画布 + 常驻操作条（模式切换 / 生成）。
-export function GenView({ prefill, droppedImage }: { prefill: { text: string; at: number } | null; droppedImage?: { path: string; at: number } | null }) {
+// prefill / droppedImage 是一次性投递：按 at 时间戳只消费一次，消费完回调父级清空，
+// 否则任何重新挂载都会把旧提示词再填一遍（历史回填用的 prefill 会把整组分段替换掉）。
+export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
+  prefill: { text: string; at: number; hint?: 'artist' | 'replace'; negative?: string; params?: Record<string, any> } | null;
+  droppedImage?: { path: string; at: number } | null;
+  onPrefillDone?: () => void;
+  onDropDone?: () => void;
+}) {
   const api = getApi();
   const lib = useLibrary();
-  const { groups, toast } = lib;
+  const { groups, sections, toast } = lib;
 
   const [segments, setSegments] = useState<PromptSegment[]>(EMPTY_SEGMENTS);
   // 负面提示词单独一套分段：段数、顺序、增删都与正面无关。
@@ -35,6 +56,10 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
   const [presets, setPresets] = useState<PromptSegmentPreset[]>([]);
   const [mode, setMode] = useState<OutputMode>('lines');
   const [tab, setTab] = useState<GenTab>('text');
+  // 文生图视图：工作台模式暂停用，固定走自由画布；恢复时这里按设置读回即可。
+  const [textView, setTextView] = useState<'bench' | 'canvas'>('canvas');
+  // 角色提示词抽屉：右侧抽拉，挡住的是参数 / 看图侧，左侧提示词栏始终完整可见。
+  const [charOpen, setCharOpen] = useState(false);
   const [options, setOptions] = useState<any>({ models: [], samplers: [], sizes: [] });
   const [settings, setSettings] = useState<any>({ hasKey: false, model: '', groups: [] });
   const [params, setParams] = useState<any>({
@@ -45,27 +70,51 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
     batchCount: 1, batchInterval: 0, fileNamePrefix: '', group: ''
   });
   const [refImage, setRefImage] = useState('');
+  // 参考图的来源线索（文件名）与像素尺寸：固定工作台据此明确「挂的是哪张照片」。
+  const [refMeta, setRefMeta] = useState<{ name: string; width: number; height: number } | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  // 归档弹层：生成页与历史页共用同一个组件；记录 + 图作为一次性目标传进去。
+  const [archiveTarget, setArchiveTarget] = useState<{ record: any; image: { file: string; url: string; abs: string } | null } | null>(null);
   const [metaRead, setMetaRead] = useState<any>(null);
   const [accountOpen, setAccountOpen] = useState(false);
   const [picker, setPicker] = useState<{ open: boolean; segmentId: string | null; negative?: boolean }>({ open: false, segmentId: null });
   // 把某一段整段存进词库：先记下是哪一段，弹层里再选目标分组。
   const [saveSeg, setSaveSeg] = useState<{ id: string; negative?: boolean } | null>(null);
-  // 提示词框里选中一段文字右键入库：只带走选中内容，不改原提示词。
-  const [saveSelection, setSaveSelection] = useState<{ text: string } | null>(null);
+  // 提示词框里选中一段文字右键入库：带上「这一段属于正面还是负面」，存整串时才分得清两段。
+  const [saveSelection, setSaveSelection] = useState<{ text: string; field: 'text' | 'negative' } | null>(null);
   // 下一次生成接在哪一版后面；null = 新开一条作品线。
   const [lineageParent, setLineageParent] = useState<{ id: string; number: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  // 每张落盘的进度与已到的图；runId 用来丢弃上一次生成的残留事件。
+  const [genProgress, setGenProgress] = useState<{
+    runId: string; done: number; total: number; images: Array<{ file: string; url: string; seed: number }>;
+    step?: number; totalSteps?: number
+  } | null>(null);
+  const progressRunId = useRef('');
+  const streamRevealed = useRef('');
+  // 当前正在生成的那一帧（data URL）：逐帧替换，落盘后由 image 事件清掉。
+  const [liveFrame, setLiveFrame] = useState<{ runId: string; dataUrl: string; seed: number; step: number; totalSteps: number; eventType: 'intermediate' | 'final' } | null>(null);
   const [result, setResult] = useState<any>(null);
   const [history, setHistory] = useState<any[]>([]);
   const [genGroups, setGenGroups] = useState<string[]>([]);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [quote, setQuote] = useState<any>(null);
-  // 右侧关联图：点历史素材只挂图，不替换当前预览；点确认回填才写回编辑区。
-  const [linkTarget, setLinkTarget] = useState<LinkTarget | null>(null);
+  // 点图投递：历史页/版本线点图时发到看图窗，非对照切左图、对照切右图；按 at 去重。
+  const [previewPick, setPreviewPick] = useState<PreviewPick | null>(null);
+  // 「加载参数」把看图窗的「当前」指到加载的那张图上：一次性投递，按 at 去重。
+  const [previewFocus, setPreviewFocus] = useState<{ id: string; index: number; at: number } | null>(null);
+  // 提示词框选中文字右键抽卡：记下这次选中的画师串，重复触发时重开模块并刷新输入。
+  const [artistDrawSeed, setArtistDrawSeed] = useState<{ text: string; at: number } | null>(null);
   const [canvasLayout, setCanvasLayout] = useState<CanvasLayout>(() => normalizeCanvas(null, { w: 1100, h: 700 }));
+  // 画布里的词库模块要用到导入弹窗和「去词典查」，与页签版同一个实现。
   const segmentsLoaded = useRef(false);
-  // 已经自动适配过窗口的图片地址：折叠/展开重建 <img> 时不再重复适配。
-  const fittedPreview = useRef('');
+  // 已经消费过的一次性投递时间戳：同一个 prefill / 拖入图片只处理一次，重新挂载也不会重放。
+  const appliedPrefill = useRef(0);
+  const appliedDrop = useRef(0);
+  // 上一次落盘的分段快照：内容没变就不再写文件，避免「读回来 → 立刻写回去」把磁盘当草稿纸。
+  const savedSegments = useRef('');
+  // 设置读回后才算启动完成：prefill 必须等它，否则刚填进去的段会被读回的旧段覆盖。
+  const [booted, setBooted] = useState(false);
   // 用户在设置读回前就点过收藏：读回的旧列表不能再覆盖刚做的这一次操作。
   const favoritesTouched = useRef(false);
   // 工具条上的参数下拉：同一时刻只开一个。
@@ -115,15 +164,19 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
         setNegSegments(normalizeNegativeSegments(st?.negativeSegments, normalizeSegments(st?.promptSegments)));
         setPresets(normalizeSegmentPresets(st?.promptSegmentPresets));
         segmentsLoaded.current = true;
+        // 刚读回来的内容就是磁盘上的内容：记成已保存，防止挂载后立刻触发一次无意义的回写。
+        savedSegments.current = JSON.stringify({
+          promptSegments: normalizeSegments(st?.promptSegments),
+          negativeSegments: normalizeNegativeSegments(st?.negativeSegments, normalizeSegments(st?.promptSegments)),
+          promptSegmentPresets: normalizeSegmentPresets(st?.promptSegmentPresets)
+        });
+        setBooted(true);
+        setBooted(true);
         const bounds = { w: window.innerWidth - 200, h: window.innerHeight - 190 };
         const restored = normalizeCanvas(st?.canvasLayout || { windows: buildPreset('classic', bounds) }, bounds);
         setCanvasLayout(restored);
-        // 读回的布局里已经有图片预览窗口，说明那一次的窗口框已经适配过当前这张图：
-        // 记成「已适配」，折叠 / 展开（含重启后再展开）都不会再把窗口拽回视口中央。
-        if (restored.windows.some(w => w.module === 'preview')) {
-          const shown = (Array.isArray(hist) ? hist : []).find((rec: any) => !rec.trashed && rec.images?.[0]?.url);
-          fittedPreview.current = shown?.images?.[0]?.url || '';
-        }
+        // 工作台模式暂停用：无论设置里存的是什么，都落在画布。
+        setTextView(BENCH_ENABLED && st?.textView !== 'canvas' ? 'bench' : 'canvas');
         setParams((prev: any) => ({
           ...prev, model: st?.model || opts?.models?.[0]?.key || prev.model,
           steps: Number(st?.steps) > 0 ? Number(st.steps) : prev.steps,
@@ -140,8 +193,13 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
   // 分段正文与预设随时可能改动：停手 800ms 再落盘，避免每次按键都写设置文件。
   useEffect(() => {
     if (!api || !segmentsLoaded.current) return;
+    const payload = { promptSegments: segments, negativeSegments: negSegments, promptSegmentPresets: presets };
+    const snapshot = JSON.stringify(payload);
+    // 与磁盘内容一致就不写：读回、切预设这类「没有实际改动」不该产生一次写盘。
+    if (snapshot === savedSegments.current) return;
     const timer = window.setTimeout(() => {
-      void api.genSave({ promptSegments: segments, negativeSegments: negSegments, promptSegmentPresets: presets });
+      savedSegments.current = snapshot;
+      void api.genSave(payload);
     }, 800);
     return () => window.clearTimeout(timer);
   }, [api, segments, negSegments, presets]);
@@ -152,19 +210,86 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
   }, [api, params.charCaptions]);
 
   useEffect(() => {
-    if (!prefill?.text) return;
+    if (!prefill?.text || !booted) return;
+    // 同一个 prefill 只消费一次：不复用旧投递，也不依赖挂载时机（父级消费后会清空）。
+    if (prefill.at === appliedPrefill.current) return;
+    appliedPrefill.current = prefill.at;
+    // 历史图元数据「应用到生图」：整段替换，并把采样参数一起回填（只覆盖解析到的字段）。
+    if (prefill.hint === 'replace') {
+      setSegments([{ id: `seg-hist-${prefill.at}`, name: '历史提示词', text: prefill.text, group: '' }]);
+      if (typeof prefill.negative === 'string') {
+        setNegSegments([{ id: `neg-hist-${prefill.at}`, name: '负面提示词', text: prefill.negative, group: '' }]);
+      }
+      if (prefill.params) {
+        const patch = Object.fromEntries(Object.entries(prefill.params).filter(([, value]) => value !== undefined && value !== null && value !== ''));
+        if (Object.keys(patch).length) setParams((prev: any) => ({ ...prev, ...patch }));
+      }
+      onPrefillDone?.();
+      return;
+    }
     setSegments(prev => {
       const list = prev.length ? prev : EMPTY_SEGMENTS();
-      const at = Math.max(0, list.length - 1);
+      // hint='artist'：优先填进画师段（预设里分组标了「画师串」，名字里带画师的也认），没有才落到最后一段。
+      const artistAt = prefill.hint === 'artist'
+        ? list.findIndex(item => item.group === '画师串' || /画师/i.test(item.name))
+        : -1;
+      const at = artistAt >= 0 ? artistAt : Math.max(0, list.length - 1);
       return list.map((item, index) => index === at ? { ...item, text: appendTags(item.text, [prefill.text]) } : item);
     });
+    // 整串卡带负面时一并落到负向分段：与正面同一条规则——追加到最后一个启用中的段，不覆盖用户已写的负面。
+    if (prefill.hint === 'artist' && String(prefill.negative || '').trim()) {
+      const append = String(prefill.negative || '').trim();
+      setNegSegments(prev => {
+        const list = prev.length ? prev : EMPTY_SEGMENTS();
+        const enabled = list.map((item, index) => (item.enabled === false ? -1 : index)).filter(index => index >= 0);
+        const at = enabled.length ? enabled[enabled.length - 1] : Math.max(0, list.length - 1);
+        return list.map((item, index) => (index === at ? { ...item, text: appendTags(item.text, [append]) } : item));
+      });
+    }
+    onPrefillDone?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefill?.at]);
+  }, [prefill?.at, booted]);
 
   // 回收站用记录上的 trashed 标记：图片还在磁盘上，恢复时整包回写即可。
   const visibleHistory = useMemo(() => history.filter(rec => !rec.trashed), [history]);
   const trashHistory = useMemo(() => history.filter(rec => Boolean(rec.trashed)), [history]);
   const prompt = useMemo(() => buildPrompt(segments, mode), [segments, mode]);
+  const negativePrompt = useMemo(() => buildPrompt(negSegments, mode), [negSegments, mode]);
+  // 流式预览：落盘图拼成临时记录顶到看图窗最前；首批还没落盘时先用当前流帧占位。
+  // 帧画面按 runId 绑定，上一轮残留不会混进来；genRun 正式返回后整条记录换成历史记录。
+  const streamRecord = useMemo(() => {
+    const runId = genProgress?.runId || liveFrame?.runId;
+    if (!runId) return null;
+    const landed = genProgress?.images || [];
+    const images = [...landed];
+    if (liveFrame && liveFrame.runId === runId && !images.some(img => img.seed === liveFrame.seed)) {
+      images.push({ url: liveFrame.dataUrl, file: '', seed: liveFrame.seed });
+    }
+    if (!images.length) return null;
+    return {
+      id: `stream-${runId}`,
+      createdAt: '生成中',
+      model: params.model,
+      prompt,
+      images,
+      files: images.map(img => img.file),
+      params: { seeds: images.map(img => img.seed) }
+    };
+  }, [genProgress, liveFrame, params.model, prompt]);
+  const previewHistory = useMemo(() => streamRecord
+    ? [streamRecord, ...visibleHistory.filter(rec => String(rec.id) !== String(streamRecord.id))]
+    : visibleHistory, [streamRecord, visibleHistory]);
+  // 看图窗进度：首帧未到=准备卡片，流帧到达=采样横条；两者都随生成结束自动消失。
+  // 准备态靠 busy 判（此时还没有任何进度事件）；采样态只看帧/进度状态本身，避免事件早到时被 busy 漏掉。
+  const genStage: GenStage = liveFrame
+    ? { phase: 'sampling', step: liveFrame.step, totalSteps: liveFrame.totalSteps,
+        done: genProgress?.done || 0, total: genProgress?.total || 1 }
+    : genProgress
+      ? { phase: 'sampling', step: genProgress.step || 0, totalSteps: genProgress.totalSteps || 0,
+          done: genProgress.done, total: genProgress.total }
+      : busy
+        ? { phase: 'preparing', step: 0, totalSteps: 0, done: 0, total: 1 }
+        : null;
   const promptTags = useMemo(() => countSegmentsTags(segments), [segments]);
   // 停用中的分段也算在段数里，但要让人一眼看出实际发出去几段。
   const enabledSegCount = segments.filter(item => item.enabled !== false).length;
@@ -176,16 +301,43 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
       stepsSaveTimer.current = window.setTimeout(() => { void saveSettings({ steps: Number(patch.steps) }); }, 600);
     }
   };
-  const copyPrompt = () => lib.copyText(cleanField(prompt), '提示词已复制');
+  const copyPrompt = () => lib.copyText(cleanField(prompt), '正面提示词已复制');
+  const copyNegative = () => lib.copyText(cleanField(negativePrompt), '负面提示词已复制');
+
+  // 角色提示词抽屉：数据仍是 params.charCaptions，增删改都回写同一份，抽屉与入口按钮共用判定。
+  const charItems: any[] = Array.isArray(params.charCaptions) ? params.charCaptions : [];
+  const charInfo = characterPromptInfo(params.model, charItems);
+  const charTools = characterPromptTools(charItems, next => updateParams({ charCaptions: next }));
+  // 抽屉开着时 Esc 收起；弹窗开着时不抢 Esc（与组合抽屉同一套判断）。
+  useEffect(() => {
+    if (!charOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (document.querySelector('.modal-mask')) return;
+      setCharOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [charOpen]);
 
   // 正面与负面各一套分段列表，操作逻辑完全相同，只是各改各的。
   type SegmentSetter = (updater: (prev: PromptSegment[]) => PromptSegment[]) => void;
-  const makeSegmentOps = (setter: SegmentSetter, label: string) => ({
+  const makeSegmentOps = (setter: SegmentSetter, label: string, field: 'text' | 'negative', current: PromptSegment[]) => ({
     change: (id: string, patch: Partial<PromptSegment>) =>
       setter(prev => prev.map(item => item.id === id ? { ...item, ...patch } : item)),
     add: (name?: string, group?: string) =>
       setter(prev => [...prev, newSegment(name || `${label} ${prev.length + 1}`, group || '')]),
-    remove: (id: string) => setter(prev => prev.filter(item => item.id !== id)),
+    // 删除不丢内容：先并进相邻段（首段并入下一段，其余并入上一段），最后一段才真的移除。
+    remove: (id: string) => {
+      const at = current.findIndex(item => item.id === id);
+      if (at < 0) return;
+      const source = current[at];
+      const target = current[at > 0 ? at - 1 : at + 1];
+      setter(prev => removeSegment(prev, id, field));
+      if (current.length <= 1) return;
+      const disabled = target && target.enabled !== false && source.enabled === false;
+      toast(`已并入${at > 0 ? '上一段' : '下一段'}${disabled ? '，该段保持停用' : ''}`);
+    },
     move: (id: string, delta: -1 | 1) => setter(prev => {
       const at = prev.findIndex(item => item.id === id);
       const to = at + delta;
@@ -199,14 +351,14 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
       const at = prev.findIndex(item => item.id === id);
       if (at < 0) return prev;
       const source = prev[at];
-      const value = source.text || '';
+      const value = source[field] || '';
       const cut = Math.min(Math.max(caret, 0), value.length);
       const created = newSegment(`${label} ${prev.length + 1}`, source.group);
-      created.text = value.slice(cut).trimStart();
+      created[field] = value.slice(cut).trimStart();
       // 从停用的段里拆出来的新段也停用，避免拆完突然多出一段被发出去。
       created.enabled = source.enabled;
       const next = [...prev];
-      next[at] = { ...source, text: value.slice(0, cut).trimEnd() };
+      next[at] = { ...source, [field]: value.slice(0, cut).trimEnd() };
       next.splice(at + 1, 0, created);
       return next;
     }),
@@ -220,8 +372,8 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
       setter(prev => prev.map(item => ({ ...item, text: '' })));
     }
   });
-  const textOps = makeSegmentOps(setSegments, '提示词');
-  const negOps = makeSegmentOps(setNegSegments, '负面');
+  const textOps = makeSegmentOps(setSegments, '提示词', 'text', segments);
+  const negOps = makeSegmentOps(setNegSegments, '负面', 'negative', negSegments);
 
   const savePreset = (name: string) => {
     setPresets(prev => [...prev, {
@@ -231,20 +383,17 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
     }]);
     toast(`已保存分段预设「${name}」`);
   };
-  const applyPreset = async (id: string) => {
+  /** 应用分段预设：只换「段数与每段名字」，现有文字按顺序灌进这些格子（多出的并进最后一格），
+   *  不覆盖任何内容，所以也不需要确认框。返回是否真的应用（false = 预设已被删掉）。 */
+  const applyPreset = async (id: string): Promise<boolean> => {
     const preset = presets.find(item => item.id === id);
-    if (!preset) return;
-    const current = buildPrompt(segments, mode);
-    if (current && current !== buildPrompt(preset.segments, mode) && !await confirmAction({
-      title: '应用分段预设',
-      message: `「${preset.name}」会替换当前所有分块与文字，确定继续？`,
-      confirmText: '应用',
-      danger: true
-    })) return;
-    setSegments(cloneSegments(preset.segments));
-    // 老预设没存负面分段，就保持当前负面不动。
-    if (preset.negativeSegments) setNegSegments(cloneSegments(preset.negativeSegments));
-    toast(`已应用分段预设「${preset.name}」`);
+    if (!preset) return false;
+    const names = preset.segments.map((item, index) => String(item.name || '').trim() || `分段 ${index + 1}`);
+    setSegments(fillPresetSegments(preset.segments, segments));
+    // 老预设没存负面分段，就保持当前负面不动；存了就用同一套规则灌进去。
+    if (preset.negativeSegments) setNegSegments(fillPresetSegments(preset.negativeSegments, negSegments));
+    toast(`已应用分段预设「${preset.name}」：${names.length} 段（${names.join('、')}），内容按顺序放入`);
+    return true;
   };
   const deletePreset = (id: string) => {
     const preset = presets.find(item => item.id === id);
@@ -258,6 +407,17 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
   const changeCanvas = (next: CanvasLayout) => {
     setCanvasLayout(next);
     void saveSettings({ canvasLayout: next });
+  };
+  // 文生图视图切换：固定工作台是默认，自由画布作为「画布模式」保留，偏好写进设置。
+  const switchTextView = (next: 'bench' | 'canvas') => {
+    if (textView === next) return;
+    setTextView(next);
+    void saveSettings({ textView: next });
+  };
+
+  // 左半栏的 ×：从画布里移除看图模块；模块坞里还能再点开，和标题栏关闭一致。
+  const closePreview = () => {
+    changeCanvas({ ...canvasLayout, windows: canvasLayout.windows.filter(win => win.module !== 'preview') });
   };
 
   // 出图与点历史图都把画布里的看图窗叫到最前；最小化/折叠时先展开，但不在这里挪位置。
@@ -274,16 +434,33 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
     });
   };
 
-  // 图片预览窗口按原图宽高比缩放并居中到当前视口，保证生成图完整可见，不留裁切。
-  // onceKey（图片地址）用于自动适配去重：折叠/展开、切页签都会重建 <img>，重新 onLoad
-  // 不能把已经放过位置的窗口再拽回视口中央；force 只给「适应图片」这类显式动作。
-  const fitPreview = (width: number, height: number, onceKey?: string, force = false) => {
+  // 右键打开模块：没有窗口就按当前视口新建，有就还原折叠/最小化并置顶。
+  const revealModule = (module: CanvasModuleId) => {
+    const canvasEl = document.querySelector('.cw-canvas') as HTMLElement | null;
+    const bounds = { w: canvasEl?.clientWidth || 900, h: canvasEl?.clientHeight || 600 };
+    const zoom = canvasLayout.zoom || 1;
+    const origin = { x: -canvasLayout.panX / zoom, y: -canvasLayout.panY / zoom };
+    let next = canvasLayout;
+    if (!next.windows.some(win => win.module === module)) next = addModule(next, module, bounds, origin);
+    const target = next.windows.find(win => win.module === module);
+    if (!target) return;
+    const topZ = next.windows.reduce((max, win) => Math.max(max, win.z), 0);
+    changeCanvas({
+      ...next,
+      windows: next.windows.map(win => win.id === target.id
+        ? { ...win, min: false, fold: false,
+            h: win.fold && win.expandedH ? win.expandedH : win.h, z: topZ + 1 }
+        : win)
+    });
+  };
+
+  // 看图窗只在「适应图片」这类显式动作里重排（按原图比例 + 居中到当前视口）。
+  // 换图 / 翻页 / 挂关联图都不再动窗口：用户把窗口摆在哪儿就留在哪儿，否则每点一张历史图
+  // 都会把整窗往视口中央拽一大截。折叠中的窗口仍按新图更新展开高度，展开后刚好显示完整画面。
+  const fitPreview = (width: number, height: number, apply = false) => {
     const target = canvasLayout.windows.find(win => win.module === 'preview');
     if (!target || !width || !height) return;
-    if (onceKey) {
-      if (fittedPreview.current === onceKey && !force) return;
-      fittedPreview.current = onceKey;
-    }
+    if (!apply && !target.fold) return;
     // 用画布的实际可见尺寸，而不是从窗口高度猜：顶栏、工具条和坞的高度会变，
     // 猜出来的高度会让窗口底部（收藏/翻页按钮）掉到视口外。
     const canvasEl = document.querySelector('.cw-canvas') as HTMLElement | null;
@@ -314,7 +491,6 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
       ...canvasLayout,
       windows: canvasLayout.windows.map(win => {
         if (win.id !== target.id) return win;
-        // 折叠中的窗口只更新展开高度：新图不该把折叠条拖到别处，展开后按这个高度显示完整图片。
         return win.fold ? { ...win, expandedH: rect.h, min: false } : { ...win, ...rect, min: false };
       })
     });
@@ -353,27 +529,65 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
   };
   useEffect(() => { if (api) void doQuote(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [api, params, tab, refImage, settings?.subscription]);
 
+  // 逐张进度：每张落盘就更新，先出的图立刻进画布；旧 runId 的事件直接丢掉。
+  useEffect(() => {
+    if (!api) return;
+    return api.onGenProgress((evt: GenProgressEvent) => {
+      if (!evt?.runId) return;
+      if (progressRunId.current && progressRunId.current !== evt.runId) return;
+      progressRunId.current = evt.runId;
+      if (evt.stage === 'frame' && evt.frame) {
+        setLiveFrame({ runId: evt.runId, dataUrl: evt.frame.dataUrl, seed: evt.frame.seed,
+          step: Number(evt.step || 0), totalSteps: Number(evt.totalSteps || 0),
+          eventType: evt.eventType === 'final' ? 'final' : 'intermediate' });
+        setGenProgress(prev => ({ runId: evt.runId, done: evt.done, total: evt.total,
+          images: prev?.images || [], step: Number(evt.step || 0), totalSteps: Number(evt.totalSteps || 0) }));
+        return;
+      }
+      const image = evt.image;
+      if (image) setLiveFrame(prev => (prev && prev.seed === image.seed ? null : prev));
+      setGenProgress(prev => {
+        const images = prev?.images ? [...prev.images] : [];
+        if (image && !images.some(item => item.url === image.url)) images.push(image);
+        return { runId: evt.runId, done: evt.done, total: evt.total, images,
+          step: prev?.step, totalSteps: prev?.totalSteps };
+      });
+    });
+  }, [api]);
+  // 第一张到达时把看图窗叫到最前；同一轮只做一次，免得每张图都把窗口 z 往上顶。
+  useEffect(() => {
+    if (!genProgress?.images?.length) { streamRevealed.current = ''; return; }
+    if (streamRevealed.current === genProgress.runId) return;
+    streamRevealed.current = genProgress.runId;
+    revealPreview();
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [genProgress?.runId, genProgress?.images.length]);
+
+  const buildGenerationPayload = (overrides: Record<string, any> = {}) => ({
+    prompt: '', negative: buildPrompt(negSegments, mode), model: params.model,
+    width: params.width, height: params.height, steps: params.steps, scale: params.scale,
+    sampler: params.sampler, seed: params.seed, count: 1, effort: params.effort,
+    image: refImage || undefined, strength: params.strength, noise: params.noise,
+    fields: segments,
+    batchCount: params.batchCount || 1, batchInterval: params.batchInterval || 0,
+    seedMode: params.seedMode, fileNamePrefix: params.fileNamePrefix, group: params.group,
+    vibeImages: params.vibeImages, preciseReferences: params.preciseReferences,
+    charCaptions: params.charCaptions, variety: params.variety,
+    stylePrompt: params.stylePrompt,
+    parentId: lineageParent?.id || undefined,
+    ...overrides
+  });
+
   const generate = async () => {
     if (!api) return;
     const text = cleanField(prompt);
     if (!text) return toast('提示词还是空的，先在分段里填内容');
     if (!settings?.hasKey) return toast('请先填写并保存 NovelAI API Key');
-    setBusy(true); toast('生成中…');
+    setBusy(true); progressRunId.current = ''; streamRevealed.current = ''; setGenProgress(null); setLiveFrame(null);
+    revealPreview(); // 准备阶段就把看图窗叫到最前，让「正在准备生成」卡片可见
+    toast('生成中…');
     try {
-      const payload = {
-        prompt: text, negative: buildPrompt(negSegments, mode), model: params.model,
-        width: params.width, height: params.height, steps: params.steps, scale: params.scale,
-        sampler: params.sampler, seed: params.seed, count: 1, effort: params.effort,
-        image: refImage || undefined, strength: params.strength, noise: params.noise,
-        fields: segments,
-        batchCount: params.batchCount || 1, batchInterval: params.batchInterval || 0,
-        seedMode: params.seedMode, fileNamePrefix: params.fileNamePrefix, group: params.group,
-        vibeImages: params.vibeImages, preciseReferences: params.preciseReferences,
-        charCaptions: params.charCaptions, variety: params.variety,
-        stylePrompt: params.stylePrompt,
-        parentId: lineageParent?.id || undefined
-      };
-      const res = await api.genRun(payload);
+      const res = await api.genRun(buildGenerationPayload({ prompt: text }));
       if (res?.subscription) setSettings((prev: any) => ({ ...prev, subscription: res.subscription }));
       const first = res?.record || res?.records?.[0] || null;
       setResult(first);
@@ -388,6 +602,7 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
       if (first?.id) setLineageParent({ id: String(first.id), number: Number(first.number) || 1 });
       const hist = await api.genHistory();
       setHistory(Array.isArray(hist) ? hist : []);
+      notifyHistoryChanged();
       // 出图后把结果交回画布里的看图窗（左图），不再另弹大图；窗口自适应由图片 onLoad 接手。
       if (first?.images?.[0]?.url) revealPreview();
       void doQuote();
@@ -396,7 +611,50 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
         batchCount: params.batchCount, batchInterval: params.batchInterval, steps: params.steps });
     } catch (e: any) {
       toast(`生成失败：${e?.message || e}`);
-    } finally { setBusy(false); }
+    } finally { setBusy(false); progressRunId.current = ''; setGenProgress(null); setLiveFrame(null); }
+  };
+
+  // 抽卡候选逐张走主生成接口：参数来自模块内的独立设置，提示词是固定正文 + 这版画师串。
+  const runArtistDrawGeneration = async (args: { prompt: string; seed: number; params: any }) => {
+    if (!api) throw new Error('接口未就绪');
+    progressRunId.current = '';
+    const res = await api.genRun(buildGenerationPayload({
+      prompt: args.prompt, seed: args.seed, seedMode: 'fixed', count: 1,
+      batchCount: 1, batchInterval: 0,
+      model: args.params.model, width: args.params.width, height: args.params.height,
+      steps: args.params.steps, scale: args.params.scale, sampler: args.params.sampler
+    }));
+    setGenProgress(null); setLiveFrame(null); progressRunId.current = '';
+    const record = res?.record || res?.records?.[0] || null;
+    if (!record) throw new Error((res as any)?.message || '没有返回生成结果');
+    const hist = await api.genHistory();
+    if (Array.isArray(hist)) setHistory(hist);
+    notifyHistoryChanged();
+    return record;
+  };
+
+  const applyArtistDraw = (text: string, source: string, base: string) => {
+    const clean = cleanField(text);
+    if (!clean) return;
+    setSegments(prev => {
+      // 优先在「含原画师串那一段」里原位替换：段结构、其它段内容一律不动。
+      const src = cleanField(source);
+      const at = prev.findIndex(item => src && cleanField(item.text || '').includes(src));
+      if (at >= 0) {
+        return prev.map((item, index) => index === at
+          ? { ...item, text: replaceArtistSpan(item.text || '', source, text) }
+          : item);
+      }
+      // 选中文本被改过、找不到锚点：退回画师段；仍没有就新建，但不再默认塞到尾部之外的位置。
+      const art = prev.findIndex(item => item.group === '画师串' || /画师/i.test(item.name));
+      if (art >= 0) {
+        return prev.map((item, index) => index === art
+          ? { ...item, text: replaceArtistSpan(item.text || '', base, text) }
+          : item);
+      }
+      return [...prev, { ...newSegment('画师串', '画师/2D'), text: clean }];
+    });
+    toast('已放回原画师串位置');
   };
 
   const deleteRecord = async (id: any) => {
@@ -408,6 +666,7 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
       if (lineageParent?.id === String(id)) setLineageParent(null);
       const hist = await api.genHistory();
       setHistory(Array.isArray(hist) ? hist : []);
+      notifyHistoryChanged();
       toast('记录及其生成图片已永久删除');
     } catch (e: any) { toast(`删除失败：${e?.message || e}`); }
   };
@@ -418,10 +677,35 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
     try {
       await api.genSaveHistory(next);
       setHistory(next);
+      notifyHistoryChanged();
       if (result?.id === String(id)) setResult(null);
       if (lineageParent?.id === String(id)) setLineageParent(null);
       toast('已移入回收站，可在历史栏恢复');
     } catch (e: any) { toast(`移入回收站失败：${e?.message || e}`); }
+  };
+  /** 删除记录里的一张图：多图时只摘这一张（文件移入回收站目录），只剩一张时等价于「移入回收站」。 */
+  const deleteImage = async (record: any, index: number) => {
+    if (!api) return;
+    const file = record?.images?.[index]?.file || '';
+    const total = Array.isArray(record?.images) ? record.images.length : 0;
+    if (!file || total <= 1) return;
+    if (!await confirmAction({
+      title: '删除这张图片',
+      message: `删除第 ${index + 1} / ${total} 张？这条记录保留其余 ${total - 1} 张，这张的文件移入回收站目录。`,
+      confirmText: '删除图片',
+      danger: true
+    })) return;
+    try {
+      const next = await deleteHistoryImage(history, record.id, file);
+      if (next === history) return;
+      setHistory(next);
+      const updated = next.find((rec: any) => String(rec.id) === String(record.id)) || null;
+      // 预览窗正看着这条记录：跟着换成删完剩下的图片；整条被清空就一并关掉预览。
+      setResult((prev: any) => (prev && String(prev.id) === String(record.id) ? updated : prev));
+      // 看图窗两栏按图标识记位，删掉的图标识失效会自行让该栏回退到首图，无需在这里改游标。
+      if (!updated && lineageParent?.id === String(record.id)) setLineageParent(null);
+      toast(`已删除第 ${index + 1} 张图片，其余 ${total - 1} 张保留`);
+    } catch (e: any) { toast(`删除图片失败：${e?.message || e}`); }
   };
   const restoreRecord = async (id: any) => {
     if (!api) return;
@@ -429,11 +713,38 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
     try {
       await api.genSaveHistory(next);
       setHistory(next);
+      notifyHistoryChanged();
       toast('已从回收站恢复');
     } catch (e: any) { toast(`恢复失败：${e?.message || e}`); }
   };
+  /** 回收站批量恢复：与单条恢复同一份 `trashed` 标记，整批一次写盘。 */
+  const restoreRecords = async (ids: any[]) => {
+    if (!api || !ids.length) return;
+    const set = new Set(ids.map(id => String(id)));
+    const next = history.map(rec => set.has(String(rec.id)) ? { ...rec, trashed: false } : rec);
+    try {
+      await api.genSaveHistory(next);
+      setHistory(next);
+      notifyHistoryChanged();
+      toast(`已恢复 ${set.size} 条记录`);
+    } catch (e: any) { toast(`恢复失败：${e?.message || e}`); }
+  };
+  /** 回收站批量永久删除：主进程一次写盘并删文件，这里只刷新一次历史。 */
+  const deleteRecords = async (ids: any[]) => {
+    if (!api || !ids.length) return;
+    const set = new Set(ids.map(id => String(id)));
+    try {
+      const removed = await api.genDeleteMany(ids);
+      if (result?.id && set.has(String(result.id))) setResult(null);
+      if (lineageParent?.id && set.has(String(lineageParent.id))) setLineageParent(null);
+      const hist = await api.genHistory();
+      setHistory(Array.isArray(hist) ? hist : []);
+      notifyHistoryChanged();
+      toast(`已永久删除 ${Number(removed) || 0} 条记录及其图片`);
+    } catch (e: any) { toast(`删除失败：${e?.message || e}`); }
+  };
 
-  const saveHistory = async (next: any[]) => { setHistory(next); if (api) await api.genSaveHistory(next); };
+  const saveHistory = async (next: any[]) => { setHistory(next); notifyHistoryChanged(); if (api) await api.genSaveHistory(next); };
   const createGroup = (name: string) => {
     const clean = name.trim();
     if (!clean) return toast('先输入分组名');
@@ -470,41 +781,61 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
   const backfill = (rec: any, imageIndex = 0) => {
     // 新记录存分段数组；旧记录存 {artist,quality,scene}，normalizeSegments 会转成分段。
     const restored = normalizeSegments(rec.fields);
-    if (restored.some(item => cleanField(item.text))) setSegments(restored);
-    else if (rec.prompt) {
-      setSegments(restored.map((item, index) =>
-        index === restored.length - 1 ? { ...item, text: String(rec.prompt) } : item));
-    }
-    // 负面词回填到它自己的分段列表，不再塞进正面的 negative 字段。
-    if (rec.negative) {
+    // 只存了整条 prompt 的老记录：把它落到最后一段，其余段保持回填来的结构。
+    const incoming = restored.some(item => cleanField(item.text)) || !rec.prompt
+      ? restored
+      : restored.map((item, index) =>
+        index === restored.length - 1 ? { ...item, text: String(rec.prompt) } : item);
+    // 锁定的分段不动：回填只覆盖没锁的槽位。
+    const lockedCount = segments.filter(item => item.locked).length;
+    setSegments(prev => backfillSegments(prev, incoming));
+    // 负面词：新记录的每段 negative 已由 backfillSegments 带回正面分段，不再用整串覆盖，
+    // 否则会把刚按段回填好的负向词压成一段。只有老记录（分段里没有负向信息）才回退到整串。
+    const hasPerSegmentNegative = Array.isArray(rec.fields)
+      && rec.fields.some((item: any) => item && cleanField(item.negative));
+    if (rec.negative && !hasPerSegmentNegative) {
       setNegSegments(prev => {
         const list = prev.length ? prev : normalizeNegativeSegments(null);
-        const at = list.findIndex(item => !cleanField(item.text));
-        const target = at >= 0 ? at : list.length - 1;
+        const empty = list.findIndex(item => !item.locked && !cleanField(item.text));
+        const free = list.reduce((last, item, index) => (item.locked ? last : index), -1);
+        if (free < 0) return list;
+        const target = empty >= 0 ? empty : free;
         return list.map((item, index) => index === target ? { ...item, text: String(rec.negative) } : item);
       });
     }
     const p = rec.params || {};
     const seed = Array.isArray(p.seeds) ? p.seeds[imageIndex] : p.seed;
-    setParams((prev: any) => ({
-      ...prev, model: rec.model || prev.model,
-      width: Number.isFinite(Number(p.width)) && Number(p.width) > 0 ? Number(p.width) : prev.width,
-      height: Number.isFinite(Number(p.height)) && Number(p.height) > 0 ? Number(p.height) : prev.height,
-      steps: Number(p.steps) || prev.steps,
-      scale: Number(p.scale) || prev.scale, sampler: p.sampler || prev.sampler,
-      seed: seed != null && Number.isFinite(Number(seed)) ? Number(seed) : prev.seed, seedMode: 'fixed',
-      strength: Number(p.strength) || prev.strength, noise: Number(p.noise) || prev.noise,
-      effort: rec.effort === 'medium' ? 'medium' : 'high', group: rec.group || ''
-    }));
-    toast(`已回填第 ${imageIndex + 1} 张图片的提示词、尺寸与种子`);
+    const width = numericBackfill(p.width, NaN) > 0 ? numericBackfill(p.width, NaN) : 0;
+    const height = numericBackfill(p.height, NaN) > 0 ? numericBackfill(p.height, NaN) : 0;
+    setParams((prev: any) => {
+      const w = width || prev.width, h = height || prev.height;
+      return {
+        ...prev, model: rec.model || prev.model,
+        // 角色提示词是生成输入的一部分：记录自带快照就读回，老记录没有就保持当前值不动。
+        ...(Array.isArray(rec.charCaptions) ? { charCaptions: rec.charCaptions } : {}),
+        width: w, height: h,
+        // 分辨率下拉与比例下拉必须跟着像素走，否则界面显示「1MP」实际却是别的尺寸。
+        ...sizeKeysFromPixels(w, h),
+        steps: numericBackfill(p.steps, prev.steps),
+        scale: numericBackfill(p.scale, prev.scale), sampler: p.sampler || prev.sampler,
+        seed: seed != null && Number.isFinite(Number(seed)) ? Number(seed) : prev.seed, seedMode: 'fixed',
+        strength: numericBackfill(p.strength, prev.strength), noise: numericBackfill(p.noise, prev.noise),
+        effort: rec.effort === 'medium' ? 'medium' : 'high', group: rec.group || ''
+      };
+    });
+    toast(`已回填第 ${imageIndex + 1} 张图片的提示词、尺寸与种子${lockedCount ? `；${lockedCount} 段已锁定，内容保持不变` : ''}`);
   };
 
-  // 以某一版为父继续：回填它的输入，并把下一次生成接到它后面。
-  const continueFrom = (rec: any) => {
-    backfill(rec);
+  // 加载某一版参数（含这张图的种子），并把下一次生成接到它后面。
+  // 只有一个入口：历史卡右键 / 版本线按钮都走这里，不再区分「对照回填」与「继续」。
+  const continueFrom = (rec: any, imageIndex = 0) => {
+    backfill(rec, imageIndex);
     const number = Number(rec?.number) || 1;
     setLineageParent({ id: String(rec.id), number });
-    toast(`接着第 ${number} 版继续；生成后会接在这条线上`);
+    // 参数和种子都来自这一张图，看图窗的「当前」也跟着换成它：不然左边写着「当前」的
+    // 还是最近生成的那张，回填完看不出自己刚加载的是哪一版。
+    setPreviewFocus({ id: String(rec.id), index: imageIndex, at: Date.now() });
+    toast(`已加载第 ${number} 版参数；生成后会接在这条线上`);
   };
 
   const useRefImage = async (input: string) => {
@@ -512,6 +843,7 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
     const base64 = await api.imageBase64(input).catch(() => null);
     if (!base64) { toast('读不出这张图片'); return; }
     setRefImage(base64);
+    setRefMeta({ name: input.split(/[\\/]/).pop() || '参考图', width: 0, height: 0 });
     // 参考图只有在图生图模式下才会参与生成：设图时同步切模式，并明确告诉用户。
     setTab('image');
     toast('已设置参考图，已切换到图生图');
@@ -521,7 +853,7 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
     const files = await api.pickImages(false);
     if (files?.[0]) void useRefImage(files[0]);
   };
-  const clearRef = () => { setRefImage(''); toast('已移除参考图'); };
+  const clearRef = () => { setRefImage(''); setRefMeta(null); toast('已移除参考图'); };
   const refFiles = (files: File[]) => {
     if (!api || !files.length) return;
     const path = api.filePath(files[0]);
@@ -536,7 +868,11 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
     } catch (e: any) { toast(`读取失败：${e?.message || e}`); }
   };
   useEffect(() => {
-    if (droppedImage?.path) void readMeta(droppedImage.path);
+    if (!droppedImage?.path || droppedImage.at === appliedDrop.current) return;
+    appliedDrop.current = droppedImage.at;
+    void readMeta(droppedImage.path);
+    // 路径已交给 readMeta，父级那份投递可以撤掉了；同一张图不会再被消费第二次。
+    onDropDone?.();
   }, [droppedImage?.at]);
   const applyMeta = () => {
     if (!metaRead) return;
@@ -561,17 +897,24 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
     toast(`已带入 ${texts.length} 个词条`);
   };
 
-  // 整段存词库：来源是触发时点的那一段（正面或负面），弹层里只负责挑分组和显示名。
+  // 整段存词库：来源是触发时点的那一段（正面或负面），弹层里只负责挑目标分组和显示名。
   const saveSource = saveSeg ? (saveSeg.negative ? negSegments : segments).find(item => item.id === saveSeg.id) || null : null;
-  const saveGroupOptions = categoryOptions(groups);
-  const saveGroupDefault = (() => {
-    const own = saveSource?.group || '';
-    if (own && saveGroupOptions.some(option => option.key === own)) return own;
-    if (lib.current && saveGroupOptions.some(option => option.key === lib.current)) return lib.current;
-    return saveGroupOptions[0]?.key || '';
-  })();
-  const addEntriesToLibrary = async (group: string, entries: Array<{ text: string; weight: number }>, name: string) => {
-    if (!group) return;
+  // 目标分组只有一种选法：可写分组清单（GroupSelect）。目录只做路径前缀，
+  // 不再拆「目标目录 + 目标文件夹」两段下拉——那两段既不是真正的多级路径，也选不到没有下级的分组。
+  const saveTargets = groupTargets(groups, sections);
+  const writableGroup = (key?: string) => Boolean(key) && saveTargets.some(item => item.key === key);
+  const defaultSaveGroup = (own?: string | null) => {
+    const ownKey = String(own || '');
+    if (writableGroup(ownKey)) return ownKey;
+    const currentKey = String(lib.current || '');
+    if (writableGroup(currentKey)) return currentKey;
+    return saveTargets[0]?.key || '';
+  };
+  const saveGroupField = {
+    name: 'group', label: '目标分组', type: 'group' as const, required: true,
+    placeholder: '搜索或选择分组…'
+  };
+  const addEntriesToLibrary = async (group: string, entries: Array<{ text: string; weight: number }>, name: string) => {    if (!group) return;
     let added = 0, skipped = 0;
     await lib.mutate(draft => {
       const target = draft[group];
@@ -584,47 +927,89 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
         added += 1;
       }
     });
-    const where = groupLabel(groups, group);
+    // 提示里用完整路径（目录 / 分组 / 子分组），三级目录也看得出去的是哪一层。
+    const where = groupFullPath(groups, sections, group);
     if (added && skipped) toast(`已存入「${where}」${added} 条，${skipped} 条同名已跳过`);
     else if (added) toast(`已存入「${where}」${added} 条`);
     else toast(`「${where}」已有同名内容，没有重复添加`);
   };
   const saveSegmentToLibrary = async (values: Record<string, string>) => {
     const group = String(values.group || '');
-    if (!saveSource || !group) return;
+    if (!saveSource || !group || !groups[group]) return;
     const text = cleanField(saveSource.text || '');
     if (!text) { toast('这一段还是空的，没有可保存的词条'); return; }
     const name = String(values.name || '').trim();
-    // 画师分组自己会补 artist: 前缀，所以按单条存；其他分组整段存一条，用于一次带回整串。
-    const entries = isArtistGroup(groups, group)
+    // 存入方式显式可选；默认仍按分组自动判断——画师分组会补 artist: 前缀，所以拆条；其他分组整段一条，便于一次带回整串。
+    const way = String(values.way || 'auto');
+    const byTag = way === 'auto' ? isArtistGroup(groups, group) : way === 'split';
+    const entries = byTag
       ? splitPromptTags(text)
       : [{ text: text.replace(/\s*\n+\s*/g, ', '), weight: 1 }];
+    if (!entries.length) { toast('这一段里没有可入库的词条'); return; }
     await addEntriesToLibrary(group, entries, name);
     setSaveSeg(null);
   };
   const openSaveSegment = (id: string, negative = false) => {
-    if (!saveGroupOptions.length) { toast('词库里还没有可写入的分组，先在词库页建一个'); return; }
+    if (!saveTargets.length) { toast('词库里还没有可写入的分组，先在词库页建一个'); return; }
     setSaveSeg({ id, negative });
   };
 
-  // 提示词框右键选中文字：只弹层问目标分组与入库方式，原提示词一个字都不动。
-  const openSaveSelection = useCallback((text: string) => {
+  // 提示词框右键选中文字：不改原提示词；弹层里再决定存成单条还是整串（正面 + 负面 + 画师串）。
+  const openSaveSelection = useCallback((text: string, field: 'text' | 'negative') => {
     const clean = String(text || '').trim();
     if (!clean) { toast('选中的内容是空的'); return; }
-    if (!categoryOptions(groups).length) { toast('词库里还没有可写入的分组，先在词库页建一个'); return; }
-    setSaveSelection({ text: clean });
-  }, [groups, toast]);
+    if (!groupTargets(groups, lib.sections).length) { toast('词库里还没有可写入的分组，先在词库页建一个'); return; }
+    setSaveSelection({ text: clean, field });
+  }, [groups, lib.sections, toast]);
   useEffect(() => {
     registerSelectionLibrary(openSaveSelection);
     return () => registerSelectionLibrary(null);
   }, [openSaveSelection]);
 
+  const openArtistDraw = (text: string) => {
+    const clean = cleanField(text);
+    if (!clean) { toast('选中的内容里没有画师串'); return; }
+    setArtistDrawSeed({ text: clean, at: Date.now() });
+    revealModule('artistDraw');
+    toast('已打开画师串抽卡');
+  };
+  useEffect(() => {
+    registerSelectionArtistDraw(openArtistDraw);
+    return () => registerSelectionArtistDraw(null);
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [canvasLayout]);
+
   const saveSelectionToLibrary = async (values: Record<string, string>) => {
     const group = String(values.group || '');
-    if (!saveSelection || !group) return;
+    if (!saveSelection || !group || !groups[group]) return;
     const name = String(values.name || '').trim();
+    const where = groupFullPath(groups, sections, group);
+
+    // 整串：一条卡 = 正面 + 负面。画师串的绑定只由「归档」与变体面板负责，这里不再写 variants，
+    // 免得出现第二条建关联的路径。
+    if (values.type === 'card') {
+      const positive = cleanField(String(values.positive ?? saveSelection.text));
+      if (!positive) { toast('正面提示词是空的，存不了整串'); return; }
+      const negative = cleanField(String(values.negative || ''));
+      let added = false;
+      await lib.mutate(draft => {
+        const target = draft[group];
+        if (!target) return;
+        const tags = target.tags || (target.tags = []);
+        if (tags.some(tag => normKey(tag.text) === normKey(positive))) return;
+        tags.unshift({
+          text: positive, weight: 1, ...(negative ? { negative } : {}), display_name: name,
+          link: '', folder: '', labels: ['整串'], note: '', uses: 0, favorite: false
+        });
+        added = true;
+      });
+      setSaveSelection(null);
+      toast(added ? `已存为整串到「${where}」` : `「${where}」已有同内容的整串`);
+      return;
+    }
+
     // 单条模式按原样保留选中文字（含 1.3::tag:: 权重写法）；拆分模式走正常入库拆分并保留权重。
-    const entries = values.mode === 'split'
+    const entries = values.type === 'split'
       ? splitPromptTags(saveSelection.text)
       : [{ text: saveSelection.text, weight: 1 }];
     if (!entries.length) { toast('选中的内容里没有可入库的词条'); return; }
@@ -657,13 +1042,14 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
         void api.genSaveHistory(next);
         return next.slice(0, 200);
       });
+      notifyHistoryChanged();
       toast(`已恢复 ${files.length} 张转换图片索引`);
     } catch (e: any) { toast(`恢复失败：${e?.message || e}`); }
   };
-  // 所有点图入口都只挂到看图窗右侧并把它叫到最前；回填仍由差异条确认后触发。
+  // 所有点图入口都投递到看图窗并把它叫到最前：非对照切左图、对照切右图，由看图窗按模式决定。
   const showRecord = (rec: any, index = 0) => {
-    setLinkTarget({ rec, index });
-    revealPreview();
+    setPreviewPick({ id: String(rec.id), index, at: Date.now() });
+    revealModule('preview');
   };
 
   // 每个画布窗口复用同一套业务组件，避免另写一套表单。
@@ -677,51 +1063,187 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
       onSegmentChange={textOps.change} onSegmentAdd={textOps.add}
       onSegmentRemove={textOps.remove} onSegmentMove={textOps.move} onSegmentSplit={textOps.split}
       onSegmentPick={segmentId => setPicker({ open: true, segmentId })} onSegmentClear={textOps.clear}
-      onSegmentSave={segmentId => openSaveSegment(segmentId)}
       negativeSegments={negSegments}
       onNegativeChange={negOps.change} onNegativeAdd={negOps.add}
       onNegativeRemove={negOps.remove} onNegativeMove={negOps.move} onNegativeSplit={negOps.split}
       onNegativePick={segmentId => setPicker({ open: true, segmentId, negative: true })}
-      onNegativeSave={segmentId => openSaveSegment(segmentId, true)}
       onNegativeClear={negOps.clear}
       onSavePreset={savePreset} onApplyPreset={applyPreset} onDeletePreset={deletePreset}
+      dictSuggest={settings?.dictSuggest !== false}
+      onToggleDictSuggest={next => { void saveSettings({ dictSuggest: next }); }}
       settings={settings} onTest={testKey} busy={busy}
       onOpenAccounts={() => { setQuickOpen(null); setAccountOpen(true); }} onAccountChange={accountId => { void switchAccount(accountId); }}
       lastSeed={history[0]?.params?.seed ?? null}
-      refImage={refImage} onPickRef={() => { void pickRef(); }} onClearRef={clearRef} onRefFiles={refFiles}
+      refImage={refImage} onPickRef={() => { void pickRef(); }} onPickHistory={() => setHistoryOpen(true)} onClearRef={clearRef} onRefFiles={refFiles}
       tab={tab} onQuote={() => { void doQuote(); }} onDownloadTags={() => { void downloadTags(); }} quote={quote}
       onSaveStylePresets={list => { void saveSettings({ stylePresets: list }); }}
       onCopyPrompt={copyPrompt}
+      onCopyNegative={copyNegative}
       onlyModule={id} />
   );
   const renderCanvasModule = (id: CanvasModuleId) => {
     if (PARAM_MODULES.has(id)) return paramModule(id as GenCanvasModule);
     if (id === 'preview') {
       return (
-        <ImagePreview result={result} history={visibleHistory} favorites={favorites}
+        <ImagePreview result={streamRecord || result} history={previewHistory} favorites={favorites}
           onToggleFavorite={toggleFavorite} onUseAsReference={file => { void useRefImage(file); }}
           prompt={prompt} onNaturalSize={fitPreview}
-          link={linkTarget} onClearLink={() => setLinkTarget(null)}
-          onConfirmBackfill={backfill} />
+          pick={previewPick} focus={previewFocus}
+          onLoadParams={continueFrom} onClosePreview={closePreview}
+          genStage={genStage}
+          lockedCount={segments.filter(item => item.locked).length}
+          lockedNames={segments.filter(item => item.locked).map(item => item.name)} />
+      );
+    }
+    if (id === 'artistDraw') {
+      return (
+        <ArtistDraw key={artistDrawSeed?.at || 'idle'}
+          initialText={artistDrawSeed?.text || ''} basePrompt={prompt}
+          params={params} options={options} favorites={favorites}
+          onGenerate={runArtistDrawGeneration} onApply={applyArtistDraw}
+          onToggleFavorite={toggleFavorite} onToast={toast} />
       );
     }
     if (id === 'history') {
       return <GenResult result={result} history={visibleHistory} genGroups={genGroups} favorites={favorites}
-        onDelete={deleteRecord} onTrash={trashRecord} trash={trashHistory} onRestore={restoreRecord} onOpenFolder={() => { void api?.genOpenFolder(); }}
-        onShowInFolder={file => { void api?.genShowInFolder(file); }} onBackfill={showRecord}
-        onContinue={continueFrom} lineageParentId={lineageParent?.id || ''}
+        onDelete={deleteRecord} onTrash={trashRecord} trash={trashHistory} onRestore={restoreRecord}
+        onRestoreMany={ids => { void restoreRecords(ids); }} onDeleteMany={ids => { void deleteRecords(ids); }}
+        onOpenFolder={() => { void api?.genOpenFolder(); }}
+        onShowInFolder={file => { void api?.genShowInFolder(file); }}
+        onLoadParams={continueFrom} lineageParentId={lineageParent?.id || ''}
+        onArchive={(rec, image) => setArchiveTarget({ record: rec, image })}
         onMove={moveRecord} onCreateGroup={createGroup} onRenameGroup={renameGroup} onDeleteGroup={deleteGroup}
         onUseAsReference={file => { void useRefImage(file); }} onToggleFavorite={toggleFavorite}
         onExportZip={ids => { void exportZip(ids); }} onConvertIndex={() => { void convertIndex(); }}
-        onShowRecord={showRecord} onCopyImage={file => { void copyImage(file); }} />;
+        onShowRecord={showRecord} onCopyImage={file => { void copyImage(file); }}
+        onDeleteImage={(rec, index) => { void deleteImage(rec, index); }} />;
     }
-    if (id === 'library') {
-      return <div className="canvas-placeholder"><p>切到「词库」页签管理词条。</p>
-        <button type="button" className="mini"
-          onClick={() => setPicker({ open: true, segmentId: segments[0]?.id || null })}>从词库选画师串</button></div>;
-    }
-    return <div className="canvas-placeholder"><p>切到「词典」页签查询标签释义。</p></div>;
+    return null;
   };
+
+  /** 图生图固定工作台：三栏定死，不进画布。左栏把参考图放大并明确标出「已挂载」，
+   *  中栏提示词、右栏看图窗都复用同一套表单与状态。后续可把这三块拆成画布模块。 */
+  const renderImg2imgBench = () => (
+    <div className="gen-stage">
+      <div className="img2img-bench">
+      <section className="bench-ref">
+        <header className="bench-head">
+          <b>参考图</b>
+          <span className={`bench-ref-state${refImage ? ' is-on' : ''}`}>
+            <span className="bench-ref-dot" aria-hidden="true" />
+            {refImage ? '已挂载' : '未挂载'}
+          </span>
+        </header>
+        <div className={`bench-ref-stage${refImage ? ' has-image' : ''}`}
+          onDragOver={e => { e.preventDefault(); e.currentTarget.classList.add('is-drag'); }}
+          onDragLeave={e => e.currentTarget.classList.remove('is-drag')}
+          onDrop={e => { e.preventDefault(); e.currentTarget.classList.remove('is-drag'); refFiles([...e.dataTransfer.files]); }}>
+          {refImage ? (
+            <>
+              <img className="bench-ref-image" src={`data:image/png;base64,${refImage}`} alt="当前参考图"
+                onLoad={e => {
+                  const el = e.currentTarget;
+                  if (!el.naturalWidth || !el.naturalHeight) return;
+                  setRefMeta(prev => prev ? { ...prev, width: el.naturalWidth, height: el.naturalHeight }
+                    : { name: '参考图', width: el.naturalWidth, height: el.naturalHeight });
+                }} />
+              <span className="bench-ref-corner">当前底图</span>
+            </>
+          ) : (
+            <div className="bench-ref-empty">
+              <span className="bench-ref-empty-mark" aria-hidden="true">＋</span>
+              <strong>还没有参考图</strong>
+              <p>拖入图片，或点下方按钮选择。挂上后这里会直接显示这张照片。</p>
+            </div>
+          )}
+        </div>
+        <div className="bench-ref-meta">
+          {refImage && refMeta ? (
+            <>
+              <span className="bench-ref-name" title={refMeta.name}>{refMeta.name}</span>
+              <span className="bench-ref-size">{refMeta.width && refMeta.height ? `${refMeta.width} × ${refMeta.height}` : '读取尺寸中…'}</span>
+            </>
+          ) : <span className="muted">图生图会以这张图为底图重绘</span>}
+        </div>
+        <div className="bench-ref-actions">
+          <button type="button" className="ghost small" onClick={() => { void pickRef(); }}>{refImage ? '换一张' : '选择图片'}</button>
+          <button type="button" className="ghost small" onClick={() => setHistoryOpen(true)}>从历史选</button>
+          {refImage && <button type="button" className="ghost small danger" onClick={clearRef}>移除</button>}
+        </div>
+        <div className="bench-ref-params">{paramModule('img2img')}</div>
+      </section>
+
+      <section className="bench-prompts">
+        <header className="bench-head"><b>提示词</b><span className="grow" />{charToggle}</header>
+        <div className="bench-prompts-body">{paramModule('prompts')}</div>
+      </section>
+
+      <section className="bench-preview">
+        <header className="bench-head"><b>生成预览</b></header>
+        <div className="bench-preview-body">
+          <ImagePreview result={streamRecord || result} history={previewHistory} favorites={favorites}
+            onToggleFavorite={toggleFavorite} onUseAsReference={file => { void useRefImage(file); }}
+            prompt={prompt} onNaturalSize={fitPreview}
+            pick={previewPick} focus={previewFocus}
+            onLoadParams={continueFrom} onClosePreview={closePreview}
+            genStage={genStage}
+            lockedCount={segments.filter(item => item.locked).length}
+            lockedNames={segments.filter(item => item.locked).map(item => item.name)} />
+        </div>
+      </section>
+        {charPanel}
+      </div>
+    </div>
+  );
+
+  /** 文生图固定工作台：三栏定死——提示词 / 生成参数 / 看图窗。自由画布保留为「画布模式」，
+   *  两处共用同一套表单与状态，后续要用画布时切过去即可，不丢任何编辑内容。 */
+  const renderTextBench = () => (
+    <div className="gen-stage">
+    <div className="text-bench">
+      <section className="bench-prompts">
+        <header className="bench-head"><b>提示词</b><span className="grow" />{charToggle}</header>
+        <div className="bench-prompts-body">{paramModule('prompts')}</div>
+      </section>
+
+      <section className="bench-params">
+        <header className="bench-head"><b>生成参数</b></header>
+        <div className="bench-params-body">
+          <div className="bench-param-group">
+            <h4>模型与采样</h4>
+            {paramModule('model')}
+            {paramModule('advanced')}
+          </div>
+          <div className="bench-param-group">
+            <h4>分辨率与种子</h4>
+            {paramModule('resolution')}
+            {paramModule('seed')}
+          </div>
+          <div className="bench-param-group">
+            <h4>批量与风格</h4>
+            {paramModule('batch')}
+            {paramModule('style')}
+          </div>
+        </div>
+      </section>
+
+      <section className="bench-preview">
+        <header className="bench-head"><b>生成预览</b></header>
+        <div className="bench-preview-body">
+          <ImagePreview result={streamRecord || result} history={previewHistory} favorites={favorites}
+            onToggleFavorite={toggleFavorite} onUseAsReference={file => { void useRefImage(file); }}
+            prompt={prompt} onNaturalSize={fitPreview}
+            pick={previewPick} focus={previewFocus}
+            onLoadParams={continueFrom} onClosePreview={closePreview}
+            genStage={genStage}
+            lockedCount={segments.filter(item => item.locked).length}
+            lockedNames={segments.filter(item => item.locked).map(item => item.name)} />
+        </div>
+      </section>
+      {charPanel}
+    </div>
+    </div>
+  );
 
   // 工具条下拉的当前值：模型去掉括号里的版本备注，档位单独跟一个中/高，免得触发器被撑长。
   const modelLabel = (() => {
@@ -734,6 +1256,48 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
     ? `${String(activeAccount.name || activeAccount.tail || '账户')}${activeAccount.kind === 'relay' ? ' · 中转' : ''}`
     : (settings?.hasKey ? '选择账户' : '未配置');
 
+  // 角色提示词入口：一个小三角放进提示词窗口的标题栏（图生图工作台放进栏头），
+  // 提示词滚动到任何位置都能叫出右侧抽屉，不必先滚回最上面。
+  const charToggle = (
+    <button type="button" className={`char-trigger${charOpen ? ' is-open' : ''}`}
+      aria-expanded={charOpen} aria-label="角色提示词抽屉"
+      title={charInfo.supported
+        ? `NAI 角色提示词：已启用 ${charInfo.enabled}/${charInfo.limit}（右侧抽屉）`
+        : 'NAI 角色提示词（仅 V4 / V4.5 / V5）'}
+      onClick={() => setCharOpen(open => !open)}>
+      <ChevronDown size={14} aria-hidden="true" />
+      {charInfo.over && <span className="char-trigger-dot" aria-hidden="true" />}
+    </button>
+  );
+
+  // 角色提示词抽屉：从右侧抽出来，不蒙层、不锁滚动。放在画布外壳内缘——
+  // 与画布区同高，抽屉自己滚（一行一个角色），画布里的提示词窗口也自己滚，互不影响。
+  const charPanel = (
+    <aside className={`char-drawer${charOpen ? ' is-open' : ''}`} aria-hidden={!charOpen}
+      aria-label="NAI 角色提示词">
+      <header className="drawer-head">
+        <strong>NAI 角色提示词</strong>
+        <span className="drawer-count">{charInfo.enabled}</span>
+        <span className="grow" />
+        <button type="button" className="icon-button" title="收起（Esc）" aria-label="收起角色提示词抽屉"
+          onClick={() => setCharOpen(false)}><X size={14} /></button>
+      </header>
+      <p className={`char-drawer-hint${!charInfo.supported || charInfo.over ? ' is-warning' : ''}`}>
+        {!charInfo.supported
+          ? '角色提示词仅支持 V4、V4.5 和 V5 模型。'
+          : `当前模型最多支持 ${charInfo.limit} 个启用角色；已填写 ${charInfo.enabled} 个${charInfo.over ? '，超出的不会生效' : ''}。`}
+      </p>
+      <div className="drawer-tools">
+        <span className="muted small-text">{charItems.length} 个角色</span>
+        <span className="grow" />
+        <button type="button" className="mini" onClick={charTools.add}><Plus size={13} aria-hidden="true" />创建角色</button>
+      </div>
+      <div className="char-drawer-body">
+        <CharacterPromptList items={charItems} onPatch={charTools.patch} onRemove={charTools.remove} />
+      </div>
+    </aside>
+  );
+
   return (
     <div className="gen-view">
       <div className="gen-bar">
@@ -742,6 +1306,17 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
           <button type="button" className={tab === 'image' ? 'is-active' : ''} onClick={() => setTab('image')}>图生图</button>
           <button type="button" className={tab === 'enhance' ? 'is-active' : ''} onClick={() => setTab('enhance')}>增强</button>
         </div>
+        {tab === 'text' && BENCH_ENABLED && (
+          <>
+            <span className="gen-bar-sep" />
+            <div className="mode-toggle view-toggle" role="group" aria-label="文生图视图">
+              <button type="button" className={textView === 'bench' ? 'is-active' : ''}
+                title="固定三栏：提示词 / 生成参数 / 看图窗" onClick={() => switchTextView('bench')}>工作台</button>
+              <button type="button" className={textView === 'canvas' ? 'is-active' : ''}
+                title="自由画布：窗口可拖动摆放" onClick={() => switchTextView('canvas')}>画布</button>
+            </div>
+          </>
+        )}
         <span className="gen-bar-sep" />
         <div className="mode-toggle prompt-mode" role="group" aria-label="输出模式">
           <button type="button" className={mode === 'lines' ? 'is-active' : ''} onClick={() => setMode('lines')}>分段</button>
@@ -783,11 +1358,23 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
         <span className="muted small-text">{enabledSegCount === segments.length ? `${segments.length} 段` : `${enabledSegCount}/${segments.length} 段`} · {promptTags} 词条</span>
         {quote && <span className="gen-cost-indicator" title="本次预估扣费与订阅余额；实际扣费以 NovelAI 为准">
           约 {quote.amount} Anlas{quote.balance != null ? ` · 余额 ${Number(quote.balance).toLocaleString('zh-CN')}` : ''}
+          {quote.free
+            ? <span className="cost-remaining"> · 订阅条件内免费</span>
+            : quote.remainingCount != null && <span className="cost-remaining"> · 还够约 {quote.remainingCount} 张</span>}
+        </span>}
+        {genProgress && <span className="gen-progress" role="status" aria-live="polite">
+          生成中 {genProgress.totalSteps && genProgress.step != null
+            ? `第 ${genProgress.done + 1}/${Math.max(genProgress.total, genProgress.done + 1)} 张 · ${genProgress.step + 1}/${genProgress.totalSteps} 步`
+            : `${genProgress.done}/${Math.max(genProgress.total, genProgress.done)} 张`}
         </span>}
         <button type="button" className="primary" onClick={generate} disabled={busy}>{busy ? '处理中…' : '生成'}</button>
       </div>
 
-      <CanvasWorkbench layout={canvasLayout} onLayoutChange={changeCanvas} renderModule={renderCanvasModule} />
+      {tab === 'image' ? renderImg2imgBench()
+        : tab === 'text' && BENCH_ENABLED && textView === 'bench' ? renderTextBench()
+        : <CanvasWorkbench layout={canvasLayout} onLayoutChange={changeCanvas} renderModule={renderCanvasModule}
+            titleActions={id => (id === 'prompts' ? charToggle : null)} rightPanel={charPanel}
+            onOpenQuickLibrary={() => { void api?.openQuickPalette(); }} />}
 
       {metaRead && (
         <div className="strip-mask" onClick={() => setMetaRead(null)}>
@@ -813,35 +1400,63 @@ export function GenView({ prefill, droppedImage }: { prefill: { text: string; at
 
       <LibraryPicker open={picker.open} groups={groups} sections={lib.sections}
         defaultGroup={(picker.negative ? negSegments : segments).find(item => item.id === picker.segmentId)?.group || ''}
-        onClose={() => setPicker({ open: false, segmentId: null })} onConfirm={confirmTags} />
+        onClose={() => setPicker({ open: false, segmentId: null })} onConfirm={confirmTags}
+        onSaveSegment={() => {
+          const { segmentId, negative } = picker;
+          setPicker({ open: false, segmentId: null });
+          if (segmentId) openSaveSegment(segmentId, Boolean(negative));
+        }} />
+
+      <HistoryImagePicker open={historyOpen} onClose={() => setHistoryOpen(false)}
+        title="从历史生成选择参考图"
+        onPick={img => useRefImage(img.abs || img.file)} />
 
       <FormDialog open={Boolean(saveSeg)} title="存入词库" submitLabel="存入"
-        hint="画师分组会按词条拆开保存（分组自己补 artist: 前缀）；其他分组整段存成一条，之后可一次带回整串。同名重复自动跳过。"
-        fields={[
-          { name: 'group', label: '目标分组', type: 'select', required: true, options: saveGroupOptions },
-          { name: 'name', label: '名称（可留空）', placeholder: '只作显示名，方便以后检索' }
-        ]}
-        initial={{ group: saveGroupDefault, name: saveSource?.name || '' }}
-        onCancel={() => setSaveSeg(null)}
-        onSubmit={values => { void saveSegmentToLibrary(values); }} />
-
-      <FormDialog open={Boolean(saveSelection)} title="将选中内容添加到词库" submitLabel="添加"
-        hint="原提示词不变。单条会完整保留选中的文字（含权重写法）；拆分则按逗号逐条入库，权重跟对应词条一起保留。"
-        fields={[
-          { name: 'group', label: '目标分组', type: 'select', required: true, options: saveGroupOptions },
-          { name: 'mode', label: '入库方式', type: 'select', required: true, options: [
-            { key: 'one', label: '作为一条词库内容' },
-            { key: 'split', label: '按逗号拆成多条' }
+        hint="默认按目标分组决定：画师分组按词条拆开保存（分组自己补 artist: 前缀），其他分组整段存成一条，之后可一次带回整串。也可以在「存入方式」里改。同名重复自动跳过。"
+        fields={[saveGroupField,
+          { name: 'way', label: '存入方式', type: 'select', required: true, options: [
+            { key: 'auto', label: '按分组自动' },
+            { key: 'one', label: '整段存成一条' },
+            { key: 'split', label: '按词条拆开' }
           ] },
           { name: 'name', label: '名称（可留空）', placeholder: '只作显示名，方便以后检索' }
         ]}
+        initial={{ group: defaultSaveGroup(saveSource?.group), way: 'auto', name: saveSource?.name || '' }}
+        onCancel={() => setSaveSeg(null)}
+        onSubmit={values => { void saveSegmentToLibrary(values); }} />
+
+      <FormDialog open={Boolean(saveSelection)} title="将选中内容添加到词库" submitLabel="添加" size="md"
+        hint="原提示词不变。单条会完整保留选中的文字（含权重写法）；整串把正面、负面各存一段。画师串关联与生成图归档走「结果 → 归档」一次完成。"
+        fields={[saveGroupField,
+          { name: 'type', label: '保存为', type: 'select', required: true, options: [
+            { key: 'one', label: '单条（只存选中内容）' },
+            { key: 'split', label: '按逗号拆成多条' },
+            { key: 'card', label: '整串（正面 + 负面）' }
+          ] },
+          // 整串的两段正文：选中哪一段就预填哪一段，另一段带当前提示词里拼好的内容，都可改。
+          { name: 'positive', label: '正面提示词', type: 'textarea', rows: 6, when: (values: Record<string, string>) => values.type === 'card' },
+          { name: 'negative', label: '负面提示词（留空表示没有）', type: 'textarea', rows: 4, when: (values: Record<string, string>) => values.type === 'card' },
+          { name: 'name', label: '名称（可留空）', placeholder: '只作显示名，方便以后检索' }
+        ]}
         initial={{
-          group: lib.current && saveGroupOptions.some(option => option.key === lib.current) ? lib.current : (saveGroupOptions[0]?.key || ''),
-          mode: 'one',
+          group: defaultSaveGroup(),
+          type: 'one',
+          positive: saveSelection ? (saveSelection.field === 'text' ? saveSelection.text : prompt) : '',
+          negative: saveSelection ? (saveSelection.field === 'negative' ? saveSelection.text : negativePrompt) : '',
+          artist: '',
           name: ''
         }}
         onCancel={() => setSaveSelection(null)}
         onSubmit={values => { void saveSelectionToLibrary(values); }} />
+
+      <ArchiveDialog
+        open={Boolean(archiveTarget)} record={archiveTarget?.record || null} image={archiveTarget?.image || null}
+        onClose={() => setArchiveTarget(null)}
+        onArchived={() => {
+          if (!api) return;
+          void api.genHistory().then(list => setHistory(Array.isArray(list) ? list : [])).catch(() => {});
+        }}
+      />
     </div>
   );
 }

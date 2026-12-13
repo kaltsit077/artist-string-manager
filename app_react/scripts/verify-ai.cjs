@@ -1,0 +1,636 @@
+#!/usr/bin/env node
+// AI 模块（阶段 1）的确定性单测：存储、密钥信封、URL/错误归类、JSON 请求。
+// 不启动 Electron、不联网、不碰真实 data/：临时目录用完即删。
+// 装载方式沿用 verify-quick.cjs 的「transpile 后在内存里执行」，额外支持相对导入（ai 模块之间互相引用）。
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const ts = require('typescript');
+
+const root = path.join(__dirname, '..');
+
+function createLoader() {
+  const cache = new Map();
+  function resolveSpec(fromDir, spec) {
+    if (!spec.startsWith('.')) return null;
+    const abs = path.resolve(fromDir, spec);
+    const candidates = [abs, `${abs}.ts`, path.join(abs, 'index.ts'), `${abs}.js`];
+    return candidates.find(candidate => fs.existsSync(candidate) && fs.statSync(candidate).isFile()) || null;
+  }
+  function load(filePath) {
+    if (cache.has(filePath)) return cache.get(filePath).exports;
+    const source = fs.readFileSync(filePath, 'utf8');
+    const js = ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+    }).outputText;
+    const mod = { exports: {} };
+    cache.set(filePath, mod);
+    const localRequire = (spec) => {
+      const target = resolveSpec(path.dirname(filePath), spec);
+      return target ? load(target) : require(spec);
+    };
+    new Function('exports', 'require', 'module', '__filename', '__dirname', js)(
+      mod.exports, localRequire, mod, filePath, path.dirname(filePath)
+    );
+    return mod.exports;
+  }
+  return (spec) => load(path.resolve(root, spec));
+}
+
+const loadModule = createLoader();
+const store = loadModule('electron/lib/ai/store.ts');
+const secrets = loadModule('electron/lib/ai/secrets.ts');
+const providers = loadModule('electron/lib/ai/providers.ts');
+const http = loadModule('electron/lib/ai/http.ts');
+const sse = loadModule('electron/lib/ai/sse.ts');
+const turn = loadModule('electron/lib/ai/turn.ts');
+const tokens = loadModule('electron/lib/ai/tokens.ts');
+const sessions = loadModule('electron/lib/ai/sessions.ts');
+const context = loadModule('electron/lib/ai/context.ts');
+
+let pass = 0;
+let fail = 0;
+const check = (name, fn) => {
+  try { fn(); pass++; console.log(`  PASS ${name}`); }
+  catch (error) { fail++; console.log(`  FAIL ${name}\n    ${String(error && error.message).split('\n')[0]}`); }
+};
+const checkAsync = async (name, fn) => {
+  try { await fn(); pass++; console.log(`  PASS ${name}`); }
+  catch (error) { fail++; console.log(`  FAIL ${name}\n    ${String(error && error.message).split('\n')[0]}`); }
+};
+
+// ---------- S1.1 存储底座 ----------
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'artist-ai-'));
+
+check('空目录读 providers.json 得到版本化兜底结构', () => {
+  const s = store.createAiStore(tmpRoot);
+  const result = s.readVersioned('providers.json', store.AI_DATA_VERSION, store.emptyProviders);
+  assert.equal(result.corrupt, false);
+  assert.equal(result.data.version, 1);
+  assert.deepEqual(result.data.providers, []);
+  assert.deepEqual(result.data.routes, { chat: '' });
+});
+
+check('写入是原子的：磁盘上有文件，且不残留 .tmp', () => {
+  const s = store.createAiStore(tmpRoot);
+  s.write('providers.json', { ...store.emptyProviders(), providers: [{ id: 'p1' }] });
+  const target = s.file('providers.json');
+  assert.ok(fs.existsSync(target));
+  const leftovers = fs.readdirSync(s.dir).filter(name => name.endsWith('.tmp'));
+  assert.deepEqual(leftovers, []);
+  assert.equal(s.read('providers.json', null).data.providers[0].id, 'p1');
+});
+
+check('写前备份按天只留一份', () => {
+  const s = store.createAiStore(tmpRoot);
+  s.write('providers.json', { ...store.emptyProviders(), providers: [] });
+  s.write('providers.json', { ...store.emptyProviders(), providers: [] });
+  const backups = fs.readdirSync(path.join(tmpRoot, '.backups', 'ai'))
+    .filter(name => name.startsWith('providers.json.before-save-'));
+  assert.equal(backups.length, 1);
+});
+
+check('损坏文件不覆盖：原文件保留、另存 .corrupt 备份、读到兜底结构', () => {
+  const s = store.createAiStore(tmpRoot);
+  fs.writeFileSync(s.file('broken.json'), '{ not json', 'utf8');
+  const result = s.read('broken.json', { version: 1, ok: false });
+  assert.equal(result.corrupt, true);
+  assert.equal(result.data.ok, false);
+  assert.equal(fs.readFileSync(s.file('broken.json'), 'utf8'), '{ not json');
+  const backups = fs.readdirSync(path.join(tmpRoot, '.backups', 'ai'))
+    .filter(name => name.startsWith('broken.json.corrupt-'));
+  assert.equal(backups.length, 1);
+  assert.ok(result.message.includes('broken.json'));
+});
+
+check('数据版本不一致：不静默迁移，备份原文件并返回兜底', () => {
+  const s = store.createAiStore(tmpRoot);
+  fs.writeFileSync(s.file('old.json'), JSON.stringify({ version: 99, providers: [{ id: 'ghost' }] }), 'utf8');
+  const result = s.readVersioned('old.json', 1, () => ({ version: 1, providers: [] }));
+  assert.deepEqual(result.data.providers, []);
+  assert.ok(result.message.includes('99'));
+  assert.ok(fs.readdirSync(path.join(tmpRoot, '.backups', 'ai')).some(name => name.startsWith('old.json.corrupt-')));
+});
+
+check('子目录列表只认 .json 且不带扩展名', () => {
+  const s = store.createAiStore(tmpRoot);
+  const dir = s.subdir('sessions');
+  fs.writeFileSync(path.join(dir, 'a.json'), '{}');
+  fs.writeFileSync(path.join(dir, 'b.tmp'), 'x');
+  fs.writeFileSync(path.join(dir, '.hidden.json'), '{}');
+  assert.deepEqual(s.list('sessions'), ['a']);
+});
+
+// ---------- S1.2 密钥信封 ----------
+const fakeStorage = (() => {
+  const box = {
+    data: new Map(),
+    seq: 0,
+    isEncryptionAvailable: () => true,
+    encryptString(text) {
+      box.seq += 1;
+      const cipher = `enc:${box.seq}`;
+      box.data.set(cipher, text);
+      return Buffer.from(cipher, 'utf8');
+    },
+    decryptString(buffer) {
+      const cipher = buffer.toString('utf8');
+      if (!box.data.has(cipher)) throw new Error('bad cipher');
+      return box.data.get(cipher);
+    }
+  };
+  return box;
+})();
+
+check('密钥不可用时加密抛错且不返回明文', () => {
+  const box = secrets.createSecretBox(null);
+  assert.equal(box.available(), false);
+  assert.throws(() => box.encrypt('sk-secret'), (error) => error.message === secrets.SAFE_STORAGE_UNAVAILABLE);
+  assert.equal(box.decrypt('anything'), '');
+});
+
+check('密钥信封可往返，且密文不含明文', () => {
+  const box = secrets.createSecretBox(fakeStorage);
+  const cipher = box.encrypt('sk-abcdefgh-1234');
+  assert.ok(cipher.length > 0);
+  assert.ok(!cipher.includes('sk-abcdefgh'));
+  assert.equal(box.decrypt(cipher), 'sk-abcdefgh-1234');
+  assert.equal(box.decrypt('not-a-cipher'), '');
+});
+
+check('尾号与掩码只暴露 4 位', () => {
+  assert.equal(secrets.keyTail('sk-abcdefgh-1234'), '1234');
+  assert.equal(secrets.keyTail('ab'), 'ab');
+  assert.equal(secrets.keyTail(''), '');
+  assert.equal(secrets.maskKey('sk-abcdefgh-1234'), '••••1234');
+  assert.equal(secrets.maskKey(''), '');
+});
+
+// ---------- S1.3 URL 与错误归类 ----------
+check('Base URL 归一化：补协议、去尾斜杠、保留路径前缀', () => {
+  assert.equal(providers.normalizeBaseUrl('api.openai.com/v1/'), 'https://api.openai.com/v1');
+  assert.equal(providers.normalizeBaseUrl('  http://127.0.0.1:1234/v1  '), 'http://127.0.0.1:1234/v1');
+  assert.equal(providers.normalizeBaseUrl(''), '');
+});
+
+check('接口地址不重复 /v1/v1', () => {
+  assert.equal(providers.apiUrl('https://api.openai.com/v1', 'models'), 'https://api.openai.com/v1/models');
+  assert.equal(providers.apiUrl('https://api.deepseek.com', 'models'), 'https://api.deepseek.com/models');
+  assert.equal(providers.apiUrl('https://gw.example.com/v1', '/v1/chat/completions'), 'https://gw.example.com/v1/chat/completions');
+  assert.equal(providers.apiUrl('https://gw.example.com/v1/models', 'models'), 'https://gw.example.com/v1/models');
+});
+
+check('错误按 code 归类，不靠文案', () => {
+  const cases = [
+    [{ status: 401 }, 'auth'],
+    [{ status: 403 }, 'auth'],
+    [{ status: 404 }, 'not_found'],
+    [{ status: 400 }, 'bad_request'],
+    [{ status: 429 }, 'rate_limit'],
+    [{ status: 503 }, 'provider'],
+    [{ code: 'ENOTFOUND' }, 'network'],
+    [{ code: 'CERT_HAS_EXPIRED' }, 'network'],
+    [{ errorName: 'AbortError' }, 'cancelled'],
+    [{ message: 'boom' }, 'unknown']
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(providers.classifyFailure(input).code, expected, JSON.stringify(input));
+  }
+});
+
+check('错误文案里抹掉密钥与 sk- 前缀', () => {
+  const secret = 'sk-live-ABCDEFGH12345678';
+  const result = providers.classifyFailure({
+    status: 401,
+    body: JSON.stringify({ error: { message: `Incorrect API key provided: ${secret}` } }),
+    secret
+  });
+  assert.ok(!result.message.includes(secret));
+  assert.ok(result.message.includes('401'));
+  assert.equal(providers.scrubSecrets('Bearer abcdefghijklmnop'), 'Bearer ***');
+});
+
+check('模型清单解析兼容三种形状并去重', () => {
+  assert.deepEqual(providers.parseModelIds({ data: [{ id: 'a' }, { id: 'b' }, { id: 'a' }] }), ['a', 'b']);
+  assert.deepEqual(providers.parseModelIds({ models: [{ name: 'models/gemini-x' }] }), ['gemini-x']);
+  assert.deepEqual(providers.parseModelIds(['x', 'y']), ['x', 'y']);
+  assert.deepEqual(providers.parseModelIds({ nope: true }), []);
+});
+
+check('服务商归一化：缺 Base URL / 未实现协议都要拒绝', () => {
+  const missing = providers.normalizeProvider({ name: 'x' });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.code, 'invalid_input');
+
+  const anthropic = providers.normalizeProvider({ name: 'x', baseUrl: 'https://api.anthropic.com', protocol: 'anthropic-messages' });
+  assert.equal(anthropic.ok, false);
+
+  const ok = providers.normalizeProvider({ name: '  ', baseUrl: 'api.deepseek.com', protocol: 'nope' });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.provider.protocol, 'openai-compatible');
+  assert.equal(ok.provider.name, '服务商 1');
+  assert.equal(ok.provider.baseUrl, 'https://api.deepseek.com');
+});
+
+check('改名字不会丢密文：同 id 沿用上一版 keyCipher 与 lastTest', () => {
+  const previous = {
+    id: 'pv-1', name: '旧名字', protocol: 'openai-compatible', baseUrl: 'https://a.com',
+    keyCipher: 'enc:9', enabled: true, lastTest: { at: 'x', ok: true, code: 'ok', message: '之前成功过' }
+  };
+  const result = providers.normalizeProvider(
+    { id: 'pv-1', name: '新名字', baseUrl: 'https://a.com' },
+    { previous, existingIds: ['pv-1'] }
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.provider.keyCipher, 'enc:9');
+  assert.equal(result.provider.lastTest.message, '之前成功过');
+});
+
+check('渲染层视图不含密文字段', () => {
+  const view = providers.toProviderView({
+    id: 'pv-2', name: 'n', protocol: 'openai-compatible', baseUrl: 'https://a.com',
+    keyCipher: 'enc:1', enabled: true, lastTest: null
+  }, 'sk-tail-9999');
+  assert.equal('keyCipher' in view, false);
+  assert.equal(view.hasKey, true);
+  assert.equal(view.keyTail, '9999');
+});
+
+// ---------- S1.4 模型与路由 ----------
+check('模型归一化：provider 必须存在、Model ID 必填', () => {
+  const noProvider = providers.normalizeModel({ modelId: 'm' }, { providerIds: [] });
+  assert.equal(noProvider.ok, false);
+  assert.equal(noProvider.code, 'invalid_input');
+
+  const noModelId = providers.normalizeModel({ providerId: 'pv-1' }, { providerIds: ['pv-1'] });
+  assert.equal(noModelId.ok, false);
+});
+
+check('模型归一化：不填数值时给保守默认，超界钳制', () => {
+  const result = providers.normalizeModel({ providerId: 'pv-1', modelId: 'deepseek-chat' }, { providerIds: ['pv-1'] });
+  assert.equal(result.ok, true);
+  assert.equal(result.model.contextWindow, providers.DEFAULT_CONTEXT_WINDOW);
+  assert.equal(result.model.maxOutputTokens, providers.DEFAULT_MAX_OUTPUT);
+  assert.equal(result.model.displayName, 'deepseek-chat');
+  assert.equal(result.model.caps.vision, false, '未声明能力时不能假装能看图');
+  assert.equal(result.model.capsSource, 'manual');
+
+  const clamped = providers.normalizeModel({
+    providerId: 'pv-1', modelId: 'x', contextWindow: 999, maxOutputTokens: 10 ** 9,
+    params: { temperature: 9, topP: -1, reasoningEffort: 'ultra' }
+  }, { providerIds: ['pv-1'] });
+  assert.equal(clamped.model.contextWindow, 1_000);
+  assert.equal(clamped.model.maxOutputTokens, 1_000, '输出上限不能超过上下文窗口');
+  assert.equal(clamped.model.params.temperature, 2);
+  assert.equal(clamped.model.params.topP, 0);
+  assert.equal(clamped.model.params.reasoningEffort, null);
+});
+
+check('模型归一化：用户手标能力覆盖默认值，capsSource 记为 manual', () => {
+  const result = providers.normalizeModel({
+    providerId: 'pv-1', modelId: 'gpt-vision', caps: { vision: true, reasoning: true }
+  }, { providerIds: ['pv-1'] });
+  assert.equal(result.model.caps.vision, true);
+  assert.equal(result.model.caps.reasoning, true);
+  assert.equal(result.model.capsSource, 'manual');
+});
+
+check('删服务商时连带清掉模型与悬空路由', () => {
+  const file = {
+    models: [
+      { id: 'md-1', providerId: 'pv-1' },
+      { id: 'md-2', providerId: 'pv-2' }
+    ],
+    routes: { chat: 'md-1' }
+  };
+  providers.pruneModels(file, 'pv-1');
+  assert.deepEqual(file.models.map(model => model.id), ['md-2']);
+  assert.deepEqual(file.routes, { chat: '' }, '默认路由不能指回已删除的模型');
+});
+
+// ---------- S1.3 HTTP 封装 ----------
+const jsonFetcher = (status, body) => async () => ({
+  ok: status >= 200 && status < 300,
+  status,
+  text: async () => (typeof body === 'string' ? body : JSON.stringify(body))
+});
+
+(async () => {
+  await checkAsync('2xx 返回解析后的 JSON', async () => {
+    const result = await http.requestJson({ fetcher: jsonFetcher(200, { data: [{ id: 'm' }] }), url: 'https://a.com/models' });
+    assert.equal(result.ok, true);
+    assert.equal(result.code, 'ok');
+    assert.equal(result.data.data[0].id, 'm');
+  });
+
+  await checkAsync('4xx 带上归类与状态码', async () => {
+    const result = await http.requestJson({
+      fetcher: jsonFetcher(401, { error: { message: 'bad key' } }), url: 'https://a.com/models'
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 401);
+    assert.equal(result.code, 'auth');
+    assert.ok(result.message.includes('bad key'));
+  });
+
+  await checkAsync('网络错误归类为 network', async () => {
+    const result = await http.requestJson({
+      fetcher: async () => { const error = new Error('getaddrinfo ENOTFOUND'); error.code = 'ENOTFOUND'; throw error; },
+      url: 'https://nope.invalid/models'
+    });
+    assert.equal(result.code, 'network');
+    assert.equal(result.timedOut, false);
+  });
+
+  await checkAsync('调用方取消：code=cancelled 且 aborted=true', async () => {
+    const controller = new AbortController();
+    const pending = (url, init) => new Promise((_, reject) => {
+      init.signal.addEventListener('abort', () => {
+        const error = new Error('aborted'); error.name = 'AbortError'; reject(error);
+      });
+    });
+    setTimeout(() => controller.abort(), 10);
+    const result = await http.requestJson({ fetcher: pending, url: 'https://a.com/slow', signal: controller.signal });
+    assert.equal(result.code, 'cancelled');
+    assert.equal(result.aborted, true);
+    assert.equal(result.timedOut, false);
+  });
+
+  await checkAsync('超时：code=timeout 且 timedOut=true', async () => {
+    const pending = (url, init) => new Promise((_, reject) => {
+      init.signal.addEventListener('abort', () => {
+        const error = new Error('aborted'); error.name = 'AbortError'; reject(error);
+      });
+    });
+    const result = await http.requestJson({ fetcher: pending, url: 'https://a.com/hang', timeoutMs: 10 });
+    assert.equal(result.code, 'timeout');
+    assert.equal(result.timedOut, true);
+  });
+
+  // ---------- S1.5 SSE 与流式一轮对话 ----------
+  const encoder = new TextEncoder();
+  const bodyOf = (chunks) => {
+    let index = 0;
+    return {
+      getReader: () => ({
+        read: async () => (index < chunks.length
+          ? { done: false, value: encoder.encode(chunks[index++]) }
+          : { done: true }),
+        cancel: async () => {}
+      })
+    };
+  };
+  /** 把一段文本按固定长度切碎，模拟「一个网络块不等于一条消息」。 */
+  const splitEvery = (text, size) => text.match(new RegExp(`[\\s\\S]{1,${size}}`, 'g')) || [];
+
+  check('SSE 跨块切分后输出一致，[DONE] 只触发一次', () => {
+    const raw = 'data: {"choices":[{"delta":{"content":"你"}}]}\n\n'
+      + 'data: {"choices":[{"delta":{"content":"好"}}]}\n\n'
+      + 'data: [DONE]\n\n';
+    for (const size of [1, 3, 7, 19, raw.length]) {
+      const seen = [];
+      let doneCount = 0;
+      const parser = sse.createSseParser({ onData: (data) => seen.push(data), onDone: () => { doneCount += 1; } });
+      for (const piece of splitEvery(raw, size)) parser.push(piece);
+      parser.flush();
+      assert.deepEqual(seen.map(item => JSON.parse(item).choices[0].delta.content), ['你', '好'], `块大小 ${size}`);
+      assert.equal(doneCount, 1, `块大小 ${size} 时 [DONE] 触发次数`);
+    }
+  });
+
+  check('SSE 忽略注释行、支持多行 data', () => {
+    const seen = [];
+    const parser = sse.createSseParser({ onData: (data) => seen.push(data) });
+    parser.push(': ping\n\ndata: line1\ndata: line2\n\n');
+    assert.deepEqual(seen, ['line1\nline2']);
+  });
+
+  check('chunk 解析：正文 / 推理 / usage / 错误', () => {
+    assert.equal(sse.parseChatChunk({ choices: [{ delta: { content: 'a' } }] }).text, 'a');
+    assert.equal(sse.parseChatChunk({ choices: [{ delta: { reasoning_content: '想' } }] }).reasoning, '想');
+    assert.deepEqual(
+      sse.parseChatChunk({ choices: [], usage: { prompt_tokens: 12, completion_tokens: 34 } }).usage,
+      { input: 12, output: 34 }
+    );
+    assert.ok(sse.parseChatChunk({ error: { message: 'boom' } }).error.includes('boom'));
+    assert.deepEqual(sse.parseChatChunk(null), {});
+  });
+
+  check('请求体不发送没填的参数', () => {
+    const body = turn.buildChatBody({ modelId: 'm', messages: [{ role: 'user', content: 'hi' }] });
+    assert.equal('temperature' in body, false);
+    assert.equal('top_p' in body, false);
+    assert.equal('max_tokens' in body, false);
+    assert.equal(body.stream, true);
+    const withParams = turn.buildChatBody({ modelId: 'm', messages: [], temperature: 0.7, topP: 0.9, maxOutputTokens: 800 });
+    assert.equal(withParams.temperature, 0.7);
+    assert.equal(withParams.top_p, 0.9);
+    assert.equal(withParams.max_tokens, 800);
+  });
+
+  check('token 估算把中文按整字计、并标 estimated 口径', () => {
+    assert.equal(tokens.estimateTokens(''), 0);
+    assert.equal(tokens.estimateTokens('abcd'), 1);
+    assert.equal(tokens.estimateTokens('你好'), 2);
+    assert.ok(tokens.estimateMessages([{ content: 'abcd' }, { content: 'efgh' }]) > 2);
+  });
+
+  await checkAsync('流式对话：乱序切块也能拼出完整正文并用服务商 usage', async () => {
+    const frames = 'data: {"choices":[{"delta":{"content":"第一段"}}]}\n\n'
+      + 'data: {"choices":[{"delta":{"content":"第二段"}}]}\n\n'
+      + 'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":9,"completion_tokens":21}}\n\n'
+      + 'data: [DONE]\n\n';
+    const deltas = [];
+    const result = await turn.streamChat({
+      fetcher: async () => ({ ok: true, status: 200, text: async () => '', body: bodyOf(splitEvery(frames, 5)) }),
+      baseUrl: 'https://a.com/v1', apiKey: 'k', modelId: 'm',
+      messages: [{ role: 'user', content: 'hi' }],
+      onDelta: (text) => deltas.push(text)
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.text, '第一段第二段');
+    assert.equal(deltas.join(''), '第一段第二段');
+    assert.deepEqual(result.usage, { input: 9, output: 21, estimated: false });
+  });
+
+  await checkAsync('服务商忽略 stream 直接回 JSON 也能拿到正文', async () => {
+    const result = await turn.streamChat({
+      fetcher: async () => ({
+        ok: true, status: 200, body: null,
+        text: async () => JSON.stringify({ choices: [{ message: { content: '整段回答' } }] })
+      }),
+      baseUrl: 'https://a.com/v1', apiKey: 'k', modelId: 'm', messages: [{ role: 'user', content: 'hi' }]
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.text, '整段回答');
+    assert.equal(result.usage.estimated, true);
+  });
+
+  await checkAsync('流里带 error 时按 provider 失败返回，已收到的正文保留', async () => {
+    const frames = 'data: {"choices":[{"delta":{"content":"前半"}}]}\n\n'
+      + 'data: {"error":{"message":"quota exceeded"}}\n\n';
+    const result = await turn.streamChat({
+      fetcher: async () => ({ ok: true, status: 200, text: async () => '', body: bodyOf([frames]) }),
+      baseUrl: 'https://a.com/v1', apiKey: 'k', modelId: 'm', messages: []
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'provider');
+    assert.equal(result.text, '前半');
+  });
+
+  await checkAsync('HTTP 401 走 auth 归类，不吐正文', async () => {
+    const result = await turn.streamChat({
+      fetcher: async () => ({ ok: false, status: 401, text: async () => '{"error":{"message":"bad key"}}' }),
+      baseUrl: 'https://a.com/v1', apiKey: 'sk-xxxx', modelId: 'm', messages: []
+    });
+    assert.equal(result.code, 'auth');
+    assert.equal(result.text, '');
+  });
+
+  await checkAsync('取消：读到一半 abort，返回 cancelled 且保留已到内容', async () => {
+    let sent = false;
+    const hangingBody = {
+      getReader: () => ({
+        read: () => {
+          if (!sent) { sent = true; return Promise.resolve({ done: false, value: encoder.encode('data: {"choices":[{"delta":{"content":"半"}}]}\n\n') }); }
+          return new Promise((_resolve, reject) => {
+            controllerRef.signal.addEventListener('abort', () => {
+              const error = new Error('aborted'); error.name = 'AbortError'; reject(error);
+            });
+          });
+        },
+        cancel: async () => {}
+      })
+    };
+    const controllerRef = new AbortController();
+    setTimeout(() => controllerRef.abort(), 20);
+    const result = await turn.streamChat({
+      fetcher: async () => ({ ok: true, status: 200, text: async () => '', body: hangingBody }),
+      baseUrl: 'https://a.com/v1', apiKey: 'k', modelId: 'm', messages: [],
+      signal: controllerRef.signal
+    });
+    assert.equal(result.code, 'cancelled');
+    assert.equal(result.aborted, true);
+    assert.equal(result.text, '半');
+  });
+
+  // ===== S1.9 上下文预算 =====
+  check('预算按窗口 60%，非法窗口回落到 128k 口径', () => {
+    assert.equal(context.BUDGET_RATIO, 0.6);
+    assert.equal(context.budgetLimit(128_000), 76_800);
+    assert.equal(context.budgetLimit(32_000), 19_200);
+    assert.equal(context.budgetLimit(0), 76_800);
+    assert.equal(context.budgetLimit(NaN), 76_800);
+  });
+
+  check('用量达到预算 80% 时亮危险标志', () => {
+    const small = context.measureBudget([{ content: 'x'.repeat(40) }], 100);
+    assert.equal(small.limit, 60);
+    assert.equal(small.estimated, true);
+    // 40 个 ASCII ≈ 10 token，占 60 的 17%，不该亮
+    assert.equal(small.danger, false);
+    const big = context.measureBudget([{ content: 'x'.repeat(400) }], 100);
+    assert.equal(big.used >= big.limit * context.DANGER_RATIO, true);
+    assert.equal(big.danger, true);
+    assert.equal(big.percent, 100);
+  });
+
+  check('裁剪从最旧的开始丢，至少留最后一条，并报出丢掉的 id', () => {
+    const make = (id, text) => ({ id, role: 'user', parts: [{ type: 'text', text }], status: 'complete', createdAt: 'x' });
+    const list = [make('m1', 'a'.repeat(200)), make('m2', 'b'.repeat(200)), make('m3', 'c'.repeat(200))];
+    const trimmed = context.trimToBudget(list, 100, 0);
+    // 窗口 100 → 预算 60 token ≈ 240 ASCII 字符，三条各 50 token，只能留最后一条
+    assert.deepEqual(trimmed.kept.map(m => m.id), ['m3']);
+    assert.deepEqual(trimmed.droppedIds, ['m1', 'm2']);
+    assert.equal(context.trimToBudget([list[0]], 1, 0).kept.length, 1);
+  });
+
+  check('给回答预留额度会提前裁掉更多历史', () => {
+    const make = (id, text) => ({ id, role: 'user', parts: [{ type: 'text', text }], status: 'complete', createdAt: 'x' });
+    // 每条约 15 token + 4 固定开销 = 19；两条 38 落在 60 的预算里，全留。
+    const list = [make('m1', 'a'.repeat(60)), make('m2', 'b'.repeat(60))];
+    assert.equal(context.trimToBudget(list, 100, 0).kept.length, 2);
+    // 预留 40 后目标只剩 20，只能留最后一条。
+    assert.equal(context.trimToBudget(list, 100, 40).kept.length, 1);
+  });
+
+  check('出错的回答在裁剪阶段就被排除，空正文与 system 不进请求', () => {
+    const base = { parts: [{ type: 'text', text: '内容' }], createdAt: 'x' };
+    const list = [
+      { ...base, id: 'u1', role: 'user', status: 'complete' },
+      { ...base, id: 'a1', role: 'assistant', status: 'error' },
+      { ...base, id: 'a3', role: 'assistant', status: 'complete' }
+    ];
+    assert.deepEqual(context.trimToBudget(list, 1e6).kept.map(m => m.id), ['u1', 'a3']);
+
+    const turns = context.toChatTurns([
+      { ...base, id: 'u1', role: 'user', status: 'complete' },
+      { ...base, id: 'a2', role: 'assistant', status: 'complete', parts: [{ type: 'text', text: '   ' }] },
+      { ...base, id: 's1', role: 'system', status: 'complete' }
+    ]);
+    assert.deepEqual(turns, [{ role: 'user', content: '内容' }]);
+    assert.equal(context.toChatTurns([{ ...base, id: 'u1', role: 'user', status: 'complete' }], '你是助手')[0].role, 'system');
+  });
+
+  // ===== S1.6 会话持久化 =====
+  check('标题取第一句并截断，空内容给「新会话」', () => {
+    assert.equal(sessions.createTitle('  第一行\n第二行  '), '第一行 第二行');
+    assert.equal(sessions.createTitle(''), '新会话');
+    assert.equal(sessions.createTitle('字'.repeat(80)).endsWith('…'), true);
+  });
+
+  check('脏会话能被读出来：缺字段补默认值，没 id 的丢掉', () => {
+    assert.equal(sessions.normalizeSession(null), null);
+    assert.equal(sessions.normalizeSession({ title: '没有 id' }), null);
+    const dirty = sessions.normalizeSession({ id: 'cs_x', messages: [{ role: 'user', parts: [{ type: 'text', text: 'hi' }] }] });
+    assert.equal(dirty.id, 'cs_x');
+    assert.equal(dirty.status, 'idle');
+    assert.equal(dirty.task, 'chat');
+    assert.equal(dirty.messages.length, 1);
+    assert.equal(dirty.context.estimated, true);
+    assert.equal(Array.isArray(dirty.messages[0].parts), true);
+  });
+
+  check('崩溃残留：streaming 消息改判 aborted，running 改回 idle', () => {
+    const session = sessions.newSession('mdl', '标题');
+    session.status = 'running';
+    const message = sessions.newMessage('assistant', '半句话');
+    session.messages.push(message);
+    assert.equal(message.status, 'streaming');
+    assert.equal(sessions.markInterrupted(session), true);
+    assert.equal(message.status, 'aborted');
+    assert.equal(session.status, 'idle');
+    assert.equal(sessions.markInterrupted(session), false);
+  });
+
+  await checkAsync('会话仓库：建/列/读/删与 repair 落盘', async () => {
+    const dir = path.join(tmpRoot, 'repo');
+    const repo = sessions.createSessionRepo(store.createAiStore(dir));
+    const created = repo.create('mdl-1');
+    assert.equal(repo.list().length, 1);
+    assert.equal(repo.list()[0].modelId, 'mdl-1');
+    assert.equal(repo.get(created.id).id, created.id);
+    assert.equal(repo.get('../../etc/passwd'), null);
+
+    created.messages.push(sessions.newMessage('assistant', '写到一半'));
+    created.status = 'running';
+    repo.save(created);
+    assert.equal(repo.repair(), 1);
+    const after = repo.get(created.id);
+    assert.equal(after.status, 'idle');
+    assert.equal(after.messages[0].status, 'aborted');
+    assert.equal(repo.repair(), 0);
+
+    assert.equal(repo.remove(created.id), true);
+    assert.equal(repo.list().length, 0);
+    assert.equal(repo.remove(created.id), false);
+  });
+
+  // 清理临时目录（只在全部用例跑完后删，避免中途失败看不清现场）。
+  try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+
+  console.log(`\nAI module checks: ${pass} passed, ${fail} failed`);
+  if (fail) process.exit(1);
+})();

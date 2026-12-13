@@ -22,9 +22,9 @@ function check(name, ok) {
 }
 const B = { w: 1200, h: 760 };
 
-check('模块清单九个（收藏图片并入图片预览，参数仍在工具条下拉）', L.CANVAS_MODULES.length === 9
-  && ['reference', 'batch', 'img2img', 'preview'].every(id => L.CANVAS_MODULES.some(m => m.id === id))
-  && !L.CANVAS_MODULES.some(m => ['gallery', 'resolution', 'seed', 'output', 'account', 'model', 'advanced'].includes(m.id)));
+check('模块清单八个（词库已移出画布，改由坞里的「词库」开置顶浮窗）', L.CANVAS_MODULES.length === 8
+  && ['reference', 'batch', 'img2img', 'preview', 'artistDraw'].every(id => L.CANVAS_MODULES.some(m => m.id === id))
+  && !L.CANVAS_MODULES.some(m => ['library', 'dict', 'gallery', 'resolution', 'seed', 'output', 'account', 'model', 'advanced'].includes(m.id)));
 const p = L.buildPreset('classic', B);
 check('默认工作台三个窗口（左栏只剩提示词）', p.length === 3 && !p.some(w => w.module === 'style'));
 check('预设里只有一个看图窗口', p.filter(w => w.module === 'preview').length === 1);
@@ -81,6 +81,14 @@ check('旧输出预览布局迁移为图片预览', legacyOutput.windows.length 
 const legacyGallery = L.normalizeCanvas({ windows: [{ id: 'g', module: 'gallery', x: 20, y: 30, w: 430, h: 500 }] }, B);
 check('旧收藏图片布局迁移为图片预览', legacyGallery.windows.length === 1 && legacyGallery.windows[0].module === 'preview'
   && legacyGallery.windows[0].x === 20 && legacyGallery.windows[0].y === 30);
+// 词库不再占画布窗口：旧布局里的 dict / library 窗口按未知模块丢弃（词库走坞里的置顶浮窗）。
+const legacyDict = L.normalizeCanvas({ windows: [
+  { id: 'd', module: 'dict', x: 40, y: 20, w: 360, h: 460 },
+  { id: 'l', module: 'library', x: 420, y: 20, w: 360, h: 460 },
+  { id: 'p', module: 'preview', x: 800, y: 20, w: 380, h: 460 }
+] }, B);
+check('旧词典 / 词库窗口不再进画布，只留有效窗口', legacyDict.windows.length === 1
+  && legacyDict.windows[0].module === 'preview');
 const mergedPair = L.normalizeCanvas({ windows: [
   { id: 'g', module: 'gallery', x: 20, y: 30, w: 430, h: 500 },
   { id: 'p', module: 'preview', x: 400, y: 32, w: 755, h: 704 }

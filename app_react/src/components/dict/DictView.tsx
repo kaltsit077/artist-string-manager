@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getApi } from '../../lib/api';
 import {
-  categoryOptions, dictResultsToTags, groupLabel, groupPathHint, isParentGroup, MERGE_GROUP, normKey, sectionLabel
+  dictResultsToTags, groupLabel, isParentGroup, MERGE_GROUP, normKey, sectionLabel
 } from '../../lib/domain';
+import { canGoNext, PAGE_SIZE, pageCountOf } from '../../lib/pagination';
 import { invalidateList } from '../../lib/thumbs';
 import { useLibrary } from '../../store/library';
 import type { DictItem, Tag } from '../../types';
 import { DictPanel } from './DictPanel';
 import { FormDialog, Modal } from '../ui/Modal';
+import { Pager } from '../ui/Pager';
 import { SearchSelect } from '../ui/SearchSelect';
+import { GroupSelect } from '../library/GroupSelect';
 
 type Post = {
   id: number;
@@ -35,13 +38,22 @@ export type DictIntent = {
 };
 
 // 词典页：左侧词典检索（建组 / 临时组合 / 加入当前分组），右侧 Danbooru 在线图库。
-export function DictView({ intent = null, onIntentDone }: { intent?: DictIntent | null; onIntentDone?: () => void }) {
+// compact：放进画布模块窗口时只留词典检索，图库需要宽度，窄窗里排不下。
+export function DictView({ intent = null, onIntentDone, compact = false }: {
+  intent?: DictIntent | null;
+  onIntentDone?: () => void;
+  compact?: boolean;
+}) {
   const api = getApi();
   const lib = useLibrary();
   const { groups, sections, current, separator, toast } = lib;
 
   const [query, setQuery] = useState('');
   const [posts, setPosts] = useState<Post[]>([]);
+  const [page, setPage] = useState(1);
+  // 0 = 计数失败/未知，此时只显示「第 X 页」并靠「本页满页」判断能否续页。
+  const [total, setTotal] = useState(0);
+  const pageCount = pageCountOf(total);
   const [images, setImages] = useState<Record<string, PostImage>>({});
   const [searching, setSearching] = useState(false);
   const [detail, setDetail] = useState<Post | null>(null);
@@ -54,8 +66,6 @@ export function DictView({ intent = null, onIntentDone }: { intent?: DictIntent 
   const [savingPreview, setSavingPreview] = useState(false);
   const [focusDict, setFocusDict] = useState('');
 
-  const options = categoryOptions(groups);
-
   // Danbooru 缩略图必须先由主进程缓存到本地，再换成 file:// 路径，否则会被 CORS 拦掉。
   const loadImage = useCallback(async (url: string) => {
     if (!url || images[url]) return;
@@ -65,20 +75,33 @@ export function DictView({ intent = null, onIntentDone }: { intent?: DictIntent 
     } catch { /* 图片失败不阻塞列表 */ }
   }, [api, images]);
 
-  const search = async (raw?: string) => {
+  // 记住上次实际检索的词：翻页沿用它可以避免「改了输入框没搜索就翻页」用错词。
+  const searched = useRef('');
+  const search = async (raw?: string, targetPage = 1, withCount = false) => {
     const value = String(raw ?? query).trim();
     if (!value) return;
+    searched.current = value;
     setSearching(true);
     try {
-      const list = await api?.danbooruSearch(value, 24);
+      // 计数只在换词时取一次：翻页沿用总数，少一次请求也少一次限流。计数挂了也能靠本页条数翻。
+      if (withCount) {
+        const count = await api?.danbooruCount(value);
+        setTotal(Number(count) || 0);
+      }
+      const list = await api?.danbooruSearch(value, PAGE_SIZE, targetPage);
       const next = Array.isArray(list) ? list : [];
       setPosts(next);
+      setPage(targetPage);
       if (!next.length) toast('Danbooru 没有匹配的图');
       for (const post of next.slice(0, 8)) void loadImage(post.preview);
     } catch (e: any) {
       toast(`Danbooru 搜索失败：${String(e?.message || e).replace(/^Error invoking remote method '[^']+':\s*/, '')}`);
     } finally { setSearching(false); }
   };
+
+  // 换词一律回到第 1 页并重新取总数；换页沿用上次检索词与总数。
+  const searchNew = () => { void search(query, 1, true); };
+  const canNext = canGoNext(page, pageCount, posts.length);
 
   // 词库右键带词进来：画师模式直接搜作品并绑定来源词条，普通词条只把词填进左侧词典。
   const lastIntent = useRef(0);
@@ -90,7 +113,7 @@ export function DictView({ intent = null, onIntentDone }: { intent?: DictIntent 
     setPosts([]);
     setQuery(intent.query);
     setFocusDict(intent.mode === 'tag' ? intent.query : '');
-    if (intent.mode === 'artist' && intent.query) void search(intent.query);
+    if (intent.mode === 'artist' && intent.query) void search(intent.query, 1, true);
     onIntentDone?.();
     // 意图按 at 时间戳消费一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -189,7 +212,7 @@ export function DictView({ intent = null, onIntentDone }: { intent?: DictIntent 
   ].filter(group => group.tags.length);
 
   return (
-    <div className="dict-view">
+    <div className={`dict-view${compact ? ' is-canvas' : ''}`}>
       <aside className="dict-side">
         <DictPanel
           title="Danbooru 词典"
@@ -205,6 +228,7 @@ export function DictView({ intent = null, onIntentDone }: { intent?: DictIntent 
         />
       </aside>
 
+      {!compact && (
       <section className="danbooru-pane">
         <header className="pane-head">
           <span>{source ? `画师作品 · 设为「${source.tag.text}」预览图` : 'Danbooru 在线'}</span>
@@ -213,9 +237,9 @@ export function DictView({ intent = null, onIntentDone }: { intent?: DictIntent 
             value={query}
             placeholder="搜作品 / 角色 / 画师：blue_archive"
             onChange={event => setQuery(event.target.value)}
-            onKeyDown={event => { if (event.key === 'Enter') void search(); }}
+            onKeyDown={event => { if (event.key === 'Enter') searchNew(); }}
           />
-          <button type="button" className="primary small" onClick={() => { void search(); }} disabled={searching}>
+          <button type="button" className="primary small" onClick={searchNew} disabled={searching}>
             {searching ? '搜索中…' : '搜索'}
           </button>
         </header>
@@ -242,7 +266,17 @@ export function DictView({ intent = null, onIntentDone }: { intent?: DictIntent 
             </button>
           ))}
         </div>
+
+        <Pager
+          page={page}
+          pageCount={pageCount}
+          canNext={canNext}
+          label="图库翻页"
+          disabled={searching || !posts.length}
+          onPage={next => { void search(searched.current, next); }}
+        />
       </section>
+      )}
 
       <Modal
         open={Boolean(detail)}
@@ -334,17 +368,10 @@ export function DictView({ intent = null, onIntentDone }: { intent?: DictIntent 
       >
         <div className="form-row">
           <span className="form-label">分组</span>
-          <SearchSelect
+          <GroupSelect
             value={previewGroup}
             onChange={key => { setPreviewGroup(key); setPreviewTag(''); }}
-            options={options.map(option => ({
-              key: option.key,
-              label: option.label,
-              hint: groupPathHint(groups, sections, option.key) || undefined
-            }))}
             placeholder="选择分组…"
-            searchPlaceholder="搜索分组名…"
-            emptyText="没有匹配的分组"
             ariaLabel="预览图所属分组"
           />
         </div>

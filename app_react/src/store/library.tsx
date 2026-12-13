@@ -41,6 +41,7 @@ type LibraryContextValue = {
   importImages: (entry: Entry) => Promise<void>;
   setPreviewImage: (entry: Entry, file: string) => Promise<void>;
   importPreviewImages: (entry: Entry) => Promise<void>;
+  importHistoryPreview: (entry: Entry, source: string) => Promise<void>;
   moveEntries: (entries: Entry[], target: string, copy: boolean) => Promise<void>;
   removeEntries: (entries: Entry[]) => Promise<void>;
   dedupeGroup: (name: string) => Promise<{ removed: number; orphanFolders: string[] }>;
@@ -136,6 +137,13 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   }, [api, applyGroups, applySections, pickDefaultGroup, toast]);
 
   useEffect(() => { void load(); }, [load]);
+
+  // 主窗与词库小窗共用同一份 groups：对方写盘后主进程会推 library:changed，
+  // 这里静默重读，避免两边各拿旧副本互相覆盖。写方自己不会收到（主进程排除 sender）。
+  useEffect(() => {
+    if (!api?.onLibraryChanged) return;
+    return api.onLibraryChanged(() => { void load(); });
+  }, [api, load]);
 
   // 阶段 7 去重：复制到剪贴板的「空文本判断 + 失败提示」原本散落在 7 个组件里，收敛到这里。
   const copyText = useCallback(async (text: string, message = '已复制') => {
@@ -427,25 +435,36 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     toast(`预览图已设为 ${file}`);
   }, [api, mutate, toast]);
 
-  // 从磁盘导入图片并默认把第一张设为首选预览。
-  const importPreviewImages = useCallback(async (entry: Entry) => {
-    if (!api) return;
-    const files = await api.pickImages(true);
-    if (!files?.length) return;
+  // 把已拿到的图片路径导入词条目录并设为首选预览；磁盘选择与历史生成共用这一段。
+  const importPreviewFrom = useCallback(async (entry: Entry, files: string[], source: string) => {
+    if (!api || !files?.length) return;
     const result = await api.importImages(entry.group, entry.tag, files);
-    if (result.files?.length) await api.setPreviewImage(result.folder, result.files[0]);
+    if (!result.files?.length) { toast('没有可导入的图片'); return; }
+    await api.setPreviewImage(result.folder, result.files[0]);
     await mutate(draft => {
       const list = draft[entry.group]?.tags || [];
       const at = tagIndexOf(list, entry);
       if (at >= 0) {
         list[at].folder = result.folder;
-        if (result.files?.length) list[at].preview_file = result.files[0];
+        list[at].preview_file = result.files[0];
       }
     });
-    clearThumb(result.folder, result.files[0] || '');
+    clearThumb(result.folder, result.files[0]);
     invalidateList(result.folder);
-    toast(`已导入 ${result.count} 张图片，预览图设为 ${result.files[0] || '第一张'}`);
+    toast(`已导入 ${result.count} 张图片，预览图设为 ${result.files[0]}（来源：${source}）`);
   }, [api, mutate, toast]);
+
+  // 从磁盘导入图片并默认把第一张设为首选预览。
+  const importPreviewImages = useCallback(async (entry: Entry) => {
+    if (!api) return;
+    const files = await api.pickImages(true);
+    await importPreviewFrom(entry, files, '磁盘');
+  }, [api, importPreviewFrom]);
+
+  // 从历史生成里挑一张：图片已经在磁盘上，直接复用导入逻辑复制进词条目录。
+  const importHistoryPreview = useCallback(async (entry: Entry, imagePath: string) => {
+    await importPreviewFrom(entry, [imagePath], '历史生成');
+  }, [importPreviewFrom]);
 
   const moveEntries = useCallback(async (entries: Entry[], target: string, copy: boolean) => {
     if (!api || !entries.length || !groupsRef.current[target]) return;
@@ -586,7 +605,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     ready, groups, sections, current, history, items, separator, selecting, selected, toastMessage,
     setCurrent, setSeparator, setSelecting, toast, copyText, reload, mutate,
     createGroup, renameGroup, deleteGroup, dissolveGroup, moveGroup, assignSection, saveSections,
-    importImages, setPreviewImage, importPreviewImages, moveEntries, removeEntries, dedupeGroup, toggleFavorite, bumpUses,
+    importImages, setPreviewImage, importPreviewImages, importHistoryPreview, moveEntries, removeEntries, dedupeGroup, toggleFavorite, bumpUses,
     addCombo, removeComboAt, clearCombo, moveCombo, setComboItems: setItems,
     addHistory, deleteHistory, toggleSelected, clearSelected,
     pushUndo, undoLast, undoLabel: undoStack[undoStack.length - 1]?.label || ''
@@ -594,7 +613,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     ready, groups, sections, current, history, items, separator, selecting, selected, toastMessage,
     setCurrent, setSeparator, setSelecting, toast, copyText, reload, mutate,
     createGroup, renameGroup, deleteGroup, dissolveGroup, moveGroup, assignSection, saveSections,
-    importImages, setPreviewImage, importPreviewImages, moveEntries, removeEntries, dedupeGroup, toggleFavorite, bumpUses,
+    importImages, setPreviewImage, importPreviewImages, importHistoryPreview, moveEntries, removeEntries, dedupeGroup, toggleFavorite, bumpUses,
     addCombo, removeComboAt, clearCombo, moveCombo,
     addHistory, deleteHistory, toggleSelected, clearSelected, pushUndo, undoLast, undoStack
   ]);
