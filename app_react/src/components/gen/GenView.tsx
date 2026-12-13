@@ -8,8 +8,9 @@ import { confirmAction } from '../ui/Confirm';
 import { useLibrary } from '../../store/library';
 import {
   DEFAULT_SEGMENTS, appendTags, backfillSegments, buildPrompt, cleanField, cloneSegments, countSegmentsTags,
-  fillPresetSegments,
+  fillPresetSegments, groupPromptTags,
   newPresetId, newSegment, normalizeNegativeSegments, normalizeSegmentPresets, normalizeSegments, removeSegment, splitPromptTags,
+  parseTagWeight, tagKey,
   sizeKeysFromPixels, numericBackfill,
   type OutputMode, type PromptSegment, type PromptSegmentPreset
 } from '../../lib/format';
@@ -848,6 +849,35 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     toast(`已加载第 ${number} 版参数；生成后会接在这条线上`);
   };
 
+  // 差异条里点单个词条：只把这一条追加进目标段，不动别的段、也不覆盖已有内容。
+  // 全量回填仍然是图片右键的「加载参数」（continueFrom）；两件事不在同一个落点上。
+  const addDiffTag = (raw: string, target: { segment?: string; negative?: boolean }) => {
+    const tag = cleanField(raw);
+    if (!tag) return;
+    const key = tagKey(parseTagWeight(tag).text);
+    const source = target.negative
+      ? (negSegments.length ? negSegments : normalizeNegativeSegments(null))
+      : (segments.length ? segments : EMPTY_SEGMENTS());
+    // 段名命中同名的启用段就用它；整串「提示词 / 负面词」行没有段名，落到最后一个可写段。
+    const named = target.segment
+      ? source.findIndex(item => item.name === target.segment && item.enabled !== false && !item.locked)
+      : -1;
+    const usable = source.map((item, index) => (item.enabled === false || item.locked ? -1 : index)).filter(index => index >= 0);
+    const at = named >= 0 ? named : (usable.length ? usable[usable.length - 1] : Math.max(0, source.length - 1));
+    const chosen = source[at];
+    if (!chosen) return;
+    const has = (item: PromptSegment) => groupPromptTags(item.text || '').some(group => group.key === key);
+    // 整串行没有落点段：已经写在别的段里就不重复加，避免把同一个词发两遍。
+    const exists = named >= 0 ? has(chosen) : usable.some(index => has(source[index]));
+    if (exists) {
+      toast(named >= 0 ? `「${chosen.name}」里已经有「${parseTagWeight(tag).text}」` : `提示词里已经有「${parseTagWeight(tag).text}」`);
+      return;
+    }
+    const next = source.map((item, index) => index === at ? { ...item, text: appendTags(item.text, [tag]) } : item);
+    if (target.negative) setNegSegments(next); else setSegments(next);
+    toast(`已把「${parseTagWeight(tag).text}」加入「${chosen.name}」`);
+  };
+
   const useRefImage = async (input: string) => {
     if (!api || !input) return;
     const base64 = await api.imageBase64(input).catch(() => null);
@@ -1100,6 +1130,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
           prompt={prompt} onNaturalSize={fitPreview}
           pick={previewPick} focus={previewFocus}
           onLoadParams={continueFrom} onClosePreview={closePreview}
+          onAddTag={addDiffTag}
           genStage={genStage}
           lockedCount={segments.filter(item => item.locked).length}
           lockedNames={segments.filter(item => item.locked).map(item => item.name)} />

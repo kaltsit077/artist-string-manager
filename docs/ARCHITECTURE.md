@@ -432,8 +432,16 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 
 - **唯一实现**：`GenView#continueFrom(rec, imageIndex = 0)` = `backfill(rec, imageIndex)` + `setLineageParent(...)`。历史卡右键（`GenResult`）、版本线行内按钮（`VersionLine`）、看图窗右键（`ImagePreview#onLoadParams`）三处都调它，不再各挂一个回调（原来的 `onBackfill` / `onContinue` 双 prop 已删）。同一个词「加载参数」在任何位置都是同一个行为，不做「这里只回填、那里顺便接版本线」的分叉。
 - **种子按「这张图」取**：`backfill(rec, imageIndex)` 读 `params.seeds[imageIndex]`。菜单必须把 `index` 一起传进来——旧 `continueFrom` 只传 `rec`，多图记录永远回填第一张的种子。
-- **看差异的入口还在**：点卡片进预览（`showRecord` → `ImagePreview` 的差异条），在那里确认回填，走的还是同一个 `backfill`；右键菜单不再重复第二个入口。
+- **看差异的入口还在**：点卡片进预览（`showRecord` → `ImagePreview` 的差异条），差异条本身只读 + 逐词条加入（点某个词条只把这一条追加进目标段，见下一节）；要把右图整份参数搬过来，仍然是图片右键的「加载参数」。
 - **「当前」跟着这一次加载走**：`continueFrom` 顺带投递 `previewFocus = { id, index, at }`，`ImagePreview` 按 `at` 去重后把 `pos` 指到那张图 —— 加载完参数，看图窗左边「当前」就是刚加载的那一版，不是最近生成的那张。新图生成结束时 `resultId` 变化照旧把 `pos` 归到最新一张。
+
+## 差异条只逐词条加入，全量覆盖只在右键「加载参数」（2026-12-13）
+
+看图窗的「回填差异」和「加载参数」是两件不同的事，不能共用一个落点：
+
+- **单击词条 = 单词条加入**：差异条里的每个 chip 是 `button.net-chip`，点它只把**这一条**追加进目标段——段块里的词条回到同名段（`appendTags`，与整串卡投递同一条追加规则），整串「提示词 / 负面词」行没有段名，落到最后一个可写段（启用且未锁定）。目标段里已经有同一条（`groupPromptTags` 的归一键相同）就不重复加，只提示。实现只有 `GenView#addDiffTag` 一处。
+- **全量覆盖 = 图片右键「加载参数」**（`continueFrom` → `backfill`，逐段覆盖未锁定的段）。差异条上**不再挂**「单击应用」/整块 click：曾经整块可点，点词条时会顺手把整段覆盖掉，形态上和右键重复、落点上和用户的预期相反。
+- 段名缺失或对应段被禁用 / 锁定时，词条落到最后一个可写段，并在 toast 里写明落到了哪一段——锁定段不会被这条路写进内容。
 
 ## 记录的 fields 必须和发出去的 prompt 一致（2026-12-13）
 

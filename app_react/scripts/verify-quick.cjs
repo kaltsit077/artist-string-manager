@@ -382,6 +382,16 @@ check('回填差异只列变化字段，种子单独标记', () => {
   assert.equal(out.fields.find(item => item.label === '种子').seed, true);
 });
 
+check('分段快照没变、整串提示词变了：差异由 promptOnly 兜住', () => {
+  const fields = [{ name: '画师串', text: '0.8::artist:peq::' }];
+  const current = { prompt: '0.8::artist:peq::', fields, params: { seed: 1 } };
+  const candidate = { prompt: '1.04::artist:peq::', fields, params: { seed: 1 } };
+  const out = diff.backfillDiff(current, candidate);
+  assert.equal(out.changed, true);
+  assert.ok(out.segments.every(item => item.kind === 'same'));
+  assert.equal(out.promptOnly, true);
+});
+
 check('配置一致时不报差异，也不提示回填', () => {
   const rec = { prompt: '1girl', negative: 'lowres', model: 'A', params: { model: 'A', steps: 14, seed: 7 } };
   const out = diff.backfillDiff(rec, JSON.parse(JSON.stringify(rec)));

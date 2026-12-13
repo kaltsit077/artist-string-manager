@@ -91,7 +91,6 @@
 
 /* 回填差异条：按段分块，逐词标出「应用后」的新增与移除。 */
 .link-diff { border-top: 1px solid var(--border); padding-top: var(--gap-2); max-height: 320px; overflow-y: auto; }
-.link-diff.is-clickable { cursor: pointer; }
 .link-diff-apply-hint { font-size: var(--fs-xs); color: var(--accent); }
 .link-diff-head { display: flex; align-items: center; gap: var(--gap-2); flex-wrap: wrap; }
 .link-diff-head strong { font-size: 12px; }
@@ -128,6 +127,10 @@
 .net-chips { display: flex; flex-wrap: wrap; gap: 3px; margin-top: var(--gap-1); }
 .net-chip { padding: 1px 5px; border: 1px solid var(--border); border-radius: var(--r-sm);
   background: var(--surface-2); color: var(--text-2); font: 11px/1.5 var(--font-mono); }
+/* 词条是可点的：点它只把这一条加进提示词。按钮要按 span 的尺寸排，别继承全局按钮高度。 */
+button.net-chip { cursor: pointer; text-align: left; }
+button.net-chip:hover { border-color: var(--accent-line); color: var(--accent); }
+button.net-chip:disabled { cursor: default; }
 .net-chip.is-added { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }
 .net-row { flex: 1; min-width: 0; }
 .net-drawer { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; margin-top: 3px; }

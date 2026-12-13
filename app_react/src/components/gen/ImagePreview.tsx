@@ -35,10 +35,12 @@ export function ImagePreview(props: {
   genStage?: GenStage;
   /** 右键「加载参数」：回填这张图的提示词与参数，并把下一次生成接在这一版后面（与历史卡同一动作）。 */
   onLoadParams?: (rec: any, index: number) => void;
+  /** 单击差异条里的单个词条：只把这一条加进提示词（段名来自它所在的段，整串行不带段名）。 */
+  onAddTag?: (text: string, target: { segment?: string; negative?: boolean }) => void;
 }) {
   const { result, history, favorites, onToggleFavorite, onUseAsReference, prompt, onNaturalSize,
     pick = null, lockedCount = 0, lockedNames = [], onClosePreview, genStage = null,
-    focus = null, onLoadParams } = props;
+    focus = null, onLoadParams, onAddTag } = props;
   const [ctx, setCtx] = useState<{ x: number; y: number; rec: any; index: number } | null>(null);
   const [removedOpen, setRemovedOpen] = useState(false);
   // 对照（PK）模式：左右各存一张图的稳定标识（id#index），而非数字下标——
@@ -182,20 +184,28 @@ export function ImagePreview(props: {
     kept: tokens.filter(item => item.kind !== 'removed'),
     removed: tokens.filter(item => item.kind === 'removed').map(item => item.text)
   });
-  const renderNetChips = (tokens: TokenDiff[]) => tokens.slice(0, 160).map((token, index) => (
-    <span key={index} className={`net-chip${token.kind === 'added' ? ' is-added' : ''}`}>
-      {token.kind === 'added' ? '+ ' : ''}{token.text}
-    </span>
-  ));
+  // 词条 chip 是可点的：点它只把这**一条**加进提示词；点面板其它地方才是整段回填（全量覆盖）。
+  // 段块里的词条带回它所在段的段名，整串「提示词 / 负面词」行没有段名，由 GenView 落到最后一个启用段。
+  const renderNetChips = (tokens: TokenDiff[], target: { segment?: string; negative?: boolean } = {}) =>
+    tokens.slice(0, 160).map((token, index) => (
+      <button type="button" key={index} className={`net-chip${token.kind === 'added' ? ' is-added' : ''}`}
+        disabled={!onAddTag}
+        title={onAddTag ? `把「${token.text}」加入提示词` : undefined}
+        onClick={event => {
+          if (!onAddTag) return;
+          // 别让单击冒泡到面板：那一层是回填整段参数。
+          event.stopPropagation();
+          onAddTag(token.text, target);
+        }}>
+        {token.kind === 'added' ? '+ ' : ''}{token.text}
+      </button>
+    ));
 
   // 当前图与关联图共用同一个右键「加载参数」入口，只有携带的记录不同。
   const openLoadCtx = (event: ReactMouseEvent, rec: any, index: number) => {
     if (!rec || !onLoadParams || String(rec.id || '').startsWith('stream-')) return;
     event.preventDefault();
     setCtx({ x: event.clientX, y: event.clientY, rec, index });
-  };
-  const applyByClick = () => {
-    if (linked && onLoadParams) onLoadParams(linked.record, linked.index);
   };
 
   return (
@@ -307,13 +317,9 @@ export function ImagePreview(props: {
       </div>
 
       {diff && (
-        <div className={`link-diff${onLoadParams && linked ? ' is-clickable' : ''}`}
-          title={onLoadParams && linked ? '单击整块即可加载右图的参数到提示词' : undefined}
-          onClick={event => {
-            // 抽屉展开/收起不触发回填；只有点在净结果/段名等空白区才应用。
-            if ((event.target as HTMLElement).closest('.net-drawer')) return;
-            applyByClick();
-          }}>
+        // 这一块只读差异 + 逐词条加入：全量回填是图片右键的「加载参数」，
+        // 不给面板再挂一份「单击应用」，免得点词条时顺手把整段覆盖掉。
+        <div className="link-diff">
           <div className="link-diff-head">
             <strong>回填差异</strong>
             <span className="muted small-text">左图 → 右图</span>
@@ -323,7 +329,7 @@ export function ImagePreview(props: {
               </span>
             )}
             <span className="grow" />
-            {onLoadParams && linked && <span className="link-diff-apply-hint">单击应用</span>}
+            {onAddTag && linked && <span className="link-diff-apply-hint">单击词条加入</span>}
           </div>
           {diff.changed ? (
             <div className="link-diff-body">
@@ -346,7 +352,7 @@ export function ImagePreview(props: {
                       {!skipped && seg.removed > 0 && <span className="link-diff-stat is-removed">−{seg.removed}</span>}
                     </div>
                     {!skipped && seg.kind !== 'same' && kept.length > 0 && (
-                      <div className="net-chips">{renderNetChips(kept)}</div>
+                      <div className="net-chips">{renderNetChips(kept, { segment: seg.name })}</div>
                     )}
                     {!skipped && removed.length > 0 && (
                       <div className="net-drawer">
@@ -396,7 +402,7 @@ export function ImagePreview(props: {
                 return (
                   <div className="link-diff-row"><span className="link-diff-label">负面词</span>
                     <div className="net-row">
-                      <div className="net-chips">{renderNetChips(kept)}</div>
+                      <div className="net-chips">{renderNetChips(kept, { negative: true })}</div>
                       {removed.length > 0 && (
                         <div className="net-drawer">
                           <button type="button" className="net-drawer-toggle" aria-expanded={removedOpen}
