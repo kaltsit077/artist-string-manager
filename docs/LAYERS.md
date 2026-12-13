@@ -53,7 +53,7 @@ npm run build
 | 纯领域逻辑 | 混在 `renderer.js` | `src/lib/domain.ts`（目录树 / 排序 / 格式 / 匹配 / 组合输出 / 块模型） |
 | UI 状态 | `state` 全局对象 | `src/store/library.tsx`（Context + useReducer 式显式更新） |
 | 主进程 | `app_electron/main.cjs` | `electron/main.ts`（981 行等价迁移） |
-| 桥接 | `preload.cjs` / `quick-preload.cjs` | `electron/preload.ts` / `quick-preload.ts`（58 方法） |
+| 桥接 | `preload.cjs` / `quick-preload.cjs` | `electron/preload.ts`（主窗与词库小窗共用，小窗无独立 preload） |
 
 约束不变：组件只调 `window.artistApp`；解析 / 翻译 / 权重 / 文件路径仍然只在主进程或 `electron/lib/*` 实现，渲染层不重复实现。
 
@@ -65,6 +65,6 @@ npm run build
 | 纯领域逻辑 | 混在 `renderer.js` | `src/lib/domain.ts`（目录树 / 排序 / 格式 / 匹配 / 组合输出 / 块模型） |
 | UI 状态 | `state` 全局对象 | `src/store/library.tsx`（Context + useReducer 式显式更新） |
 | 主进程 | `app_electron/main.cjs` | `electron/main.ts`（981 行等价迁移） |
-| 桥接 | `preload.cjs` / `quick-preload.cjs` | `electron/preload.ts` / `quick-preload.ts`（58 方法） |
+| 桥接 | `preload.cjs` / `quick-preload.cjs` | `electron/preload.ts`（主窗与词库小窗共用，小窗无独立 preload） |
 
 约束不变：组件只调 `window.artistApp`；解析 / 翻译 / 权重 / 文件路径仍然只在主进程或 `electron/lib/*` 实现，渲染层不重复实现。

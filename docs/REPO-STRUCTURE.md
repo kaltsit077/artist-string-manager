@@ -45,8 +45,7 @@
 app_react/
 ├─ electron/                 主进程（系统层）
 │  ├─ main.ts                窗口 / 菜单 / 文件读写 / 所有 IPC 注册
-│  ├─ preload.ts             渲染层唯一入口，方法名与 src/lib/api.ts 一一对应
-│  ├─ quick-preload.ts       快捷面板的小窗桥
+│  ├─ preload.ts             渲染层唯一入口（主窗与词库小窗共用），方法名与 src/lib/api.ts 一一对应
 │  └─ lib/                   纯模块，不 import electron，可单测
 │     ├─ nai-api.ts          NovelAI 请求体、模型与采样器表、图生图
 │     ├─ prompt-parser.ts    分词 / 权重 / 分组合并
@@ -71,7 +70,6 @@ app_react/
 │  ├─ store/library.tsx      词库全局状态与写操作
 │  ├─ lib/                   渲染层纯逻辑：api 类型、format、canvas-layout、lineage-view、thumbs、theme
 │  └─ styles/                设计令牌 `tokens.css` + 分模块 CSS
-├─ quick/                    快捷面板独立页面（原生 HTML/CSS/JS）
 ├─ scripts/                  启动、构建、校验、冒烟、截图、changelog
 ├─ dist/ dist-electron/      构建产物（不入库）
 └─ .dev-data/                Electron 开发 userData（不入库）

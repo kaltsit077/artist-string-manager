@@ -10,7 +10,7 @@
 - `app_react/src/styles.css`——令牌段整体替换；14 个分类色改为引用 `--cat-*`；`--topbar-h` 56→60；文件末尾新增「朱砂档案 · 版式重排」分区，集中覆盖顶栏、左栏、中栏卡片、紧凑列表、工具栏与抽屉的形态。
 - `app_react/src/components/library/TagCard.tsx`——卡片内容包进 `.tag-card-body`，新增中文释义第二行（过滤掉操作时间戳，只显示真正的释义）。
 - `app_react/src/components/library/GroupTree.tsx`——分组行接入 `catClass`，左缘 4px 色卡条生效。
-- `app_react/quick/styles/tokens.css` 与 `quick-palette.css`——提示词小窗同步为朱砂暖纸配色（原为深色），并修正 `--line` 未定义的悬停边框笔误。
+- `app_react/quick/styles/tokens.css` 与 `quick-palette.css`——提示词小窗同步为朱砂暖纸配色（原为深色），并修正 `--line` 未定义的悬停边框笔误。**这两份文件已于 2026-12「词库小窗 = 词库本体」删除**：小窗现在加载主界面同一份样式，不再单独配色。
 - `docs/cinnabar-palette.css` 保留为独立令牌参考与回滚依据。
 - Electron 回退版（`app_electron/`）按要求不动，仍是旧视觉。
 
@@ -166,7 +166,7 @@
 
 ### 落地后仍需留意
 
-- 小窗原为深色主题，现已改为与主界面一致的暖纸浅色；若更喜欢深色独立窗口的观感，可单独回退 `quick/styles/tokens.css`。
+- ~~小窗原为深色主题，现已改为与主界面一致的暖纸浅色；若更喜欢深色独立窗口的观感，可单独回退 `quick/styles/tokens.css`。~~ → 小窗已并入词库本体（同一渲染入口、同一份样式），不再有单独的主题文件，跟随主界面主题。
 - 截图基线已按新设计重新生成于 `docs/screenshots/`，旧版备份在 `docs/screenshots.bak-before-cinnabar/`，确认无需对比后可删除备份。
 
 ---

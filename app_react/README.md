@@ -8,7 +8,7 @@
 - [x] Vite + React 18 + TypeScript 构建配置
 - [x] 主进程独立 TS 编译（`tsconfig.electron.json` → `dist-electron/`）
 - [x] 最小窗口 + 单实例锁
-- [x] preload 桥接：53 主窗 + 5 小窗 = 58 个方法（契约 55/55 对齐）
+- [x] preload 桥接：主窗与小窗共用一份 `preload.ts`（小窗加载同一渲染入口 `?quick=1`）
 - [x] 阶段 3：纯模块 TS 化（`electron/lib/` 5 个模块，117 项行为对照 + 基准复现全部通过）
 - [x] 阶段 4：main.cjs 完整迁移（55 通道、数据内核对照 17/17、副本冒烟 14/14）
 - [x] 阶段 5：生图页面（自定义分段输入、词库带入、分段/合并输出、NAI 参数、生成与历史、GUI 冒烟）
@@ -39,8 +39,7 @@ node scripts/e2e-dissolve.cjs  # 删除文件夹两条路径 + 撤回（临时�
 ## 阶段 4 产出
 
 - `electron/main.ts`：`main.cjs` 981 行等价迁移（单文件、结构不变、注释保留），仅适配 `__dirname` 变化
-- `electron/preload.ts` + `electron/quick-preload.ts`：58 个方法，契约零漂移
-- 小窗资源复制到 `quick/`（html/js/styles），脚本未改
+- `electron/preload.ts`：主窗方法（迁移期另有 `quick-preload.ts`，已于 2026-12 小窗并入词库后删除）
 - 新增 `ARTIST_DATA_DIR` 环境变量（**仅测试/便携用**；未设置时完全沿用项目根 `/data`）
 
 ```bash
@@ -62,7 +61,9 @@ npm run verify:full        # build + 以上全部（含阶段 3 对照）
 | `src/components/library/LibraryPicker.tsx` | 词库抽屉：默认分类可切换、组内多选、权重原样 |
 | `src/components/gen/GenParams.tsx` | 参数表单：按模块输出（账户/模型/风格/提示词/参考/分辨率/种子/高级采样/批量/参考图），画布每个窗口复用同一套控件 |
 | `src/components/gen/AccountPanel.tsx` | 多账户增删改切（官方 Token / 第三方中转 Token）+ 中转独立接口地址与可选图片接口地址 + 代理方式（跟随系统/直连/HTTP/SOCKS5/自定义）+ 测试连接与 Anlas 刷新 |
-| `src/components/gen/GenResult.tsx` | 生成结果网格与最近历史 |
+| `src/components/gen/GenResult.tsx` | 生成结果网格与最近历史：多图记录右键可「删除这张图片」（单图只留「移入回收站」，两者是同一件事） |
+| `src/components/history/HistoryView.tsx` | 历史生图页：分页缩略图 + 元数据弹层；卡片右上角可删这一张图（单图记录整条进回收站） |
+| `src/lib/gen-history.ts` | 删一张图的唯一实现：同时摘 `files` / `params.seeds` / 界面的 `images`，多图把文件挪进 `.trash`，单图整条置 `trashed` |
 | `src/lib/format.ts` | 输出拼接纯函数（分段顺序即拼接顺序、空段跳过、不去重、不改权重；兼容旧三框数据） |
 | `src/types.d.ts` | `window.artistApp` 类型声明 |
 
@@ -87,6 +88,10 @@ ARTIST_DATA_DIR=.scratch/gui-xxx \
 - **Danbooru 网络通道**：`danbooru:search` 只走 Electron `net.fetch`（继承系统代理），不再回退 Node fetch；保留原 `artist-string-manager` UA（浏览器 UA 会被 Cloudflare Challenge 拦成 403）。实测本机 `net.fetch` 约 1.4s 返回 200，Node 直连超时。
 - **生图页：只有自由画布**（经典三栏已移除）。顶部常驻操作条放「文生图 / 图生图 / 增强」+ 恢复图片参数 + 复制提示词 + 分段/合并切换 + 生成；下方是画布：账户/模型/风格/提示词/参考与高级/分辨率/种子/高级采样/批量与费用/参考图/收藏图片/图片预览/历史/词库/词典共 15 个模块，可拖动、八向缩放、折叠/最小化/最大化/关闭、对齐吸附、网格落位、画布平移缩放、模块坞点选或拖放、四种布局预设。「图片预览」替换旧「输出预览」，按生成图原始宽高比自动调整窗口并完整显示；旧布局会自动迁移。布局存 `generate/settings.json#canvasLayout`，规则在纯函数 `lib/canvas-layout.ts`，由 `npm run verify:canvas` 守卫。词库选择器改为无遮罩右侧栏，左侧仍可操作，词条行带预览图。原「可折叠模块工作台」连同 `lib/workbench.ts`、`verify-workbench` 一并删除，布局只由画布负责。
 - **账户与代理**（对照参考项目账户条）：左栏顶部「生成账户」下拉 + 「＋账户管理」，支持多账户增删改切、当前账户 Key 脱敏展示、Anlas 余额/到期、测试连接刷新订阅信息；账户分「官方 Token / 第三方中转 Token」两类，中转账户各自保存 API 根地址与可选的图片接口地址（生图走图片地址，订阅/余额仍走 API 地址；未填图片地址即沿用 API 地址），地址可点「从后台链接提取」从剪贴板取站点域名，保存时自动补 `https://` 并去掉尾部斜杠；代理支持自动跟随系统/VPN、直连、手动 HTTP/SOCKS5、自定义地址，用独立 Electron session 设置，不影响 Danbooru 等其它请求。生图请求从 Node fetch 改走注入的 Electron `net.fetch` 链路（国内网络必需），连接失败提示带代理排查建议；`npm run verify:proxy` 守卫注入行为。
+  - 回填修正：强度/噪声/步数的 0 值用 `numericBackfill` 回填（旧 `||` 会把合法的 0 当作未填而保留旧值）；回填尺寸后同步推算分辨率档与比例键（按长边匹配标称尺寸，1216×832 归 1.5MP）；新记录的逐段负向词已随 fields 回填，不再被整串 negative 覆盖。看图窗里右键历史图可「加载这张图的提示词与参数」（复用确认回填，菜单 portal 到 body；生成中的流帧不弹）。
+  - 图生图固定工作台：切到「图生图」页签时不用自由画布，改为固定三栏（左：参考图大图 +「已挂载/未挂载」朱砂状态 + 文件名/尺寸 + 换一张/历史/移除 + 强度噪声；中：提示词；右：看图窗），参考图挂上后左栏直接显示这张照片，一眼可确认。三栏复用 `GenParams`/`ImagePreview` 现有表单与状态，未另写一套；窄窗（<1240px）改上下叠。
+  - 文生图固定工作台：文生图默认是固定三栏（左：提示词；中：生成参数，按「模型与采样 / 分辨率与种子 / 批量与风格」分组；右：看图窗）。工具条「工作台 / 画布」切换视图，原自由画布保留为画布模式，切换只改视图、不丢编辑内容；视图偏好存 `settings.json#textView`，重启读回。两工作台共用同一套表单与状态。
+  - 流式出图：`gen:run` 优先走 `/ai/generate-image-stream`，由 `electron/lib/nai-stream.ts`（零依赖、长度前缀 + 最小 msgpack 解码器）增量解帧，中间帧以 `gen:progress` 的 `stage:'frame'` 推给看图窗逐帧替换，落盘后切回文件 URL；中转站/老服务不支持该接口时自动回退原 `/ai/generate-image` ZIP 路径。看图窗内置两阶段进度：准备阶段（首帧未到）居中卡片显示「正在准备生成 · 正在读取余额并核对本次报价，尚未开始采样。」+ 不确定进度条；采样阶段底部横条显示「正在生成预览 · 第 N/M 步 · 百分比」+ 确定进度条。`npm run verify:nai-stream` 守卫解帧与事件通道契约。
   - Effort 档位（`electron/lib/nai-api.ts#applyEffort`，独立纯函数不动 `buildPayload`）：仅 V5 Full 显示，Medium 固定 14 步 / k_euler_ancestral / 清空负向词并锁定控件，High 自由；历史记录存 effort 与用户原始参数。
   - 参考图：`buildPayload` 带 image 时切 `action: img2img` + strength/noise（默认 0.6/0.2）；氛围迁移与 V4.5/V5 精准参考由 `electron/lib/gen-extras.ts#applyGenerateExtras` 在 `buildPayload` 之后追加 `reference_*` / `director_reference_descriptions`，不传时旧 payload 逐字节不变。
   - 批量生成：`gen:run` 内部按张循环（每张可设间隔、种子递增或随机、命名前缀、生成到分组），一次返回全部记录；费用来自 `gen:quote` 的本地公式估算，不代表实际扣费。
@@ -143,7 +148,7 @@ ARTIST_DATA_DIR=.scratch/gui-xxx \
 - `src/components/ui/Confirm.tsx`：`confirmAction({ title, message, confirmText, cancelText, danger })` 返回 `Promise<boolean>`，`<ConfirmHost/>` 挂在 `App` 根部统一渲染。Esc 取消、点遮罩取消；危险操作默认聚焦「取消」，回车不会手滑删掉；新的确认到达时未回答的旧确认按取消收尾，调用方不会永久挂住。
 - 样式（`styles.css#.confirm-*`）：`surface` 底 + `accent-line` 边框 + 14px 圆角 + 柔和投影，标题行用 7px 圆点（危险时转红）+ 13px 标题，正文 13px/1.7 支持换行，底部右对齐「取消 / 危险主按钮」，与 toast 用同一套色板和圆角语言。
 - 已替换 7 处：删除记录（单条 / 批量）、批量修正译名、清理重复词条、删除分组（词库 / 生图各一处）、子分组拖入目录的提级确认。文件选择、崩溃提示仍用系统对话框（那是系统能力，不属于界面文案）。
-- 小窗（提示词小窗）同样处理：`quick/quick-palette.js#askConfirm` 复用 `#quick-dialog`，删除分组 / 删除词条不再弹系统框，危险按钮默认聚焦「取消」。
+- 小窗（提示词小窗）同样处理：`quick/quick-palette.js#askConfirm` 复用 `#quick-dialog`，删除分组 / 删除词条不再弹系统框，危险按钮默认聚焦「取消」。**该页面已于 2026-12 删除**（小窗改为渲染词库本体），确认框统一走 `ui/Confirm.tsx`。
 
 ## 词条去重与删除精确化（2026-12-01 第三批）
 
@@ -228,9 +233,10 @@ npm start           # 启动（源码比产物新时自动重建）
 ## 看图窗口合并（2026-12-06）
 
 - 原「收藏图片」（`GenStage`）与「图片预览」（`ImagePreview`）合并为唯一的「图片预览」窗口：顶部收藏星标与翻页、原图比例自适应、设为参考图、适应图片、放大预览都在同一处；三类布局预设各只放一个看图窗。
+- **窗口只在「适应图片」里重排**：换图、翻页、点历史图挂关联都不再挪动看图窗（以前每次 onLoad 都按图片居中到视口，用户摆好的位置会被顶走一大截）。「加载参数」会把「当前」切到加载的那张图，新图生成完成时回到最新一张。
 - 已保存布局里的 `gallery` / `output` 会在 `normalizeCanvas()` 自动迁移到 `preview`；两个旧窗并存时保留 `preview` 的窗口框。模块坞从 10 项减为 9 项。
 - 自适应改用画布实测尺寸（`.cw-canvas`），按窗口标题栏 + 页眉 + 页脚预留高度，避免底部按钮被画布裁掉。`npm run verify:canvas` 与 GUI 冒烟都覆盖「只有一个看图窗」和「页脚未被裁切」。
-- **关联对照与确认回填**：点历史卡片、本次生成缩略图、版本线、分支总览或右键「对照并回填」，都只把该图挂到画布看图窗的右侧，左图保持当前预览页，并把看图窗叫到最前；生成成功后也只更新看图窗左图，不再弹独立大图。差异条逐词高亮正面/负面提示词增删，列出实际变化的参数与种子（种子单独标注），点「确认回填」才覆盖当前分段与参数。关联只是本次会话状态，点右图上的 X 解除；窄窗改上下叠，放大时两图并排。纯差异逻辑在 `src/lib/diff.ts`，由 `npm run verify` 守卫。
+- **关联对照与确认回填**：点历史卡片、本次生成缩略图、版本线、分支总览或右键「加载参数」，都只把该图挂到画布看图窗的右侧，左图保持当前预览页，并把看图窗叫到最前；生成成功后也只更新看图窗左图，不再弹独立大图。差异条逐词高亮正面/负面提示词增删，列出实际变化的参数与种子（种子单独标注），点「确认回填」才覆盖当前分段与参数。关联只是本次会话状态，点右图上的 X 解除；窄窗改上下叠，放大时两图并排。纯差异逻辑在 `src/lib/diff.ts`，由 `npm run verify` 守卫。
 
 ## 选中文字入词库（2026-12-08）
 
@@ -244,3 +250,10 @@ npm start           # 启动（源码比产物新时自动重建）
 - 画布窗口的外框（非控件区）也能拖动，标题栏被其它窗口遮住时可以直接抓边框；输入框、图片、链接与缩放把手保持原交互。
 - 模块坞与画布工具条都可折叠/恢复，折起后把宽度还给画布，状态只保留在当前会话。GUI 冒烟覆盖两种折叠、窗口外框拖动与放大窗口拖动。
 - GUI 冒烟在脚本顶部把主进程 `clipboard.readText/writeText` 换成内存桩，所有剪贴板断言都不再读写系统剪贴板，测试期间用户复制的内容不会被覆盖。
+
+## 画师串抽卡（2026-12-09）
+
+- 在提示词框选中一段画师串后右键，菜单出现「画师串抽卡」；选中文字会带进画布里的同名窗口。模块坞也常驻这个入口，没有窗口时右键会自动新建并置顶。
+- 抽卡规则参考 `2786886095/novelai-image-desktop` 的 `V5ArtistWeightRepair` draw 模式：每个有效 Tag 在最低/最高权重间独立随机；默认连已有手写权重也重抽，只有勾选「保留手写权重」才让带权重的 Tag 保持不变。候选组数 1–100，对照 Seed 支持全批固定或每张随机。纯逻辑在 `src/lib/artist-draw.ts`。
+- 候选串行逐张生成，支持停止、失败重试、收藏与「应用」回填到生图画师段；模块里的模型/尺寸/步数/CFG/采样器只用于本批，不自动写回生成页。
+- 生成时把候选串拼进最终 `prompt`（本项目的 `stylePrompt` 不进主进程 API 载荷），每张完成后刷新历史。验证按范围做了 typecheck / build / `verify` / `verify:canvas` 与隔离数据目检，不默认跑 GUI 冒烟。

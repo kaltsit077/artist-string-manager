@@ -113,10 +113,11 @@ Group rows are draggable: dropping one group onto another re-parents it (its key
 A second product module, deliberately separate from the prompt library.
 
 - Data: `data/generate/settings.json` (API key, default model, optional endpoint), `data/generate/history.json` (last 200 runs), `data/generate/images/*.png`. None of it touches the library files.
-- IPC: `gen:options`, `gen:settings`, `gen:save`, `gen:test`, `gen:run`, `gen:history`, `gen:delete`, `gen:open-folder`, `gen:quote`, `gen:export-zip`, `gen:convert-index`, `gen:save-history`, `image:base64`. The API key never crosses IPC after it is saved: `gen:settings` returns only `hasKey`, account tails and the last four characters. Multiple accounts live in `settings.json#accounts` with an `activeId`; a legacy single `apiKey` is migrated to the first account on load. `gen:test` returns subscription info (Anlas/tier/expiry) and refreshes it on success. Outbound NAI requests use an injected fetcher backed by Electron `net.fetch` so system proxy/VPN is honored; manual proxy modes configure an isolated `session.fromPartition('nai-proxy')`, leaving other network features untouched.
-- Generation extras (vibe transfer / precise references / character captions / local Anlas estimate) live in `electron/lib/gen-extras.ts` and are applied after `nai-api.buildPayload`; the baseline payload function is untouched. `electron/lib/zip-writer.ts` provides store-only ZIP writing for history export.
+- IPC: `gen:options`, `gen:settings`, `gen:save`, `gen:test`, `gen:run`, `gen:history`, `gen:delete`, `gen:open-folder`, `gen:quote`, `gen:export-zip`, `gen:convert-index`, `gen:save-history`, `image:base64`. The API key never crosses IPC after it is saved: `gen:settings` returns only `hasKey`, account tails and the last four characters. Multiple accounts live in `settings.json#accounts` with an `activeId`; a legacy single `apiKey` is migrated to the first account on load. `gen:test` returns subscription info (Anlas/tier/expiry) and refreshes it on success. Outbound NAI requests use an injected fetcher backed by Electron `net.fetch` so system proxy/VPN is honored; manual proxy modes configure an isolated `session.fromPartition('nai-proxy')`, leaving other network features untouched. While `gen:run` is in flight the main process pushes `gen:progress` to the requesting renderer; preload exposes `onGenProgress` with an unsubscribe callback. Generation now prefers the protocol-level stream: `nai-api.ts#generateBuiltStream` posts to `/ai/generate-image-stream` and reads the length-prefixed MessagePack event stream through the injected `net.fetch` fetcher (its body is a genuine Web `ReadableStream`). `electron/lib/nai-stream.ts` is a zero-dependency incremental frame parser (4-byte big-endian length prefix + minimal msgpack decoder) that yields `intermediate` (JPEG) and `final` (PNG) frames. Each decoded frame is forwarded as `stage: 'frame'` with a `data:` URL plus `step`/`totalSteps`, so the preview window replaces the image step by step; when a sample is saved, `stage: 'image'` carries its `file://` URL and clears the live frame. If the stream endpoint is unavailable (most relays and older services do not implement it), `gen:run` falls back to the original `/ai/generate-image` ZIP path, so single-shot generation still works. Final samples keep their on-disk extension matching the decoded image header (PNG or JPEG).
+- Generation extras (vibe transfer / precise references / character captions / local Anlas estimate) live in `electron/lib/gen-extras.ts` and are applied after `nai-api.buildPayload`; the baseline payload function is untouched. `gen:quote` now also returns `remainingCount` (cached Anlas divided by the average per-image cost under the current parameters, including batch count and reference surcharges) and `free` (Opus subscription discount conditions met); the UI shows either "还够约 N 张" or "订阅条件内免费" instead of a bare balance. `electron/lib/zip-writer.ts` provides store-only ZIP writing for history export.
 - `nai-api.cjs` builds the request body (V4.5/V4 use `params_version: 3` plus `v4_prompt` / `v4_negative_prompt`; V3 uses the flat body), posts to `/ai/generate-image`, and unpacks the returned ZIP with a minimal central-directory reader (`zlib.inflateRawSync` for deflate entries, stored entries copied as-is).
-- Each sample is written as `generate/images/<timestamp>_<n>.png`; the run is appended to history with its full parameter set, and `gen:history` returns records with `file://` URLs for the gallery.
+- Each sample is written as `generate/images/<timestamp>_<n>.png`; the run is appended to history with its full parameter set, and `gen:history` returns records with `file://` URLs for the gallery. Each image also carries an absolute `abs` path so the renderer can hand a history image to `images:import` without doing filesystem work itself. The shared `HistoryImagePicker` (`src/components/ui/HistoryImagePicker.tsx`) lists deduplicated history images with prompt/model search and is reused by two entry points: the tag thumbnail strip (copies into the entry's image folder and sets the preview via `importPreviewFrom`) and the img2img reference zone (reads through `image:base64`).
+- Prompt segments carry a `locked` flag persisted with the rest of `promptSegments`. `format.backfillSegments` fills non-locked slots in order and leaves locked slots untouched (a locked segment first consumes the incoming segment with the same name, so its content never shows up as a duplicate tail segment); `GenView.backfill` uses it for both the segment list and the negative list, and reports the kept count in the toast. The preview's backfill panel compares records per segment via `diff.segmentDiffs` (name-first pairing, positional fallback) and renders each changed segment inline with green added / red removed tokens using the `--ok` / `--danger` semantic pairs.
 - The renderer has a `generate` view next to `library`, switched from the sidebar segmented control. `state.module` is persisted in localStorage; the combination panel is hidden while genering so the form and gallery get the full width.
 
 ## Why Electron (not Tauri)
@@ -214,7 +215,7 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 | 词库状态与写盘顺序 | `src/store/library.tsx`（内存先改 → `groups:save` → snapshot 回填） |
 | 缩略图缓存 | `src/lib/thumbs.ts`（模块级 Map，按 `folder\npreferred` 缓存） |
 | 输入框右键菜单 | `src/components/ui/InputContextMenu.tsx`（`clipboard:read` 回写，不依赖 `execCommand`） |
-| 主进程 / preload / 小窗 | `electron/main.ts`、`preload.ts`、`quick-preload.ts`，与旧版逐通道一致（55/55） |
+| 主进程 / preload / 小窗 | `electron/main.ts`、`preload.ts`（小窗与主窗同一份，见「词库小窗 = 词库本体」） |
 
 布局差异（有意为之）：React 版是「五个页签」而非旧版的侧栏 + 组合栏 + 生图模块切换；组合栏改成独立页签，发送到生图通过按钮传递提示词。数据格式、IPC 契约、图片目录与回收站规则完全不变。
 
@@ -229,6 +230,331 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 | 词库状态与写盘顺序 | `src/store/library.tsx`（内存先改 → `groups:save` → snapshot 回填） |
 | 缩略图缓存 | `src/lib/thumbs.ts`（模块级 Map，按 `folder\npreferred` 缓存） |
 | 输入框右键菜单 | `src/components/ui/InputContextMenu.tsx`（`clipboard:read` 回写，不依赖 `execCommand`） |
-| 主进程 / preload / 小窗 | `electron/main.ts`、`preload.ts`、`quick-preload.ts`，与旧版逐通道一致（55/55） |
+| 主进程 / preload / 小窗 | `electron/main.ts`、`preload.ts`（小窗与主窗同一份，见「词库小窗 = 词库本体」） |
 
 布局差异（有意为之）：React 版是「五个页签」而非旧版的侧栏 + 组合栏 + 生图模块切换；组合栏改成独立页签，发送到生图通过按钮传递提示词。数据格式、IPC 契约、图片目录与回收站规则完全不变。
+
+## 页签与显隐（keep-alive）
+
+五个页签（`生图 / 历史 / 词库 / 词典 / 图片创作`）共用一条规则：**切页签只改显隐，不卸载**。
+
+- `src/App.tsx` 把每个页签放进一个 `.tab-host`（`hidden` 控制可见），**首次访问才挂载**，之后常驻。启动不白跑五个页签，之后切走再切回来，输入内容、画布窗口、滚动位置、搜索词都还在。
+- 页签组件不负责「切回来时重新拉数据」：需要同步的订阅 `lib/history-bus.ts`（历史变更广播），其余状态自己持有。
+- 依赖 `display:none` 后重新量尺寸的模块（漫画卡片、图片工具）接收 `active` 属性，在变为可见时重新测量。
+
+跨页一次性投递（`prefill` 回填提示词、`droppedImage` 拖入图片、`DictIntent` 带词进词典）必须由接收方消费一次并回调清空，不能依赖挂载时机：接收方用 `at` 时间戳去重，消费完调用 `onPrefillDone` / `onDropDone` / `onIntentDone` 把来源置空。否则页签一旦重新挂载，旧投递会被重放——`prefill.hint='replace'` 会把整组提示词分段换回上一次回填的内容，并被防抖落盘写进 `settings.json#promptSegments`。
+
+提示词分段落盘是 800ms 防抖写 `data/generate/settings.json`，写前比对上次快照，内容没变就不写，避免「读回来立刻写回去」把磁盘当草稿纸。
+
+## 图片工具（裁剪 + 文字，一份文档）
+
+「图片创作」第三个位置是 `图片工具`（`components/comic/ImageWorkbench.tsx`），它把原来的「图片文字编辑」和新增的裁剪合并成同一份文档：**原图 + 裁剪窗口 + 文字图层**。
+
+- **裁剪不是换图，是取景**：`CropRect` 用原图像素记录窗口，原图始终留着；`render.ts#renderImageDoc` 导出时只把画布原点平移 `-crop.x/-crop.y`，再把文字图层画在原图坐标系上。所以裁剪可以随时重来，不需要「撤销上一步」的历史栈，也不会出现「裁完再裁像素被吃掉」。
+- **文字图层坐标的基准只有原图百分比**：预览用 `lib/image-edit.ts#layerInCrop` 换成窗口内百分比，拖动时用 `pointInCrop` 换回原图百分比。先加字再裁剪、先裁剪再加字，文字都粘在画面内容上。
+- **几何只有一份**：`src/lib/image-edit.ts` 负责矩形的收口（`clampCrop` / `resizeCrop` / `fitRatio` / `moveCrop`）与坐标换算，组件只把指针位移除以显示缩放传进来；没有第二套裁剪算式。
+- **渲染只有一份**：文字模式的画面由 `CanvasStage` + `paintScene` 画（见下节「图片区渲染」），导出 `renderImageDoc` 走同一套；裁剪模式下文字退成只读参考层（`TextLayerOverlay` + `render.ts#textLayerStyle`），只用来对照位置，不参与拖动。
+- **图层编辑只有一份**：`components/comic/TextLayers.tsx` 的 `TextLayerPanel`（面板字段）同时给图片工具和漫画卡片用；画布内拖动统一由 `CanvasStage` 的 `onMoveText` 处理，两边唯一的差别是「百分比相对谁」（卡片的画布 = 设计坐标、图片工具的画布 = 取景窗口原图像素）——由宿主换算，组件本身不认坐标系。
+- **裁好的图可以交给卡片**：图片工具的「用作漫画主图 / 用作文字卡片配图」只传裁剪后的画面，不把文字烘焙成像素；投递类型是 `useComicShared.ts#ImageHandoff`（`at` 去重、消费方取用后回调清空），卡片里仍可用同一套编辑器继续加字。
+- 不把漫画卡片的「图片调整（适配/缩放/位置）」搬过来：那是卡片版式里的取景参数，属于卡片文档，不是图片本身的裁剪。两者共用的只有底层绘制函数。
+- 数据契约不变：全部是内存态，产物仍是本地下载的 PNG，不新增 IPC、不写 `data/`。
+
+## 图片区渲染：Scene（纯几何）+ paintScene（唯一绘制入口）
+
+漫画卡的图片框、文字卡片的配图、图片工具的取景窗，原来是三种成像方式（DOM `object-fit` + `transform`、拼接 `<img>` 条、canvas 导出），预览与导出各写一遍，打码也各有各的假图样。现在统一成三层，横向覆盖这三处：
+
+| 层 | 文件 | 职责 | 明确不做 |
+| --- | --- | --- | --- |
+| 数据 | `components/comic/scene.ts` | `Scene = { width, height, pictures, texts, fit, scale, x, y, gap }`；`pictureRects` / `measureTextRect` / `textBoxes` / `hitTest` 全是纯函数 | 不碰 DOM、React、指针、图片解码 |
+| 绘制 | `components/comic/paint.ts` | `paintScene(ctx, scene, images, options)`：底色 → 图 → 底部渐隐（`fadeBottom`）→ 字（或打码）→ 选中框，返回 `{ boxes }` | 不读 React state、不认识卡片字段 |
+| 交互 | `components/comic/CanvasStage.tsx` | 按 `dpr` 设 canvas 像素、调 `paintScene`、用返回的 `boxes` 做命中与拖动 | 不自己算排版、不写第二套坐标换算 |
+
+- **预览与导出共用同一套绘制函数**：预览 `CanvasStage` 1:1 调 `paintScene`；导出 `render.ts#renderComicCard` 建同一个 `cardScene(data)`，按 `multiplier` 倍数画进 frameCanvas 再贴回；`renderImageDoc` 用它画取景画面 + 文字图层。像素差只来自倍数，不来自两套代码。
+- **坐标只有一套**：Scene 用「画布坐标」（漫画卡 = `568 × comicFrameHeight(frameH)`；图片工具 = 取景窗口的原图像素）。文字位置存百分比（相对画布），换画布尺寸、换 dpr 都不漂。
+- **绘制即布局**：`paintScene` 顺带返回每个文字框，交互层直接拿它做命中检测与选中框；排版只在 `scene.ts` 算一次，没有再写一份「量字宽」。
+- **React 的职责不变**：卡片字段、面板、文字输入、双击编辑、上传、下载仍在 React 里；canvas 只是这块图片区的显示层。
+- **底部渐隐属于绘制，不属于 CSS**：漫画卡图片区底部往上渐隐到白（120 设计像素，`render.ts#FRAME_FADE_H`）由 `paintScene` 的 `fadeBottom` 画在「图之后、字与涂抹之前」，预览 `CanvasStage` 与导出 `renderComicCard` 传同一个值。之前它是 `.comic-image-wrap::before`，只在 DOM 上成立，导出图因此没有这层过渡；不要再往图片区加「导出看不见」的 CSS 装饰。
+- **为什么现在不用 Konva**：当前交互只有「单层文字拖动 + 图片位移」，`hitTest` 十行左右且与绘制同源，比引入一层事务状态更小。真需要多图层选中、分组、变换手柄时再评估——`CanvasStage` 是唯一要改的边界。
+
+## 马赛克是可复用的图像效果（`mosaic.ts`）
+
+`components/comic/mosaic.ts` 只做一件事：把矩形变成马赛克。谁需要谁调，组件里不再有固定图样。
+
+- **两种取样源，物理不同但都是「块」**：
+  - `pixelate(ctx, rect, cell)` —— **照片上的打码**。把矩形内**已经画在该 canvas 上**的像素缩到「列数 × 行数」的小 canvas（`imageSmoothingEnabled = true` 即每格取平均色），再用 `imageSmoothingEnabled = false` 硬边放大回去。与微信 / PS 的像素化同源，块色就是底图本身。
+  - `paperMosaic(ctx, rects, cell)` —— **白纸上的字**（标题 / 正文 / 评论 / 文字卡片正文）。纸面没有像素可采（像素化等于白块），改用近黑块 `PAPER_TONES` 遮挡（「口口」式涂黑，五档 8~31 的亮度差让格子边界看得见，纯 `#000` 会退化成一条黑条），`toneAt(row, col)` 固定 hash 保证预览与导出同色，起点对齐格网（`Math.floor(x/unit)*unit`）避免半格错位。
+  - `mosaic(ctx, rect, source, cell)` 是两者统一入口（`source: 'image' | 'paper'`）。
+- **格子大小只有一个来源**：照片 10px（`MOSAIC_CELL`）；白纸按字号 `paperCell(fontSize) = clamp(round(fontSize/3), 3, 8)`（15→5、18→6、12→4）。`render.ts#mosaicStyle` 用它生成 DOM 预演的 `background-size`，导出用它算 canvas 格子，两边同值。
+- **打码不改排版**：`SceneText.censor` 只决定「画字还是盖块」，`measureTextRect` 仍按不画字时的占位算框——打码前后位置一致，选中框不会跳。
+- 反例（已删除，不要再写回来）：把六个品牌褐灰做成 24px 平铺 `data:` SVG 贴在元素背景上——与底图像素无关、格子过细且重复可见，那正是原来那个「假马赛克」。
+
+## 点赞圆标：一条路径两处用
+
+点赞按钮有两态（未点赞＝灰描边圆 +「点赞」；已点赞＝青实心圆 +「名字 点赞了此帖」）。圆里的图形按参考图逐像素描摹 1:1 复刻，存成 `render.ts#LIKE_GLYPH_PATH`：100×100 归一坐标（圆心 `(50,50)`、直径 100），一条 `d` 里三个环——主体（粗圆环 + 左下斜把手 + 右侧短横）、圆环内的水滴形孔、右上角小圆点，`evenodd` 填充自动镂空。
+
+- **预览与导出同源**：预览 `LikeGlyph.tsx` 用 `<path d>`，导出 `drawLikeGlyph` 用 `Path2D(d)` + `ctx.fill(path, 'evenodd')`；两者的缩放方框都是「圆的外接方框」（漫画卡 46 / 文字卡片 36），路径自带留白，不再各算一次图形尺寸。
+- **颜色也共用常量**：`LIKE_ACTIVE_COLOR = #29ddd7`、`LIKE_IDLE_COLOR = #9c9c9c`，`comic.css` 两处圆标的 `color` / `background` / `box-shadow` 与 canvas 的 `fillStyle` / `strokeStyle` 对齐；描边仍是 2px。
+- 不改 `likedBy` 数据契约、不新增依赖：原来的 `userGlyph`（手画实心头 + 肩）与预览的 lucide `UserRound` 一起删掉，避免「预览一套、导出一套」。
+
+## 卡片的裁剪入口（与图片工具同一份裁剪舞台）
+
+漫画动态卡片与文字卡片也要裁剪，但卡片的画布是**固定版式的窗口**（568×框高 / 556×372），在窗口里塞一个裁剪框会和「缩放 + 水平/垂直位置」抢同一块指针，所以裁剪单独开在弹窗里做。
+
+- **裁剪交互只有一份**：`components/comic/CropStage.tsx`。容器 + 一张 `object-fit: contain` 的图 + 裁剪框（压暗、三分线、八个把手），拖动的位移除以实测显示缩放后交给 `lib/image-edit.ts` 的纯函数；它不持有裁剪状态，也不认识调用方。图片工具的裁剪模式与两个卡片的弹窗都用它。
+- **卡片图片是「画面 + 出身」**：`render.ts#ComicPicture = { src, original?, crop? }`。`src` 就是画到卡片上的那张画面；裁剪确认时用 `renderImageDoc` 按原图裁出一张新画面存进 `src`，原图留在 `original`、矩形留在 `crop`——所以「撤销裁剪」能回整张，再打开弹窗还停在原来的框上继续改。
+- **为什么不把 `crop` 直接喂给卡片渲染**：卡片的 `src` 是「已经裁好的那一张画面」，`crop` 只记出身。Scene 里的 `crop` 语义是「画布就是取景窗口」（只有图片工具该传：src 是原图、画布 = 窗口像素、平移 `-crop.x/-crop.y` 后 1:1 映射）。卡片若也带 `crop`，画面会被整体推偏，而且 适配 / 缩放 / 位移 / 多图拼接 全被跳过。这条分界写在 `render.ts#cardScene`（只传 `src`），并由 `verify:segments` 的「卡片画面已裁好」断言守住。
+- **入口位置**：漫画卡片在「图片调整」标题右侧（单图）与缩略图列表每一行（多图按张裁，拼接顺序与位移不受影响）；文字卡片在「配图」区块。`ImageCropDialog` 只有一份，两个卡片共用。
+- 裁剪不替代图片调整：`适配方式 / 缩放 / 水平位置 / 垂直位置 / 框高` 仍作用在裁剪后的画面上，「填满裁切」会把它放大填满图框（提示里已写明，想要完整画面切到「完整显示」）。
+
+## 提示词联想的来源
+
+`src/lib/tag-suggest.ts` 只做纯计算，`src/components/ui/TagSuggestTextarea.tsx` 只做取值与渲染，两个来源合并成一条候选列表：
+
+- **词库**（始终开）：命中 `groups` 里的词条，带分组前缀/后缀与权重，排在前面；
+- **词典**（`settings.json#dictSuggest` 开关，默认开）：停止输入 180ms 后查一次离线 Danbooru 词典（`dict:search`），中文一两个字即触发、英文至少两个字符；查询用世代号丢弃过期响应，不做轮询。
+
+关掉开关后输入过程完全不碰词典索引，只留自己的词库。词典页（`DictView` / `DictPanel`）仍保留检索、建组与词典维护（下载/导入/翻译设置），但不再是插入词条的唯一入口。
+
+## 提示词右键加权
+
+在提示词分段框里选中若干词条，右键 → 「加权选中词」→ 0.1 ~ 2.0（步长 0.1，共 20 档），或「取消权重」（回到 1）。
+
+- **语法只有一个来源**：`lib/format.ts#parseTagWeight` 认 `1.2::tag::`（本应用输出）与 `(tag:1.2)`（外部粘贴），`formatTagWeight` 负责写回；`splitPromptTags`、`reweightSelection`、右键菜单都走这对函数，不再各写一份正则。`artist-draw.ts` 的抽卡解析保有自己的 0~10 生成语义，属于另一条链路，不在这里合并。
+- **只动词条**：`reweightSelection` 按逗号/换行切开，逐条套权重，缩进、空格、分隔符原样保留；权重 1 等于取消，词条回到裸文本；越界值钳到 [-10, 10]（与 `domain.ts#clampWeight` 同规则）。
+- **不改选区**：改写后保持同一段被选中，方便连着调档位。菜单本身由 `components/ui/InputContextMenu.tsx` 生成，只对带 `data-prompt-selection="1"` 的可写输入框出现。
+- **二级菜单是一层通用能力**：`MenuItem.children`（可选）让 `ContextMenu` 展开子菜单，子菜单与父菜单共用 `.ctx-menu` 皮肤。坐标不用 CSS 的 `left:100%`（会以父项内容盒为基准、压在主菜单上），而是取父项实测矩形后用 `position: fixed` 定位：右侧放不下翻到左侧，上下夹回视口。其它右键菜单不受影响，需要时直接加 `children` 即可。
+
+## 提示词词条清单（PromptTagList）
+
+一段提示词挤进去 90 多条词条后，正文里看不出「同一个词写了两遍」。词条清单是分段正文的派生视图：默认收起，点段头的「N 词条」展开，一行一条；行内可跳定位、改权重、去重、删除。
+
+- **归组规则只有一份**：`lib/format.ts#groupPromptTags` 按逗号/换行切词条，用 `tagKey` 比较（大小写、下划线、前后与重复空格都不算差异；与主进程词典 `normalizeKey` 同规则）。**组序 = 首次出现顺序**，不做字母排序，读到的顺序仍是提示词顺序；重复项合到一组并记 `count`、每次的 `weights` 与字符位置 `occurrences`。`splitPromptTags` 也改用 `tagKey`，比较键不再各写一遍。
+- **跳转**：点一行按 `occurrences` 把正文里对应的一条选中；重复项再点跳到下一处。`PromptSegments#locateTag` 用同款样式的影子元素量出折行后的高度，再滚文本框，不是粗略按字符数估算。
+- **编辑只有一份正文**：改权重 / 去重 / 删除分别走 `lib/format.ts#reweightTag` / `dedupeTag` / `removeTag`，结果直接写回同一段 `textarea`。三者与右键加权共用 `mapPromptTags` 的切分与分隔符保留逻辑，权重语法仍只认 `parseTagWeight` / `formatTagWeight`。清单不新增字段、不落盘，展开态只是会话内的视觉状态。
+- **权重语义**：改一次统一该词条的全部出现（含重复项）；去重保留**首次出现及其当时的权重**；删除移除全部出现。同项权重不同时默认显示首次值，悬停下拉可改。
+- **视觉**：默认只显示词条、中文与 `×N`；权重下拉、去重、删除在行悬停 / 键盘聚焦时才出现（`.ptags-row:hover/:focus-within`）。重复项只用一道朱砂边和浅底提示，正文保持正常墨色，不用整行红字红块。
+- **中文来源**：清单挂载时（即展开时）批量 `dictLookup` 查离线词典，结果进模块级缓存，查不到记哨兵值不重复查；查不到就只显示英文。自定义描述短语大多不在 Danbooru 词典里，这是预期结果——不自动调用在线翻译（会消耗用户自备的 Google API 额度）。
+- **跨段重复**：`PromptSegments` 用同一份 `groupPromptTags` 建「词条 → 启用段」索引，清单对「别的段也写过」的行标「另 N 段」。只在本段找重复会漏掉真正会被重复发送的情况。
+- **守住「不吞词条」**：`verify:segments` 断言归组顺序、计数、位置、权重保留，以及「清单计数之和 == `countTags`」；副本 `verify-ptags.cjs` 断言跳转 / 权重 / 去重 / 删除的界面行为。
+
+### 提示词区域的功能整合（2026-12）
+
+同一件事只留一个入口：
+
+| 原来 | 现在 | 理由 |
+| --- | --- | --- |
+| 段头只显示「N 词条」，另需要入口看清单 | 「N 词条」本身是清单开关 | 一个位置既报数又展开，不再多加一个按钮 |
+| 「从词库选」是文字按钮，锁/存库/拆分是图标按钮 | 取词并入工具簇（Library 图标） | 同一层级的动作只用一种控件形态 |
+| 段头另有「存入词库」图标 | 收进词库选择器页脚（「把这一段存进词库…」） | 取词与存词是同一件事的两个方向，放在同一个抽屉里；段头少一个图标 |
+| 页脚「全部收起」「全部展开」两个互斥按钮 | 一个切换按钮 | 两个按钮永远只有一个是可用的 |
+| 「下载离线词库」挂在「NAI 角色提示词」标题上 | 挪到「词典联想」旁 | 它属于词典维护，与角色提示词无关 |
+| 预设只有「选中即应用」的下拉（看着像在挑名字，没有应用动作） | 下拉只管选择，另加「应用」按钮（2026-12-12） | 应用会重排段数与段名，得是一个看得见的动作；选中即应用看不出有没有生效 |
+
+分段预设的语义与状态契约（`PromptSegments` + `GenView#applyPreset` + `lib/format.ts#fillPresetSegments`）：
+
+- 一个预设 = 一份分段快照：`{ id, name, segments[], negativeSegments? }`。**应用时只取结构**（段数、每段名字、`group`、`enabled` / `locked` 标记），预设里存的文字不再回填——否则用「规范 7 段」这种空骨架预设一键就会把当前正文清空。
+- 应用规则（`fillPresetSegments(preset, current)`）：现有文字按顺序一格一格放进预设的段里，**不丢内容**；现有分段比预设多时，多出来的段全部并进最后一格（`mergeSegmentText` 拼接，保序）；空段不占格子；灌进某一格的内容原本全是停用的，这一格就跟着停用（搁置的内容不会因为应用预设突然被发出去）。
+- 老预设没有 `negativeSegments` 时不动当前负面；有就按同一规则把当前负面灌进负面预设的格子。
+- 因为不覆盖内容，应用不再弹确认框；下拉只改选中态，「应用」按钮在没选中时禁用，应用完保留选中值（想再应用一次直接再点）。
+- `onApplyPreset` 回传 `boolean`（是否真的应用）：预设已被删掉时返回 `false`，`PromptSegments` 保持当前内容与选中值不动。
+
+### 提示词翻译：右键只读结果（2026-12）
+
+提示词框右键多了「翻译选中内容 / 翻译这一段」（有选中就翻选中，没选中翻整框），结果是一张浮层（`ui/TranslateCard.tsx`），**只用于查看与复制，绝不回写提示词**——中文进 NAI 正文没有意义。
+
+- 拆分只走 `lib/format.ts#splitPromptTags`（同一套权重语法与 `artist:` 前缀规则），每条词条一行；重复词条只翻一次。
+- 中文来源两级：先 `api.dictLookup`（离线 Danbooru 词典），词典没覆盖的再走 `api.translateGoogle`（密钥在「词典 → Google 翻译设置」，落盘 `data/translation.json`）。单批上限 128 条，`lib/translate.ts` 负责分批；某批失败只记错误，已拿到的中文照常显示。
+- 浮层层级取 `--z-popover`，位置按实测尺寸夹回视口，Esc / 点空白关闭。
+
+## 写入词库的目标分组：只有一个控件（2026-12）
+
+「把词条存到哪个分组」原来有四种写法：`GenView` 的「目标目录 + 目标文件夹」两段下拉、`ArchiveDialog` 的两个原生 `<select>`、`ImportDialog` 的 `SearchSelect`、`LibraryView` 的 `TargetPicker` 弹层。同样的选择在不同弹层里长得不一样，而且两段下拉**不是真正的多级路径**（目录本身不可写、文件夹只有一层含义），三级目录只能靠「文件夹」那一格里的相对路径猜。
+
+现在统一为 `components/library/GroupSelect.tsx`：
+
+- 选项来自 `lib/domain.ts#groupTargets(groups, sections)`：只列**能直接挂词条**的分组（父分组与「整合串」不出现），带完整路径、父级提示与层级，先按目录顺序再按路径排序。
+- 下拉用 `SearchSelect`：一行是分组名、第二行是父级路径，同名子分组（画师 / 2D vs 画师 / 油画）靠这一行区分；搜索匹配名字与路径。
+- 表单弹层用它时只写 `type: 'group'`（`FormDialog#FormField`），不再自己拼 `select`。
+- 需要子集时用 `filter`（导入按模式只列画师/非画师）、需要排除时用 `exclude`（移动不能移到自己）、「整合串」这种特例用 `extra` 补进来。
+- `TargetPicker`（移动/复制弹层）选项同样来自 `groupTargets`，只是按列表铺开。
+- 导入确认表每行也是它（`ImportDialog` 的 review 行）：那里只显示分组名会分不清同名子分组，所以哪怕列宽 160px 也用同一个控件。
+
+`SearchSelect` 的浮层挂在 `document.body`（`position: fixed` + 打开时实测坐标，下面放不下就翻到上方），层级取 `--z-popover`：这样它放进滚动容器（导入确认表 `.review-list` 有 `overflow: auto`）或 transform 容器里都不会被裁掉。因此**不要**再给它加绝对定位的备用样式。
+
+**禁止**再写「目标目录 + 目标文件夹」两级下拉，也不要为了某个弹层另拼一份 `categoryOptions` 选项。`dirOptions` / `descendantFolders` / `childFolders` 只是树形工具函数，不再用于选择写入目标。
+
+## 生图页的词库入口：坞里一个「词库」项 + 每段一个按钮（2026-12）
+
+生图页原来有五处词库入口：模块坞里的「词库」和「词典」两个窗口、每段的「从词库取词」和「存入词库」两个图标、右键「添加到词库」。收敛后：
+
+| 原来 | 现在 |
+| --- | --- |
+| 坞里「词库」「词典」两个模块 | 坞里一个「词库」项，点它打开**词库小窗**（置顶浮窗，内部「词库 / 词典」两页签，见下节 `LibraryModule`）；画布上不再有词库窗口 |
+| 段头取词（Library 图标）+ 存词（BookmarkPlus 图标） | 只留取词图标；「把这一段存进词库…」放在词库选择器页脚（同一个抽屉里取词与存词） |
+| 右键「将选中内容添加到词库」 | 保留（上下文动作，不占版面） |
+
+- **模块清单**：`CanvasModuleId` 只剩 8 个窗口模块，`library` 已删除；坞里的「词库」是 `CanvasWorkbench#onOpenQuickLibrary` 渲染的一个独立坞项（不是画布窗口、不可拖入画布），`GenView` 把它接到 `api.openQuickPalette()`。
+- **旧布局**：`normalizeCanvas` 里 `output`/`gallery → preview` 的迁移保留；旧 `dict` / `library` 窗口按未知模块丢弃（词库改走浮窗，不再占画布），已保存的布局下次打开只剩有效窗口。`verify-canvas` 有对应用例。
+- **页签 keep-alive**：`LibraryModule` 只切显隐、不卸载，词典首次访问才挂载（与壳层页签同一规则）；词库右键「在 Danbooru 标签词典中查找」只把 `DictIntent` 递进模块，由模块切到词典页，不再另开窗口。
+- **存词只有一条路**：整段入库和选中入库都走 `GenView` 的两个 `FormDialog`（目标分组都是 `GroupSelect`），写库动作只有 `addEntriesToLibrary` / `lib.mutate` 两处。
+
+## 词库小窗 = 词库本体（2026-12）
+
+小窗不再是一套独立页面。原来它有 `quick/quick-palette.html` + `quick/quick-palette.js` + `electron/quick-preload.ts`，自己在 DOM 里排「分组 → 主题 → 词条」，自己走 `quick:groups-save` 写盘：同一份 `data/artist_group_tags.json` 有两条写入路径、两套功能集（小窗没有图片、变体、撤回，词库没有它的主题分组）。现已全部删除。
+
+现在的形态：
+
+| 旧 | 现在 |
+| --- | --- |
+| 独立的 `quick-palette.html` 页面 | 主进程 `loadFile(dist/index.html, { query: { quick: '1' } })`，渲染层 `src/main.tsx` 按参数分流到 `src/QuickApp.tsx` |
+| `quick-preload.ts`（5 个方法）+ `quick:groups-save` | 与主窗同一份 `preload.ts`，写盘只有 `groups:save` |
+| 自研主题分组、复制按钮 | `LibraryModule` → `LibraryView compact`：卡片、图片、右键菜单、编辑与主窗完全一致 |
+
+- **小窗只补窗口自己的东西**：`QuickApp` 里只有置顶开关、导入弹窗、`Toast` / `ConfirmHost` / 输入框右键菜单；版式是 `.quick-shell` 一条置顶栏 + 整块 `.lib-module`，视图样式继续用 `.library-view.is-canvas`。禁止再往 `QuickApp` 里加第二套词条列表。
+- **两个窗口共享一份数据**：主进程在 `groups:save` / `sections:save` 后 `broadcastLibrary(event.sender)` 推 `library:changed`，`store/library.tsx` 订阅后静默重读（发送方自己不会被推）。缺了这一步，两个窗口会各拿旧副本互相覆盖。
+- **置顶按发起窗口算**：`window:topmost` 用 `BrowserWindow.fromWebContents(event.sender)`，主窗与小窗各设各的；不再有 `window:quick-topmost`。
+- **入口只有一个**：生图页模块坞里的「词库」项。顶栏原来的「小窗」按钮、词库页里原来的「打开小窗」按钮都已删除（点开的就是同一个东西，再放第二个入口等于重复）。
+
+## 角色提示词：右侧抽拉抽屉（2026-12）
+
+角色提示词不再占提示词栏的版面：入口是**提示词窗口标题栏上的小三角**（`GenView#charToggle`，`CanvasWorkbench#titleActions` 渲染在折叠/最小化之前；图生图工作台放在栏头）。三角朝右=抽屉关、朝下=抽屉开，模型上限超了在角上点一个朱砂点；提示词正文滚到哪儿都点得到，不必先滚回最上面。
+
+- **数据还是那一份**：仍是 `params.charCaptions`（落盘 `data/generate/settings.json`）。模型能力、上限、已启用数只由 `components/gen/CharacterPrompts.tsx#characterPromptInfo` 算一次，三角的提示与抽屉页眉共用；增删改走同文件的 `characterPromptTools` 回写整份数组，不新建状态、不新建表结构。
+- **入口只有一处**：`GenParams` 里原来那行 `.char-entry`（整宽按钮）已删，不要再往提示词表单顶部加第二个入口。
+- **抽屉只有一处**：`GenView` 里的 `charPanel`（`.char-drawer`）。画布模式下作为 `CanvasWorkbench` 的 `rightPanel` 放进 `.cw-shell`（贴内缘、与画布区等高、不压工具条）；图生图工作台放进 `.gen-stage`（上下各让一个 `--gap-3`）。不要再往抽屉里套第二个可滚动容器，也不要把浮层放进 `.cw-world` 这类 transform 容器。
+- **两个滚动区互不影响**：抽屉内容用 `.char-drawer-body{overflow:auto}`，画布里的提示词窗口用 `.cw-win-body{overflow:auto}`；工作台模式下提示词栏靠 `.text-bench / .img2img-bench { grid-template-rows: minmax(0,1fr) }` 锁成视口高度，靠 `.bench-prompts-body` 自己滚，整块工作台不再被内容撑长。
+- **行为**：不开蒙层、不锁页面滚动、不抢焦点；Esc 与页眉 × 收起（弹窗开着时不抢 Esc，与组合抽屉同一套判断）；关着的抽屉 `visibility:hidden`，不留在 Tab 顺序里。
+- **工作台模式暂停用**：`GenView#BENCH_ENABLED = false` —— 文生图固定走自由画布，工具条上的「工作台 / 画布」切换一并收起。恢复时改回 `true` 即可，三栏代码与抽屉容器都还在，不要另写一套。
+
+## 历史与版本线：只有一个「加载参数」（2026-12）
+
+历史卡右键原来有「对照并回填」（先开预览看差异、确认后再回填）和「以此版继续」（直接回填并接上版本线）两项，做的其实是同一件事，只差一次确认。现在合并为一个「加载参数」：
+
+- **唯一实现**：`GenView#continueFrom(rec, imageIndex = 0)` = `backfill(rec, imageIndex)` + `setLineageParent(...)`。历史卡右键（`GenResult`）、版本线行内按钮（`VersionLine`）、看图窗右键（`ImagePreview#onLoadParams`）三处都调它，不再各挂一个回调（原来的 `onBackfill` / `onContinue` 双 prop 已删）。同一个词「加载参数」在任何位置都是同一个行为，不做「这里只回填、那里顺便接版本线」的分叉。
+- **种子按「这张图」取**：`backfill(rec, imageIndex)` 读 `params.seeds[imageIndex]`。菜单必须把 `index` 一起传进来——旧 `continueFrom` 只传 `rec`，多图记录永远回填第一张的种子。
+- **看差异的入口还在**：点卡片进预览（`showRecord` → `ImagePreview` 的差异条），在那里确认回填，走的还是同一个 `backfill`；右键菜单不再重复第二个入口。
+- **「当前」跟着这一次加载走**：`continueFrom` 顺带投递 `previewFocus = { id, index, at }`，`ImagePreview` 按 `at` 去重后把 `pos` 指到那张图 —— 加载完参数，看图窗左边「当前」就是刚加载的那一版，不是最近生成的那张。新图生成结束时 `resultId` 变化照旧把 `pos` 归到最新一张。
+
+## 自由画布不自己动（2026-12）
+
+- **容器用 `overflow: clip`，不用 `hidden`**：`hidden` 仍然是「可编程滚动」的容器，窗口里任何 `focus` / `scrollIntoView` 都会把 `.cw-canvas`（或 `.cw-shell`）悄悄滚走一截，看起来就是「点一下折叠的分段，整块画布重定位了」。`clip` 不是滚动容器，这条路径从根上断掉；样式里写 `.cw-canvas` 边框/裁切时不要换回 `hidden`。
+- **窗口体内滚动只写 `scrollTop`**：`PromptSegments#scrollBodyTo` / `#revealInBody` 直接写 `.cw-win-body.scrollTop`，不用 `scrollIntoView`（它会连带滚祖先）。`smooth` 也会被随后的 focus 滚动打断，跳定位一律瞬时。
+- **看图窗只在「适应图片」里重排**：`ImagePreview#onNaturalSize(w, h, apply)` 只有 `apply = true`（页脚「适应图片」）才走 `GenView#fitPreview` 的「按图比例 + 居中到视口」；换图、翻页、挂/卸关联图都不动窗口 —— 窗口摆在哪儿就留在哪儿。折叠中的窗口仍按新图更新 `expandedH`，展开后刚好显示整张图。
+
+## 浮层层级：一张阶梯（2026-12）
+
+`styles/tokens.css` 里的 `--z-*` 是全站唯一的层级表，新增浮层从这里取一档，样式里不再写数字：
+
+| 令牌 | 值 | 用在哪 |
+| --- | --- | --- |
+| `--z-panel` | 40 | 页内板：角色提示词抽屉（`.char-drawer`） |
+| `--z-drawer` | 50 | 外壳级抽屉：组合抽屉 |
+| `--z-modal` | 60 | 模态框与遮罩（`.modal-mask`、词典弹层） |
+| `--z-popover` | 70 | 跟随控件的浮层（`.param-popover`） |
+| `--z-suggest` | 75 | 输入联想、悬停大图（`.tag-suggest`、`.thumb-preview`） |
+| `--z-viewer` | 80 | 图片预览遮罩（`.viewer-mask`） |
+| `--z-menu` | 90 | 上下文菜单（`.ctx-menu`），**必须高于触发它的浮层** |
+| `--z-toast` | 100 | 轻提示 |
+| `--z-confirm` | 120 | 应用内确认框，永远最上 |
+
+反例（本轮修的）：工具条「种子」下拉是 `.param-popover`（原 `z-index:90`），在里面右键时菜单是 `.ctx-menu`（原 `z-index:80`），菜单被自己的触发器盖住，只露出下半截。层级不是「谁后写谁在上」，只认这张表。
+
+## 整串卡：正面 / 负面 / 可替换画师串
+
+
+一条「串」（画师串、画面质量、整合串里的整串）在数据里只有三个字段，全部落在 `data/artist_group_tags.json` 的同一条 tag 上，不另建文件、不另开分组：
+
+| 字段 | 含义 | 缺省 |
+| --- | --- | --- |
+| `text` | 正面提示词 | 必有 |
+| `negative` | 负面提示词 | 没有这个键 = 这条串没有负面 |
+| `variants[]` | 可替换的画师串，元素是 `{ group, name }` 引用 | 没有 = 不挂画师串 |
+
+**拼装只有一处**：`lib/domain.ts#cardParts(tag, variantText)` 返回 `{ positive, negative }` —— 正面 = `text` 后接当前画师串（逗号分隔，空值不补逗号），负面 = `negative`。复制、应用到生图、面板显示一律走它，禁止在组件里自己拼「正面 + 画师串」的顺序。`cardHasNegative(tag)` 区分两种负向：独立负面（`negative` 有内容）与串内负权重（`labels` 里的「含负向」），卡面只出一个「负向」角标，标题里分开说明。
+
+**显示与编辑**：整串卡在任何地方都按「正面 → 负面 → 当前画师串」的次序并列显示，与历史详情页同一套版面。
+
+- `components/library/VariantDeck.tsx`（画面质量卡的变体面板）：正面、负面两个文本框直接可改，停手 600ms 落库；关面板时把未落的改动立刻写掉；草稿只按「组 + 下标」初始化，落库刷新 `base.tag` 不会打断光标。
+- `components/library/Dialogs.tsx#TagEditor`：卡片式分组多出「正面提示词 / 负面提示词」两块，负面留空即删除该键（不写空字符串）。
+- 历史详情（`HistoryView`）只读，但字段名与次序一致：正面提示词 / 负面提示词。
+
+**复制与应用**：`复制正面`（= 正面 + 当前画师串）、`复制负面`、`复制画师串` 三个入口语义互不包含；提示词分段的页脚同样成对（正面块的「复制正面」、负面块的「复制负面」）。`应用到生图` 一次送两段：正面追加进画师段，负面追加进最后一个启用中的负向分段；追加不覆盖、不自动去重——与正面原有的「应用」行为保持同一条规则。
+
+**绑定写入点**：质量卡的 `variants` 是唯一字段，不在画师串卡上存反向引用。三个入口写它——归档弹层（建卡时顺带关联）、质量卡「绑定画师串…」、画师串卡右键「绑定到画面质量串…」。卡片改名或删除后引用失效，面板显示「已失效」而不是消失。
+
+**存库入口**：提示词框右键 →「将选中内容添加到词库」→「整串（正面 + 负面）」只存正文两段，**不再写 variants**；画师串关联统一走下面的归档链路。选「单条 / 按逗号拆」时行为与以前一致。
+
+**兼容**：旧数据没有 `negative`，读出来就是没有负面，不需要迁移；Python 回退版整字典 dump，未知键原样保留；卡片多出的 `source` 只读来路标记不参与任何业务判断。
+
+## 生成 → 归档：一次动作完成拆分、建卡、关联与预览
+
+归档是生成数据流的一部分，不是另一套平行业务。**三个页签保留**，归档动作只挂在两处——生成页「本次生成」缩略图与历史卡右键（右键菜单项 / 历史详情按钮）——两处都打开同一个 `components/archive/ArchiveDialog.tsx`，逻辑只有一份。
+
+**源头与资产**：生成记录（`data/generate/history.json`）是源头，词库卡片是归档后的可复用资产，两者建立明确关联：
+
+- `lib/archive.ts#attachArchive` 是 `archive` 字段的唯一写入点，记录 `{ at, image, roles: [{ role, segmentId, target }] }`。生成页与历史页都调它，不在各自组件里重写 history 读改存。
+- 卡片侧只有只读来路标记 `Tag.source`（`recordId` / `createdAt` / `image` / `at`），仅供追溯展示；不建反向查询、不参与业务判断。这样 `trimHistory` 裁掉老记录后，卡片仍知道自己从哪来。
+- 角色提示词 `charCaptions` 随生成记录落一份快照（`electron/main.ts#normalizeCharCaptions`，与 settings 共用同一规范），回填时读回；老记录没有该字段就保持当前值不动。
+
+**分段的两个概念不能混**：`segment.group` 只表达「这段提示词归到哪个词库分组」，`""` / `null` / 缺失统一读作 `unassigned`（尚未归类），**不是** unknown（系统判断不了）。`lib/format.ts#segmentGroupOf` 是唯一的解释函数，只读取、不改写原始分段。归档用途另记在 `archive.roles`，两者互不写回。
+
+**归档流程**（弹层内一次完成）：
+1. 从记录的 `fields` 取分段，`looksLikeArtistString`（`lib/domain.ts`，词库一键应用共用）预标画师串候选，其余预标画面质量；用户可逐段改派或排除。预标只填弹层选择，不写回 `segment.group`。
+2. 画师串卡与画面质量卡各自「新建 / 查找同内容复用」（`findReusableCard` 按规范化正文匹配）；复用只 bump uses，不覆盖原卡正文。
+3. 画师串引用写进质量卡 `variants`；生成图经 `images:import` 导进两张卡的图片目录并设为预览。
+4. 写 `archive` 回生成记录，卡片留 `source` 标记；生成结果与历史卡出现「已归档」角标。
+
+**词库页职责**：只管理归档后的卡片与变体展示页（`VariantDeck`）。双击任意卡都打开展示页——0 关联时展示卡片自身正文与预览，不再是空白。卡片缩略图与展示页图位都支持外部拖入图片，走 `preload.filePath` + `images:import`，与「从磁盘导入 / 从历史生成选择」共用同一条导入链路。
+
+**旧入口收编**：词库「存整串」不再绑定画师串（去掉了第二条 variants 写入路径）；`ComboDrawer` 是临时拼词草稿，不参与归档、不建立卡片间关系。
+
+## 历史：删除图片（单张 + 批量，2026-12-12）
+
+删除图片只有一份实现：`lib/gen-history.ts#deleteHistoryImages`。`deleteHistoryImage` 是它的单元素调用（只传一个 `{ recordId, file }`），不是第二套规则。三个入口都走它，不各自读改写 `history.json`：
+
+- 生图「历史与素材」右键菜单（单张）；
+- 「历史」页卡片右上角的垃圾桶按钮（单张）；
+- 「历史」页工具栏「选择」进入多选后的批量条「删除选中」（多张，见下）。
+
+- **数据**：记录只存 `files: string[]`，`images` 是主进程读取时按 `files` 展开的视图；`params.seeds` 与 `files` 按下标对齐。删图必须同时摘掉 `files[i]` 与 `params.seeds[i]`，并把界面正在读的 `images` 一起摘掉——只改 `files` 会让后面的种子整体错位、卡片还挂着一张打不开的图。批量删除从后往前按下标摘，一次 `genSaveHistory` 落盘。
+- **按「整条命中」判断，不按张数逐张判断**：这次要删的图片覆盖了某条记录的全部 `files` → 只给该记录打 `trashed`，文件保持不动，回收站里还能完整恢复；只覆盖其中一部分 → 这些文件移进回收站目录（`trashImagesMany` 一次移完），记录保留其余图片。单张时两种判断都退化成原来的行为（整条一张 = `files.length <= 1`）；因此「历史与素材」的单图记录仍不出现「删除这张图片」——它和「移入回收站」是同一件事，只留一个入口。
+- **为什么不能串行调单张**：一条 3 张图的记录里删 2 张，串行会先删 1 张、再遇到「只剩 1 张」而把整条打 `trashed`，没被选中的那张仍留在磁盘上、界面却整条消失。批量入口按整条命中判断，剩下的图照常保留。
+- **回收站范围**：`electron/main.ts#appImageRoots` 让 `images:trash` / `trash:restore` 同时认词库 `images/` 与生成图 `generate/images/`；`.trash` 的裁剪（`pruneTrash`）对目录与单文件一视同仁，按修改时间留最近 30 项。只认词库根时删生成图会静默失败、文件留在原地。
+- **界面跟随**：生图的 `result` 指到删完剩下的那条记录（整条被清空就关掉预览），历史页弹层正开着被删的那张就关掉弹层。
+
+**历史页多选**：`HistoryView` 的 `picking` 只控制形态（卡片点一下 = 勾选，不再打开预览；单张垃圾桶按钮隐藏），`picked` 是 `记录号::文件` 的集合、跨页累积；批量条给「全选本页 / 清空 / 删除选中」，删除前按选中项算出「几条记录会整条进回收站、几张只是文件被移走」再确认，不写笼统的「无法恢复」。退出多选或删完即清空勾选。
+
+**回收站多选（2026-12-12）**：回收站是同一份 `history.json` 的另一个出口，批量能力必须对齐历史页。`GenResult` 的回收站弹层有 `trashPicking` / `trashPicked`（记录号集合），批量条给「全选 / 清空 / 恢复选中 / 永久删除」，多选时隐藏单行的恢复与永久删除按钮（这一行的点击已经在做勾选）。恢复由 `GenView#restoreRecords` 整批写 `trashed: false` 一次落盘；永久删除走主进程 `gen:delete-many`——与单条 `gen:delete` 共用 `lineage.deleteVersion`（子版重挂 / 根版提升的规则不变），一次 `writeGenHistory`、一次刷新历史，逐条 `unlinkSync` 仍在 `genRoot()` 范围内。删除前必须说清「几条记录及其图片、不可恢复」再确认。单条入口保留，两者共用同一份判定，不各写一套。
+
+## AI 创作助手（阶段 1：模型与对话基础设施）
+
+**边界**：AI 的所有网络请求、密钥解密、数据落盘都在主进程；渲染层只通过 `window.artistApp` 的 `ai:*` 窄方法调用（`electron/preload.ts`）。通道注册集中在 `electron/ipc/ai.ts`，`main.ts` 只调用一次 `registerAiIpc({ getRootDir })`，不把 Agent 逻辑塞进 1584 行的主进程文件。
+
+**数据**：`data/ai/`（独立于 `data/generate/`，不改 `history.json` 与 `settings.json` 的结构）
+
+| 文件 | 内容 | 阶段 |
+| --- | --- | --- |
+| `providers.json` | 服务商（`keyCipher` 密文）、模型、`routes.chat`、备用顺序 | 1 |
+| `sessions/<id>.json` | 会话与消息、产物、引用、上下文状态 | 1 |
+| `usage.json` | 每次调用的 token 记账（本地估算） | 1 |
+| `presets.json` | 任务预设（阶段 1 只有空结构） | 2 |
+
+每个文件都带 `version`，版本不一致时先备份再返回兜底结构，不静默改写用户数据。
+
+**为什么 `electron/lib/ai/store.ts` 自己实现原子写**：`main.ts#writeJsonFile` 写失败会静默回落（`catch` 后直接再写一次），会话数据不能这样——失败必须抛给调用方，否则用户以为「已保存」。`backupFile` 也没有保留策略与子目录区分。两条差异都是行为级的，合并进 `main.ts` 会改动现有 gen 的落盘行为，所以 AI 侧独立实现（约 20 行），备份统一进 `data/.backups/ai/`，每个文件留最近 7 份。**这是本模块唯一的存储层例外**，其余 `electron/lib/ai/*`（`providers` / `http` / `secrets` / 后续的 `sse` / `context`）保持纯逻辑：不 import `electron`、不碰 `node:fs`，靠注入 `fetcher` / `safeStorage` 来测。
+
+**为什么不复用 `naiFetch`**：那条链把请求绑在 `session.fromPartition('nai-proxy')` 上，是 NAI 中转站的专用代理规则；AI 请求要走系统代理，共用 session 会让两边的代理设置互相打架。AI 侧用自己的 `mainFetcher()`（`net.fetch`，无 session 参数）。
+
+**密钥**：AI 密钥走 `safeStorage`，不可用时保存直接失败并提示，不降级为明文；`ai:providers` 只返回 `hasKey` + 尾 4 位，密文不出主进程。旧版 NovelAI Token 仍在 `settings.json` 明文，UI 必须如实区分两者，不许统一说成「已加密」。
+
+**错误契约**：错误一律带 `code`（`auth` / `not_found` / `network` / `timeout` / `cancelled` / `rate_limit` / `bad_request` / `provider` / `no_key` / `no_safe_storage` / `invalid_input`），界面按 code 分支，不解析中文文案。连接测试先 `GET /models`；只有 404/405/501 才降级成一次最小 Chat 探测，且必须已有 Model ID——不猜模型名。
+
+**为阶段 3 预留（当前无代码）**：写入编辑器的操作将带 `expectedRevision`，冲突返回 `conflict` 并要求重新读取；`sessions/<id>.json` 的 `artifacts` 记录提案与应用的 `revision`。阶段 1 不改 `promptSegments`、不改生图链路，也不引入工具系统。
+
+**界面层（S1.7–S1.8）**：`AI 创作` 是本仓库的第 6 个页签，遵守既定 keep-alive 规则——首次访问才挂载 `AiStoreProvider`，之后只切显隐。不打开 AI 页就不会读 `data/ai/`、不会订阅 `ai:event`，启动成本为零；反过来，切走再切回来流式回答不丢。三栏布局 216 / 自适应 / 264，`<1280px` 时右栏不占列宽，改成右侧抽屉（CSS 控制，组件只管 `is-open`）。状态中枢在 `src/store/ai.tsx`：增量在 store 里累加，不放在组件内，避免重挂丢内容。
+
+**事件先于返回值到达**：`ai:send` 返回会话快照，但 SSE 增量可能比它先到（IPC 先发后返回）。渲染层用 `pending` 按 `messageId` 缓冲这些增量，收到快照后 `mergePending` 合并并**立刻清空缓冲**——这些事件到达时已经推进过 `lastSeq`，不会再重放；若留着，下一次合并会把同一段文字再贴一遍（实际踩过：第二条消息后第一条回答重复）。`seq` 按 `sessionId` 单调递增去重，乱序/重复事件不会破坏正文。
+
+**启动自检的时机**：`sessions` 的 `repair()`（`streaming`→`aborted`、`running`→`idle`）必须挂在 `app.whenReady()` 之后执行。`rootDir` 是在 `whenReady` 里才赋值的，注册通道那一刻 `getRootDir()` 还是空串——直接调用会让整段 self-check 被 `catch` 吞掉，日志里报一句「自检失败」，实际一次没修（实际踩过）。同理，新增任何在注册期就要读 `data/` 的逻辑，都得等 ready。
+
+**上下文口径**：预算 = `contextWindow × 0.6`，发送前按「从最旧丢起、至少留最后一条」裁剪，被丢的条数通过 `trimmed` 事件回给界面提示——本地历史永不删改。右栏显示的 `used` 是把全部本地消息按字符估算的结果（含上一条出错的回答），会略大于实际请求，方向偏保守（宁可早裁，不会超窗）。
