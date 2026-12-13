@@ -1324,11 +1324,15 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     </div>
   );
 
-  // 工具条下拉的当前值：模型去掉括号里的版本备注，档位单独跟一个中/高，免得触发器被撑长。
+  // 工具条下拉的当前值：模型去掉括号里的版本备注，后面跟这次采样的步数。
+  // 原来跟的是档位「中 / 高」——档位在下拉面板里选，工具条上更该看到真正决定等待时长的步数。
+  // Medium 档位由服务端固定 14 步（`nai-api#applyEffort`），触发器显示生效值，不能显示没被用上的数字。
   const modelLabel = (() => {
     const found = (options.models || []).find((m: any) => m.key === params.model);
     const short = String(found?.label || params.model || '未选择').replace(/（[^）]*）|\([^)]*\)/g, '').trim();
-    return `${short || '未选择'} · ${params.effort === 'medium' ? '中' : '高'}`;
+    const medium = params.effort === 'medium' && /^nai-diffusion-5-full/.test(String(params.model || ''));
+    const steps = medium ? 14 : (Math.round(Number(params.steps) || 0) || 14);
+    return `${short || '未选择'} · ${steps} 步`;
   })();
   const activeAccount = (settings?.accounts || []).find((item: any) => item.id === settings?.activeId);
   const accountLabel = activeAccount
