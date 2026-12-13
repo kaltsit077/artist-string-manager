@@ -69,12 +69,13 @@
 - 2026-12-13：新增提交与推送节奏——**完成一项工作即本地提交一次**（`CONTRIBUTING.md`「完成一项工作就提交一次」、`AGENTS.md`、`AI_RULES.md` §6），推送统一交给每天 11:00 的自动化（只 `fetch` / `push`，不 `add` / `commit`）。
 - 2026-12-13：ACES 文档体系落地（ADR-0002 适配方案）。新增 `AI_RULES.md`、`DEVELOPMENT.md`、`REQUIREMENTS.md`、`ARCHITECTURE.md`（索引）、`PROJECT_STATE.md`、`DECISIONS.md`、`LESSONS_LEARNED.md`、`docs/decisions/`（6 条 ADR）、`lessons/`（6 条经验）、`docs/operations/PROJECT_COMMANDS.md`、`docs/interfaces/preload-ipc.md`、`docs/templates/`；`AGENTS.md`、`CONTRIBUTING.md`、`README.md` 加入口指针。
 - 2026-12-13：`feat: 补齐词库小窗、AI 助手与漫画卡图片区`（含此前 4 条未推提交：看图窗合并、图片创作子工具、分段框内滚动、参考图自动切图生图）——已全部推送。
+- 2026-12-14：`feat: 评论与文字图层改用可拖拽改大小的自由文本编辑框`（`005e911`）。新增 `ui/FreeTextarea.tsx`：多行纯文本 + 右下角拖拽改宽高，尺寸存 localStorage 只作用于编辑器本身，不改数据/导出契约。接入两处：评论就地编辑条（`CommentEditor.tsx`，正文从单行 input 换成多行框、编辑条撑满）、文字图层面板（`TextLayers.tsx`，每个图层的文本框可拖大）。评论与图上文字仍是两套独立业务组件，未合并。
 
 ## 8. 当前验证状态
 
-- 构建：**通过** — `cd app_react && npm run build`（2026-12-13，生成进度修复后重跑；有 chunk 体积告警）
+- 构建：**通过** — `cd app_react && npm run build`（2026-12-14，自由文本编辑框改动后重跑；2321 模块，产物 620kB JS，有 chunk 体积告警）
 - 静态检查：**通过** — `cd app_react && npm run typecheck`（渲染层 + 主进程两套，同日重跑）
-- 推送：**通过** — `git push origin main`，`main` 与 `origin/main` 同点（`b56c6bd`），工作区干净
-- 测试：**未执行** — 本轮未跑 `smoke:data` / `verify:canvas` 等回归；按 ADR-0004 由用户按需执行。生成进度改动只做了静态检查（`verify-nai-stream` 补了「final 帧无 step_ix → -1」断言），需用户目检
-- 手工验证：**未执行** — 待用户开应用目检生成进度（单张不再出现 2/2、最后一步显示「收尾中」）、回填差异条
+- 推送：**待推送** — 本地新增提交 `005e911`（`feat: 评论与文字图层改用可拖拽改大小的自由文本编辑框`），由 11:00 自动化统一推
+- 测试：**未执行** — 本轮未跑 `smoke:data` / `verify:canvas` 等回归；按 ADR-0004 由用户按需执行
+- 手工验证：**未执行** — 待用户开应用目检：① 点评论铅笔后编辑条变大、正文为多行框、右下角可拖；② 图上文字图层面板的文本框同样可拖大、多行编辑；③ 拖动后的尺寸下次打开还在
 - 具体命令与环境：见 `docs/operations/PROJECT_COMMANDS.md`
