@@ -17,6 +17,8 @@ export type BackfillDiff = {
   negative: TokenDiff[];
   fields: FieldDiff[];
   segments: SegmentDiff[];
+  /** 整串提示词有变化，但分段快照一段都没体现出来（老记录、抽卡只换了画师串权重）。 */
+  promptOnly: boolean;
   changed: boolean;
 };
 
@@ -136,5 +138,9 @@ export function backfillDiff(current: any, candidate: any): BackfillDiff {
   const changed = [...prompt, ...negative].some(item => item.kind !== 'same')
     || segments.some(item => item.kind !== 'same')
     || fields.length > 0;
-  return { prompt, negative, segments, fields, changed };
+  // 分段是按记录里的 fields 快照比的；实际发出的提示词改过、快照没跟上时（抽卡只换了画师串权重，
+  // 保存的 fields 还是抽卡前那串），分段会全「不变」，差异必须由整串提示词这一行兜住。
+  const promptOnly = prompt.some(item => item.kind !== 'same')
+    && !segments.some(item => item.kind !== 'same');
+  return { prompt, negative, segments, fields, promptOnly, changed };
 }

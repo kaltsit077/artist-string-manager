@@ -33,6 +33,30 @@ import {
 
 const EMPTY_SEGMENTS = (): PromptSegment[] => DEFAULT_SEGMENTS.map(item => ({ ...item }));
 
+/**
+ * 把「一串画师 Tag 文本」落回分段：先找含原串的那一段原位替换，其次画师段，最后才新建一段。
+ * 右键「应用」与抽卡生成共用这一份定位——落盘的分段快照必须和真正发出的提示词一致，
+ * 否则回填差异会把抽卡后的图判成「全部不变」，加载参数也会拿回抽卡前那串。
+ */
+function withArtistSpan(list: PromptSegment[], source: string, text: string): PromptSegment[] {
+  const clean = cleanField(text);
+  if (!clean) return list;
+  const src = cleanField(source);
+  const at = list.findIndex(item => src && cleanField(item.text || '').includes(src));
+  if (at >= 0) {
+    return list.map((item, index) => index === at
+      ? { ...item, text: replaceArtistSpan(item.text || '', source, text) }
+      : item);
+  }
+  const art = list.findIndex(item => item.group === '画师串' || /画师/i.test(item.name));
+  if (art >= 0) {
+    return list.map((item, index) => index === art
+      ? { ...item, text: replaceArtistSpan(item.text || '', source, text) }
+      : item);
+  }
+  return [...list, { ...newSegment('画师串', '画师/2D'), text: clean }];
+}
+
 /** 工作台模式暂时停用：文生图只走自由画布，三栏工作台与视图切换都先收起。
  *  恢复时把这里改回 true（工具栏的「工作台 / 画布」切换会一起回来），不要另写一套三栏。 */
 const BENCH_ENABLED = false;
@@ -615,11 +639,14 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   };
 
   // 抽卡候选逐张走主生成接口：参数来自模块内的独立设置，提示词是固定正文 + 这版画师串。
-  const runArtistDrawGeneration = async (args: { prompt: string; seed: number; params: any }) => {
+  // artist / source 只为落盘分段：记录里的 fields 必须和真正发出的提示词对齐（同一份 withArtistSpan），
+  // 不然回填差异会把抽卡后的图判成「全部不变」，加载参数也会拿回抽卡前那串。
+  const runArtistDrawGeneration = async (args: { prompt: string; artist: string; source: string; seed: number; params: any }) => {
     if (!api) throw new Error('接口未就绪');
     progressRunId.current = '';
     const res = await api.genRun(buildGenerationPayload({
       prompt: args.prompt, seed: args.seed, seedMode: 'fixed', count: 1,
+      fields: withArtistSpan(segments, args.source, args.artist),
       batchCount: 1, batchInterval: 0,
       model: args.params.model, width: args.params.width, height: args.params.height,
       steps: args.params.steps, scale: args.params.scale, sampler: args.params.sampler
@@ -633,27 +660,10 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     return record;
   };
 
-  const applyArtistDraw = (text: string, source: string, base: string) => {
-    const clean = cleanField(text);
-    if (!clean) return;
-    setSegments(prev => {
-      // 优先在「含原画师串那一段」里原位替换：段结构、其它段内容一律不动。
-      const src = cleanField(source);
-      const at = prev.findIndex(item => src && cleanField(item.text || '').includes(src));
-      if (at >= 0) {
-        return prev.map((item, index) => index === at
-          ? { ...item, text: replaceArtistSpan(item.text || '', source, text) }
-          : item);
-      }
-      // 选中文本被改过、找不到锚点：退回画师段；仍没有就新建，但不再默认塞到尾部之外的位置。
-      const art = prev.findIndex(item => item.group === '画师串' || /画师/i.test(item.name));
-      if (art >= 0) {
-        return prev.map((item, index) => index === art
-          ? { ...item, text: replaceArtistSpan(item.text || '', base, text) }
-          : item);
-      }
-      return [...prev, { ...newSegment('画师串', '画师/2D'), text: clean }];
-    });
+  const applyArtistDraw = (text: string, source: string) => {
+    if (!cleanField(text)) return;
+    // 定位规则只有 withArtistSpan 一份：右键「应用」与抽卡落盘分段走同一条。
+    setSegments(prev => withArtistSpan(prev, source, text));
     toast('已放回原画师串位置');
   };
 

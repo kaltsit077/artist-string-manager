@@ -50,6 +50,7 @@
 | R-004 | `docs/HANDOFF.md`（358 行）描述的是已删除的 `app_electron/`，虽已加提示但仍在 `docs/` 根 | 新会话可能按旧路径找文件 | open | 建议移入 `docs/archive/`（保持内容，只换位置） |
 | R-005 | `docs/ARCHITECTURE.md` 有两处重复章节标题（「React 版（`app_react/`）对应关系」×2、「React 版分层对应」×2） | 定位章节时易混淆 | open | 合并时注意别丢内容 |
 | R-006 | 无 lint / format 工具，无单元测试框架 | 风格与逻辑回归只靠 `typecheck` + `verify:*` | accepted 现状 | 不擅自引入；需要时单独立项 |
+| R-007 | 2026-12-13 之前写下的抽卡记录里 `fields`（抽卡前的画师串）与 `prompt`（抽出来的权重）不一致 | 这些旧图的「加载参数」回填的是抽卡前那串；差异条已由 `promptOnly` 兜住，能看到整串变化，但分段级仍显示「不变」 | open（历史数据不可回溯） | 只能靠新记录不再产生（`withArtistSpan` 写回分段）；旧记录按需手动「应用」一次再存 |
 
 ## 6. 未决问题
 
@@ -60,6 +61,7 @@
 
 ## 7. 最近重要变更
 
+- 2026-12-13：修「两张图有差异，回填差异却全显示不变」。根因是抽卡记录里 `fields`（抽卡前的画师串）和 `prompt`（抽出来的权重）不一致，差异条只比 `fields`，整串提示词那一行又被「有分段就不显示」挡住。三处：`lib/diff.ts` 增加 `promptOnly` 兜底并让看图窗列出「提示词」行；`GenView#runArtistDrawGeneration` 用 `withArtistSpan` 把候选画师串写回落盘分段（与右键「应用」共用一份定位）；`ArtistDraw` 的「固定提示词」默认跟随编辑器，避免锚点找不到、画师串被追到末尾。旧记录的数据不可回溯，记为 R-007。
 - 2026-12-13：本地改动全部提交并推送到 `origin/main`（`9d7ef30..b56c6bd`）。远程当时已有一条被重建过的同名提交（内容与本地 `cf17d3c` 一致、SHA 不同），以 rebase 对齐，未改写远程历史。
 - 2026-12-13：新增提交与推送节奏——**完成一项工作即本地提交一次**（`CONTRIBUTING.md`「完成一项工作就提交一次」、`AGENTS.md`、`AI_RULES.md` §6），推送统一交给每天 11:00 的自动化（只 `fetch` / `push`，不 `add` / `commit`）。
 - 2026-12-13：ACES 文档体系落地（ADR-0002 适配方案）。新增 `AI_RULES.md`、`DEVELOPMENT.md`、`REQUIREMENTS.md`、`ARCHITECTURE.md`（索引）、`PROJECT_STATE.md`、`DECISIONS.md`、`LESSONS_LEARNED.md`、`docs/decisions/`（6 条 ADR）、`lessons/`（6 条经验）、`docs/operations/PROJECT_COMMANDS.md`、`docs/interfaces/preload-ipc.md`、`docs/templates/`；`AGENTS.md`、`CONTRIBUTING.md`、`README.md` 加入口指针。
@@ -67,9 +69,9 @@
 
 ## 8. 当前验证状态
 
-- 构建：**通过** — `cd app_react && npm run build`（2026-12-13，在提交的代码状态下执行；有 chunk 体积告警）
-- 静态检查：**通过** — `cd app_react && npm run typecheck`（渲染层 + 主进程两套）
+- 构建：**通过** — `cd app_react && npm run build`（2026-12-13，回填差异修复后重跑；有 chunk 体积告警）
+- 静态检查：**通过** — `cd app_react && npm run typecheck`（渲染层 + 主进程两套，同日重跑）
 - 推送：**通过** — `git push origin main`，`main` 与 `origin/main` 同点（`b56c6bd`），工作区干净
-- 测试：**未执行** — 本轮未跑 `smoke:data` / `verify:canvas` 等回归；按 ADR-0004 由用户按需执行。注意：`feat:` 那条提交里的源码只经过 typecheck + build，未经运行验证
-- 手工验证：**未执行** — 待用户开应用目检词库小窗、漫画卡、AI 助手
+- 测试：**未执行** — 本轮未跑 `smoke:data` / `verify:canvas` 等回归；按 ADR-0004 由用户按需执行。回填差异的改动只做了静态检查，`提示词` 兜底行与抽卡落盘分段需用户目检
+- 手工验证：**未执行** — 待用户开应用目检回填差异条（抽卡记录左右对照）、画师串抽卡模块
 - 具体命令与环境：见 `docs/operations/PROJECT_COMMANDS.md`

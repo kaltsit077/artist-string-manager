@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, RotateCcw, Square, Star, WandSparkles } from 'lucide-react';
 import { drawArtistRecipes, parseArtistDrawTags, replaceArtistSpan, type ArtistDrawRecipe } from '../../lib/artist-draw';
 
@@ -19,14 +19,21 @@ export function ArtistDraw(props: {
   params: any;
   options: any;
   favorites: string[];
-  onGenerate: (args: { prompt: string; seed: number; params: any }) => Promise<any>;
-  onApply: (text: string, source: string, base: string) => void;
+  onGenerate: (args: { prompt: string; artist: string; source: string; seed: number; params: any }) => Promise<any>;
+  onApply: (text: string, source: string) => void;
   onToggleFavorite: (id: string) => void;
   onToast: (message: string) => void;
 }) {
   const { initialText, basePrompt, params, options, favorites, onGenerate, onApply, onToggleFavorite, onToast } = props;
   const [input, setInput] = useState(initialText);
   const [fixedPrompt, setFixedPrompt] = useState(basePrompt);
+  // 「固定提示词」默认跟着编辑器走：模块可以一直开在画布上，正文在别处改过之后，
+  // 还拿打开那一刻的快照就会把画师串替换到错误的位置（曾导致抽卡图与编辑器里的提示词对不上）。
+  // 只有用户自己改过这个框（touched）才不再跟随。
+  const [fixedTouched, setFixedTouched] = useState(false);
+  useEffect(() => {
+    if (!fixedTouched) setFixedPrompt(basePrompt);
+  }, [basePrompt, fixedTouched]);
   const [minWeight, setMinWeight] = useState(0.5);
   const [maxWeight, setMaxWeight] = useState(1.5);
   const [count, setCount] = useState(10);
@@ -66,6 +73,8 @@ export function ArtistDraw(props: {
       const record = await onGenerate({
         // 候选串顶掉固定串里原来画师串的位置，其它词不动；不追加到头/尾。
         prompt: replaceArtistSpan(fixedPrompt, input, candidate.prompt),
+        // 这版画师串原样带上：落盘分段要按它写回，回填差异才看得见这一段的变化。
+        artist: candidate.prompt, source: input,
         seed: candidate.seed,
         params: gen
       });
@@ -108,7 +117,8 @@ export function ArtistDraw(props: {
 
       <div className="artist-draw-field">
         <label htmlFor="ad-fixed">固定提示词</label>
-        <textarea id="ad-fixed" rows={2} value={fixedPrompt} onChange={e => setFixedPrompt(e.target.value)}
+        <textarea id="ad-fixed" rows={2} value={fixedPrompt}
+          onChange={e => { setFixedTouched(true); setFixedPrompt(e.target.value); }}
           placeholder="画师串固定内容之外的正文" spellCheck={false} />
       </div>
 
@@ -163,7 +173,7 @@ export function ArtistDraw(props: {
                 <span className={`artist-draw-status is-${candidate.status}`}>{STATUS_LABEL[candidate.status]}</span>
                 <span className="grow" />
                 <button type="button" className="mini" title="复制候选 Tag" onClick={() => copyPrompt(candidate.prompt)}><Copy size={12} /></button>
-                <button type="button" className="mini" title="放回原串里画师串的位置" onClick={() => onApply(candidate.prompt, input, fixedPrompt)}><Check size={12} />应用</button>
+                <button type="button" className="mini" title="放回原串里画师串的位置" onClick={() => onApply(candidate.prompt, input)}><Check size={12} />应用</button>
                 {candidate.status === 'failed' && <button type="button" className="mini" onClick={() => retry(candidate)}><RotateCcw size={12} />重试</button>}
                 {image && <button type="button" className={`mini${fav ? ' is-active' : ''}`} title="收藏这张"
                   onClick={() => onToggleFavorite(String(candidate.record.id))}>

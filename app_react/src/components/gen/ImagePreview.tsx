@@ -366,7 +366,7 @@ export function ImagePreview(props: {
                   </div>
                 );
               })}
-              {!diff.segments.length && diff.prompt.some(item => item.kind !== 'same') && (() => {
+              {(!diff.segments.length || diff.promptOnly) && diff.prompt.some(item => item.kind !== 'same') && (() => {
                 const { kept, removed } = splitTokens(diff.prompt);
                 return (
                   <div className="link-diff-row"><span className="link-diff-label">提示词</span>

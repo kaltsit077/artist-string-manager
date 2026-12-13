@@ -435,6 +435,14 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 - **看差异的入口还在**：点卡片进预览（`showRecord` → `ImagePreview` 的差异条），在那里确认回填，走的还是同一个 `backfill`；右键菜单不再重复第二个入口。
 - **「当前」跟着这一次加载走**：`continueFrom` 顺带投递 `previewFocus = { id, index, at }`，`ImagePreview` 按 `at` 去重后把 `pos` 指到那张图 —— 加载完参数，看图窗左边「当前」就是刚加载的那一版，不是最近生成的那张。新图生成结束时 `resultId` 变化照旧把 `pos` 归到最新一张。
 
+## 记录的 fields 必须和发出去的 prompt 一致（2026-12-13）
+
+看图窗的「回填差异」逐段比的是记录里的 `fields`（编辑器分段快照），而「加载参数」回填的也是 `fields`；能证明「这张图是怎么生成的」的却是记录里的 `prompt`。两者一旦不一致，差异条就会把改过提示词的图判成「全部不变」，加载参数也会拿回一份和这张图不符的正文。
+
+- **抽卡这一路是唯一会改提示词却不改分段的地方**：`ArtistDraw` 把候选画师串替换进固定正文后再生成，所以落盘时必须同时把候选写回分段——`GenView#runArtistDrawGeneration` 传 `fields: withArtistSpan(segments, source, artist)`，与右键「应用」共用同一个 `withArtistSpan`（先找含原串那一段原位替换，其次画师段，最后才新建一段）。禁止再加第二套「候选串落回哪里」的判定。
+- **固定正文跟随编辑器**：`ArtistDraw` 的「固定提示词」默认镜像 `buildPrompt(segments)`，只有用户改过这个框才停止跟随。模块可以一直开在画布上，拿打开那一刻的快照去替换，会把画师串追加到正文末尾（锚点找不到），生成用的提示词和编辑器里看到的不是同一份。
+- **兜底不能省**：历史记录（含旧版本写下的抽卡记录）里 `fields` 与 `prompt` 已经不一致，无法回溯修正。`lib/diff.ts#backfillDiff` 因此额外给出 `promptOnly = 整串提示词有变化 && 分段一段都没变`，`ImagePreview` 在 `segments.length === 0` 或 `promptOnly` 时列出「提示词」行，保证「图有差异但下面一片不变」不会再出现。
+
 ## 自由画布不自己动（2026-12）
 
 - **容器用 `overflow: clip`，不用 `hidden`**：`hidden` 仍然是「可编程滚动」的容器，窗口里任何 `focus` / `scrollIntoView` 都会把 `.cw-canvas`（或 `.cw-shell`）悄悄滚走一截，看起来就是「点一下折叠的分段，整块画布重定位了」。`clip` 不是滚动容器，这条路径从根上断掉；样式里写 `.cw-canvas` 边框/裁切时不要换回 `hidden`。
