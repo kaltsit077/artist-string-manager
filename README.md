@@ -61,7 +61,7 @@ Windows 桌面应用，用于管理画师提示词、参考图片，并组合和
 - 顶部是产品式**顶栏**：左边品牌、中间「词库 / 生图」两个模块 Tab、右边窗口置顶开关。
 - 生图页是**自由画布**：账户、模型、风格、提示词、参考与高级、分辨率、种子、高级采样、批量与费用、参考图、图片、输出、历史等模块各自成窗口，可拖动、缩放、折叠、最小化；左侧模块坞按需添加，顶部一条常驻操作条负责模式切换与生成。
 - 生图的提示词输入支持**自定义分段**：想拆几段就拆几段，分段可改名、可上下移，顺序就是发送顺序，最后自动合并成一条提示词；文本框随内容增高，不再被固定行数挡住。
-- 顶栏的「提示词小窗」会打开独立置顶窗口；可直接选择词库分组按主题浏览，或搜索分组标题、主题名、英文词条和中文说明，点「复制」即可贴到其他软件或网页。
+- 生图模块坞里的「词库」项会打开独立置顶的词库小窗，里面就是**词库本体**（同一个 `LibraryModule`：分组下拉、搜索、卡片、图片、右键菜单、导入）；在别的软件里复制词条时把它置顶即可，改完主窗会同步。
 - 顶部不再有 1-2-3-4 的操作流程条，入口收在工具栏：粘贴（唯一入口，随当前分组变）/ 词典 / 排序 / ⋯（手动输入、新增、批量添加、批量选择）/ 组合面板开关。
 - 词典从页面右侧**抽屉**滑出，不再盖一个弹窗；块视图里加词也是在这个视图内右侧滑出，不打断排版。
 - 左栏与右栏之间的分隔条可以拖动调宽度；右侧组合面板**默认收起**，点「＋ 组合」加条目时自动滑出，也可以随时用工具栏的 `⟨ / ⟩` 手动开关，宽度和状态都会记住。
@@ -181,14 +181,27 @@ release/            本机安装包与构建产物（不入库）
 
 ```powershell
 cd app_react
-npm run typecheck
+npm run typecheck      # 渲染层 + 主进程两套 tsconfig
 npm run build
-npm run verify:full
+npm run verify:full    # 回归，按需运行
 ```
+
+AI 助手默认只跑前两条就交付，回归与目检由你自己按需跑（原因见 `CONTRIBUTING.md`「交付前校验」）。各命令的适用范围见 [`docs/operations/PROJECT_COMMANDS.md`](docs/operations/PROJECT_COMMANDS.md)。
+
+## 工程协作文档
+
+新会话或换模型接手时，按这个顺序读：
+
+1. [`AI_RULES.md`](AI_RULES.md) — 入口规则、规则优先级、加载顺序、证据标签
+2. [`PROJECT_STATE.md`](PROJECT_STATE.md) — 当前状态、风险、下一步
+3. [`REQUIREMENTS.md`](REQUIREMENTS.md) — 范围边界与需求索引
+4. [`ARCHITECTURE.md`](ARCHITECTURE.md) — 架构索引（详版在 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)）
+5. [`CONTRIBUTING.md`](CONTRIBUTING.md) — 仓库规则正文；[`AGENTS.md`](AGENTS.md) 为强制摘要
+6. [`DECISIONS.md`](DECISIONS.md) — 已批准的决策；[`LESSONS_LEARNED.md`](LESSONS_LEARNED.md) — 踩过的坑
 
 ## 交接
 
-当前进度、已验证项、坑位与下一步计划见 [`docs/HANDOFF.md`](docs/HANDOFF.md)。换会话继续开发时先读这份文档。
+当前进度见 [`PROJECT_STATE.md`](PROJECT_STATE.md)，跨会话交接记录在 [`handoffs/`](handoffs/)。[`docs/HANDOFF.md`](docs/HANDOFF.md) 是旧版（`app_electron/`）存档，只作历史参考。
 
 
 
