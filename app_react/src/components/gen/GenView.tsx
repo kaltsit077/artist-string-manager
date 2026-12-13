@@ -62,6 +62,33 @@ function withArtistSpan(list: PromptSegment[], source: string, text: string): Pr
  *  恢复时把这里改回 true（工具栏的「工作台 / 画布」切换会一起回来），不要另写一套三栏。 */
 const BENCH_ENABLED = false;
 
+/**
+ * 工具条上的生成进度文案，全页只此一份。
+ * - 张数：done 是「已落盘张数」，所以当前张是 done + 1，但不得超过 total（原来 done 打满后
+ *   会显示 第 2/2 张，单张也成了两张）。单张时不显示张数。
+ * - 步数：不超过总步数；最后一帧 / 最后一步之后显示「收尾中」——那一段是服务端做最终解码再落盘，
+ *   没有新的步号可报，停在 19/20 会看起来像卡死。
+ * - retry：流式接口断了、主进程补一次普通请求，界面必须换文案，否则步数会僵在上一次的值上。
+ */
+function progressLabel(p: {
+  done: number; total: number; step?: number; totalSteps?: number; finishing?: boolean; retry?: boolean;
+}): string {
+  const total = Math.max(1, Math.round(Number(p.total) || 1));
+  const done = Math.max(0, Math.round(Number(p.done) || 0));
+  const head = total > 1 ? `第 ${Math.min(done, total - 1) + 1}/${total} 张` : '';
+  let tail = '';
+  if (p.retry) tail = '流式中断，重画中';
+  else if (p.finishing) tail = '收尾中';
+  else {
+    const totalSteps = Math.max(0, Math.round(Number(p.totalSteps) || 0));
+    if (totalSteps > 0) {
+      const at = Math.min(Math.max(0, Math.round(Number(p.step) || 0)) + 1, totalSteps);
+      tail = at >= totalSteps ? '收尾中' : `${at}/${totalSteps} 步`;
+    }
+  }
+  return ['生成中', head, tail].filter(Boolean).join(' ');
+}
+
 // 生图页：自由画布 + 常驻操作条（模式切换 / 生成）。
 // prefill / droppedImage 是一次性投递：按 at 时间戳只消费一次，消费完回调父级清空，
 // 否则任何重新挂载都会把旧提示词再填一遍（历史回填用的 prefill 会把整组分段替换掉）。
@@ -111,9 +138,10 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   const [lineageParent, setLineageParent] = useState<{ id: string; number: number } | null>(null);
   const [busy, setBusy] = useState(false);
   // 每张落盘的进度与已到的图；runId 用来丢弃上一次生成的残留事件。
+  // finishing=最后一帧已到、在等解码落盘；retry=流式断了、主进程正补一次普通请求。
   const [genProgress, setGenProgress] = useState<{
     runId: string; done: number; total: number; images: Array<{ file: string; url: string; seed: number }>;
-    step?: number; totalSteps?: number
+    step?: number; totalSteps?: number; finishing?: boolean; retry?: boolean
   } | null>(null);
   const progressRunId = useRef('');
   const streamRevealed = useRef('');
@@ -566,7 +594,17 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
           step: Number(evt.step || 0), totalSteps: Number(evt.totalSteps || 0),
           eventType: evt.eventType === 'final' ? 'final' : 'intermediate' });
         setGenProgress(prev => ({ runId: evt.runId, done: evt.done, total: evt.total,
-          images: prev?.images || [], step: Number(evt.step || 0), totalSteps: Number(evt.totalSteps || 0) }));
+          images: prev?.images || [], step: Number(evt.step || 0), totalSteps: Number(evt.totalSteps || 0),
+          finishing: evt.eventType === 'final', retry: false }));
+        return;
+      }
+      // 流式中断后主进程会补一次普通请求：这段时间没有步号，换成「重画中」。
+      if (evt.stage === 'retry') {
+        setLiveFrame(null);
+        setGenProgress(prev => ({
+          runId: evt.runId, done: evt.done, total: evt.total, images: prev?.images || [],
+          step: undefined, totalSteps: undefined, finishing: false, retry: true
+        }));
         return;
       }
       const image = evt.image;
@@ -575,7 +613,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
         const images = prev?.images ? [...prev.images] : [];
         if (image && !images.some(item => item.url === image.url)) images.push(image);
         return { runId: evt.runId, done: evt.done, total: evt.total, images,
-          step: prev?.step, totalSteps: prev?.totalSteps };
+          step: prev?.step, totalSteps: prev?.totalSteps, finishing: false, retry: false };
       });
     });
   }, [api]);
@@ -1403,11 +1441,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
             ? <span className="cost-remaining"> · 订阅条件内免费</span>
             : quote.remainingCount != null && <span className="cost-remaining"> · 还够约 {quote.remainingCount} 张</span>}
         </span>}
-        {genProgress && <span className="gen-progress" role="status" aria-live="polite">
-          生成中 {genProgress.totalSteps && genProgress.step != null
-            ? `第 ${genProgress.done + 1}/${Math.max(genProgress.total, genProgress.done + 1)} 张 · ${genProgress.step + 1}/${genProgress.totalSteps} 步`
-            : `${genProgress.done}/${Math.max(genProgress.total, genProgress.done)} 张`}
-        </span>}
+        {genProgress && <span className="gen-progress" role="status" aria-live="polite">{progressLabel(genProgress)}</span>}
         <button type="button" className="primary" onClick={generate} disabled={busy}>{busy ? '处理中…' : '生成'}</button>
       </div>
 

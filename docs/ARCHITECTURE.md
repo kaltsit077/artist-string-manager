@@ -451,6 +451,15 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 - **固定正文跟随编辑器**：`ArtistDraw` 的「固定提示词」默认镜像 `buildPrompt(segments)`，只有用户改过这个框才停止跟随。模块可以一直开在画布上，拿打开那一刻的快照去替换，会把画师串追加到正文末尾（锚点找不到），生成用的提示词和编辑器里看到的不是同一份。
 - **兜底不能省**：历史记录（含旧版本写下的抽卡记录）里 `fields` 与 `prompt` 已经不一致，无法回溯修正。`lib/diff.ts#backfillDiff` 因此额外给出 `promptOnly = 整串提示词有变化 && 分段一段都没变`，`ImagePreview` 在 `segments.length === 0` 或 `promptOnly` 时列出「提示词」行，保证「图有差异但下面一片不变」不会再出现。
 
+## 生成进度：张数、步数、「收尾中」只有一份文案（2026-12-13）
+
+工具条上的进度（`components/gen/GenView.tsx#progressLabel`）是唯一实现，画面上的采样横条（`ImagePreview` 的 `genStage`）跟着同一组数字走。旧实现有两个会让人以为「卡死 / 出了两张」的写法：
+
+- **`done + 1` 当张数**：`done` 是「已落盘张数」，所以当前张是 `done + 1`，但在最后一张落盘后 `done == total`，分母又被 `Math.max` 抬成 `done + 1`，于是只生成一张也显示「第 2/2 张」。现在当前张先夹到 `total`，且单张（`total <= 1`）不显示张数。
+- **final 帧没有步号**：`nai-stream.ts#toStreamFrame` 原来把缺失的 `step_ix` 兜成 `0`，界面就把它当成「第 1 步」——从 19/20 直接跳回 1/20，看起来像重新开始了一张。现在缺失记 `-1`，`main.ts` 推帧时把 `final` 与缺步号的帧统一按「最后一步」（`steps - 1`）推，步号只增不减。
+- **最后一帧到落盘之间**：服务端要做最终解码，这段时间没有新步号，停在 `19/20` 会被当成卡住。`progressLabel` 在最后一步或 final 帧之后显示「收尾中」。
+- **流式中断回退普通请求**：`main.ts` 的 `catch` 会补一次 `nai.generateBuilt`（中转站掐断 SSE 时常见），几十秒内没有任何事件。现在先推一条 `stage: 'retry'`，界面换成「流式中断，重画中」，否则步数会僵在上一次的帧上。
+
 ## 自由画布不自己动（2026-12）
 
 - **容器用 `overflow: clip`，不用 `hidden`**：`hidden` 仍然是「可编程滚动」的容器，窗口里任何 `focus` / `scrollIntoView` 都会把 `.cw-canvas`（或 `.cw-shell`）悄悄滚走一截，看起来就是「点一下折叠的分段，整块画布重定位了」。`clip` 不是滚动容器，这条路径从根上断掉；样式里写 `.cw-canvas` 边框/裁切时不要换回 `hidden`。

@@ -12,10 +12,10 @@ import type {
 
 type Unwrap<T> = T extends (...args: any[]) => Promise<infer R> ? R : never;
 
-/** 主进程推流进度：frame=每解出一帧（逐帧预览），image=落盘一张；runId 用来丢弃上一轮残留事件。 */
+/** 主进程推流进度：frame=每解出一帧（逐帧预览），image=落盘一张，retry=流式中断后补一次普通请求；runId 用来丢弃上一轮残留事件。 */
 export type GenProgressEvent = {
   runId: string;
-  stage: 'start' | 'frame' | 'image';
+  stage: 'start' | 'frame' | 'image' | 'retry';
   done: number;
   total: number;
   batch?: number;

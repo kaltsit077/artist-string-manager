@@ -94,6 +94,12 @@ check('缺字段或空图片的事件被丢弃', () => {
   assert.equal(toStreamFrame({ event_type: 'final', image: Buffer.alloc(0) }), null);
 });
 
+check('final 帧不带 step_ix 时步号是 -1（不是 0）', () => {
+  // 兜成 0 会让界面把最后一步当成「第 1 步」，进度从 19/20 倒跳回 1/20。
+  const fin = toStreamFrame({ event_type: 'final', image: png, samp_ix: 0 });
+  assert.equal(fin.step, -1);
+});
+
 check('一帧被任意切成多块时逐块喂入只出一帧', () => {
   const f = frame({ event_type: enc.str('intermediate'), image: enc.bin(jpg), step_ix: enc.uint(5), samp_ix: enc.uint(0) });
   const parser = new FrameStreamParser();

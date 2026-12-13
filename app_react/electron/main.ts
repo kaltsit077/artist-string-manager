@@ -1073,19 +1073,27 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
       const built = nai.buildPayload(options);
       genExtras.applyGenerateExtras(built, options);
       // 流式优先：每解出一帧就推给渲染层，图像边生成边显示。中转站/老服务不支持该接口时回退 ZIP。
+      // final 帧没有步号（或缺成 0），统一按「最后一步」推：进度只能往前走，不许倒回第 1 步。
+      const lastStep = Math.max(0, Number(options.steps) - 1);
       let images: any[];
       try {
         images = await nai.generateBuiltStream(built, naiSettings(), (frame: any) => {
           const ext = naiStream.detectImageExt(frame.image);
           const mime = ext === 'jpg' ? 'image/jpeg' : 'image/png';
+          const step = frame.eventType === 'final'
+            ? lastStep
+            : (Number(frame.step) >= 0 ? Number(frame.step) : lastStep);
           sendProgress({
             stage: 'frame', runId: id, done: files.length, total: batchCount,
-            batch, seed: Number(seed), step: frame.step, totalSteps: Number(options.steps),
+            batch, seed: Number(seed), step, totalSteps: Number(options.steps),
             eventType: frame.eventType,
             frame: { dataUrl: `data:${mime};base64,${frame.image.toString('base64')}`, seed: Number(seed) }
           });
         });
       } catch {
+        // 流式接不通（常见于中转站掐断 SSE）时补一次普通请求：这一下可能要等几十秒，
+        // 先推一个 retry 让界面把「采样步数」换成「重画中」，否则进度停在上一步看着像卡死。
+        sendProgress({ stage: 'retry', runId: id, done: files.length, total: batchCount, batch });
         images = await nai.generateBuilt(built, naiSettings());
       }
       fs.mkdirSync(genImages(), { recursive: true });

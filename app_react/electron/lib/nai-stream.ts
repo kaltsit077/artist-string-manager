@@ -133,7 +133,9 @@ export function toStreamFrame(obj: any): StreamFrame | null {
   return {
     eventType: String(obj.event_type).toLowerCase() === 'final' ? 'final' : 'intermediate',
     image,
-    step: toNumber(obj.step_ix),
+    // final 帧通常不带 step_ix。缺字段时不能兜成 0：界面会把 0 当成「第 1 步」，
+    // 进度就从 19/20 倒着跳回 1/20。用 -1 表示「这帧没有步号」。
+    step: obj.step_ix == null ? -1 : toNumber(obj.step_ix),
     sample: toNumber(obj.samp_ix),
     sigma: toNumber(obj.sigma),
     genId: String(obj.gen_id || '')
