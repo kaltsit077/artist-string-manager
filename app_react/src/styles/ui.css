@@ -1,3 +1,14 @@
+/* ===== 自由文本编辑框：多行输入 + 右下角拖拽改宽高 ===== */
+/* 尺寸只作用于编辑框本身，不写数据、不影响图片导出；宿主只接 value / onChange。 */
+.free-textarea { position: relative; display: block; min-width: 0; width: 100%; }
+.free-textarea > textarea { display: block; width: 100%; min-width: 0; box-sizing: border-box; resize: none; padding-right: 26px; }
+.free-textarea-grip {
+  position: absolute; right: 2px; bottom: 2px; width: 18px; height: 18px; padding: 0;
+  display: grid; place-items: center; border: 0; border-radius: 4px;
+  background: transparent; color: var(--muted); cursor: nwse-resize; touch-action: none;
+}
+.free-textarea-grip:hover { color: var(--accent); background: var(--surface-2); }
+
 /* ===== 通用弹窗 ===== */
 /* ===== 通用弹窗 / 菜单 / Toast ===== */
 .modal-mask {

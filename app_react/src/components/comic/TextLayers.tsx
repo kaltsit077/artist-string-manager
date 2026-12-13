@@ -1,6 +1,7 @@
 import { useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { textLayerStyle, type ComicTextLayer } from './render';
+import { FreeTextarea } from '../ui/FreeTextarea';
 
 /**
  * 图上文字图层的共享编辑件。
@@ -46,8 +47,9 @@ export function TextLayerPanel(props: {
         <b>文字 {index + 1}{outside?.(layer) && <small className="image-layer-outside">框外</small>}</b>
         <button type="button" className="ghost small" aria-label="删除文字图层" onClick={() => onRemove(layer.id)}><Trash2 size={14}/></button>
       </div>
-      <textarea rows={3} value={layer.text} aria-label="图片文字"
-        onFocus={() => onSelect(layer.id)} onChange={event => onPatch(layer.id, { text: event.target.value })}/>
+      <FreeTextarea className="comic-text-input" rows={4} value={layer.text} aria-label="图片文字"
+        storageKey={`comic-text-layer-${layer.id}`} minHeight={80}
+        onFocus={() => onSelect(layer.id)} onChange={value => onPatch(layer.id, { text: value })}/>
       <div className="comic-inline">
         <label>字号<input type="number" min="12" max={fontSizeMax} value={layer.fontSize}
           onChange={event => onPatch(layer.id, { fontSize: Number(event.target.value) })}/></label>

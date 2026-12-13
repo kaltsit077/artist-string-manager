@@ -1,5 +1,6 @@
 import { CornerUpLeft, Trash2, X } from 'lucide-react';
 import { PersonField, type ComicPerson } from './PersonField';
+import { FreeTextarea } from '../ui/FreeTextarea';
 import type { ComicCardData } from './render';
 
 type ComicComment = ComicCardData['comments'][number];
@@ -39,9 +40,8 @@ export function CommentInlineEditor(props: {
         <button type="button" className="ghost small" aria-label="回复这条评论" title="回复这条评论" onClick={onReply}><CornerUpLeft size={13}/></button>
         <button type="button" className="ghost small" aria-label="删除这条评论" title="删除这条评论" onClick={onRemove}><Trash2 size={13}/></button>
         <button type="button" className="ghost small" aria-label="收起编辑" title="收起" onClick={onClose}><X size={13}/></button>
-      </>}>
-      <input className="comic-comment-inline-text" placeholder="评论内容" aria-label={`评论 ${index + 1} 内容`} autoFocus
-        value={comment.text} onChange={event => onText(event.target.value)}/>
-    </PersonField>
+      </>}/>
+    <FreeTextarea className="comic-comment-inline-text" rows={4} placeholder="评论内容" autoFocus
+      aria-label={`评论 ${index + 1} 内容`} value={comment.text} onChange={onText}/>
   </div>;
 }
