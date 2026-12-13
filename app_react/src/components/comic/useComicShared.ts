@@ -11,6 +11,7 @@ import type { ComicPerson } from './PersonField';
  */
 const PEOPLE_KEY = 'comic-characters';
 const PEOPLE_EVENT = 'comic-people-changed';
+let instanceSeq = 0;
 
 export function loadComicPeople(): ComicPerson[] {
   try {
@@ -27,6 +28,7 @@ function saveComicPeople(list: ComicPerson[]) {
 export function useComicPeople() {
   const [characters, setCharacters] = useState<ComicPerson[]>(loadComicPeople);
   const ref = useRef(characters);
+  const instanceId = useRef(++instanceSeq).current;
   useEffect(() => { ref.current = characters; }, [characters]);
 
   const commit = useCallback((update: (list: ComicPerson[]) => ComicPerson[]) => {
@@ -34,15 +36,24 @@ export function useComicPeople() {
     ref.current = next;
     saveComicPeople(next);
     setCharacters(next);
-    window.dispatchEvent(new Event(PEOPLE_EVENT));
-  }, []);
+    // 带来源与快照广播：其他实例直接用这次的值，自己跳过回读（见下方 sync）。
+    window.dispatchEvent(new CustomEvent(PEOPLE_EVENT, { detail: { source: instanceId, list: next } }));
+  }, [instanceId]);
 
   useEffect(() => {
-    const sync = () => { const latest = loadComicPeople(); ref.current = latest; setCharacters(latest); };
+    const sync = (event: Event) => {
+      const detail = event instanceof CustomEvent ? event.detail : null;
+      // 自己刚提交过就别回读：头像 data URL 可能撑爆本机存储而写不进去，
+      // 回读到的旧列表会把刚换的头像盖回去（右侧评论头像在 card 里，不受影响）。
+      if (detail?.source === instanceId) return;
+      const latest: ComicPerson[] = detail?.list ?? loadComicPeople();
+      ref.current = latest;
+      setCharacters(latest);
+    };
     window.addEventListener(PEOPLE_EVENT, sync);
     window.addEventListener('storage', sync);
     return () => { window.removeEventListener(PEOPLE_EVENT, sync); window.removeEventListener('storage', sync); };
-  }, []);
+  }, [instanceId]);
 
   /** 新建或更新人物。头像为空表示「这次没给头像」，不是「清除头像」——
       改名、只填名字这类调用不能把已有头像冲掉（否则点赞者里同一个人会变成空圈）。 */
