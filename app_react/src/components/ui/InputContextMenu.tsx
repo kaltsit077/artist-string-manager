@@ -68,8 +68,11 @@ export function useInputContextMenu(onToast: (message: string) => void) {
       event.stopPropagation();
 
       const value = String(input.value ?? '');
-      const start = Number.isInteger(input.selectionStart) ? input.selectionStart! : value.length;
-      const end = Number.isInteger(input.selectionEnd) ? input.selectionEnd! : value.length;
+      // number 框拿不到文本选区（selectionStart 为 null），且访问它可能抛 InvalidStateError。
+      // 这类框右键粘贴/剪切按「整段」处理，否则新值会被拼到旧值末尾（种子尤其明显）。
+      const isNumber = input.tagName === 'INPUT' && (input.type || '').toLowerCase() === 'number';
+      const start = isNumber ? 0 : (Number.isInteger(input.selectionStart) ? input.selectionStart! : value.length);
+      const end = isNumber ? value.length : (Number.isInteger(input.selectionEnd) ? input.selectionEnd! : value.length);
       const hasSelection = end > start;
       const readOnly = Boolean(input.readOnly || input.disabled);
       const isPromptSelection = (el as HTMLElement).dataset.promptSelection === '1';

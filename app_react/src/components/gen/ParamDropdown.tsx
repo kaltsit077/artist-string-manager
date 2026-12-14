@@ -45,7 +45,13 @@ export function ParamDropdown(props: {
   useEffect(() => {
     if (!open) { setPos(null); return; }
     const onDown = (event: PointerEvent) => {
-      const target = event.target as Node;
+      const target = event.target as HTMLElement;
+      // 输入框右键菜单（复制/粘贴/全选）挂到 body 上，点它不算「点到浮层外」。
+      // 若在这里关掉浮层，输入框会在异步读剪贴板返回前卸载，React 的 onChange 再也触发不了，
+      // 粘贴就白点了（种子这类浮层里的 number 框最明显）。
+      if (target.closest?.('.ctx-menu')) return;
+      // 右键按下只用于弹菜单，不关浮层。
+      if (event.button !== 0) return;
       if (panelRef.current?.contains(target) || btnRef.current?.contains(target)) return;
       onClose();
     };
