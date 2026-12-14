@@ -13,6 +13,7 @@ import { LikeGlyph } from './LikeGlyph';
 import { LikerField, PersonField, type ComicPerson } from './PersonField';
 import { ImageWorkbench } from './ImageWorkbench';
 import { TextCardView } from './TextCardView';
+import { applyCrop as sharedApplyCrop, undoCrop, isCropped } from './usePictureEditor';
 import { ContextMenu, Modal } from '../ui/Modal';
 import {
   useComicPeople, useComicHistory, useHistoryThumbMenu, useComicDrop,
@@ -130,26 +131,21 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
   /** 裁剪哪一张：null = 弹窗关着。卡片版式是固定窗口，裁剪放大到弹窗里做，不和缩放/位移抢指针。 */
   const [cropTarget, setCropTarget] = useState<number | null>(null);
   const cropping = cropTarget == null ? null : card.images[cropTarget] ?? null;
-  /** 确认裁剪：按原图裁出一张新画面存回去，原图留在 original，「撤销裁剪」随时能回来。 */
+  /** 确认裁剪：走共享的裁成新图逻辑，原图留在 original，「撤销裁剪」随时能回来。 */
   const applyCrop = async (rect: CropRect) => {
     const index = cropTarget;
     if (index == null) return;
     const picture = card.images[index];
     if (!picture) return;
-    const base = picture.original ?? picture.src;
-    const { blob } = await renderImageDoc(base, rect, [], 1);
-    const src = await blobToDataUrl(blob);
-    setCard(value => ({
-      ...value,
-      images: value.images.map((item, i) => (i === index ? { src, original: base, crop: rect } : item))
-    }));
+    const next = await sharedApplyCrop(picture, rect);
+    setCard(value => ({ ...value, images: value.images.map((item, i) => (i === index ? next : item)) }));
     setCropTarget(null);
   };
   const undoAllCrop = () => setCard(value => ({
     ...value,
-    images: value.images.map(item => (item.original ? { src: item.original } : item))
+    images: value.images.map(item => (isCropped(item) ? undoCrop(item) : item))
   }));
-  const croppedCount = card.images.filter(item => item.original).length;
+  const croppedCount = card.images.filter(isCropped).length;
   // 按内容定高：拼接总高由场景自己算（宽度 × 各图比例 + 间距），不再依赖预览里的 DOM 实测。
   const fitFrame = async () => {
     if (card.images.length < 2) return;
@@ -481,6 +477,7 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
               onStroke={mark => setCard(value => ({ ...value, marks: [...(value.marks ?? []), mark] }))}
               onSelectText={setSelectedText}
               onMoveText={(id, x, y) => patchText(id, { x, y })}
+              onResizeText={(id, fontSize) => patchText(id, { fontSize })}
               fadeBottom={FRAME_FADE_H}
               onMoveImage={(dx, dy, index) => setCard(value => {
                 // 多图拼接：拖哪张挪哪张，只走左右，不再整块平移。

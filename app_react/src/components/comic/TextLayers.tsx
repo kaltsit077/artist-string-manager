@@ -1,6 +1,7 @@
 import { useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { textLayerStyle, type ComicTextLayer } from './render';
+import { BUBBLE_STYLES } from './scene';
 import { FreeTextarea } from '../ui/FreeTextarea';
 
 /**
@@ -61,6 +62,10 @@ export function TextLayerPanel(props: {
       <label>描边粗细 {layer.outlineWidth}
         <input type="range" min="0" max={outlineMax} value={layer.outlineWidth}
           onChange={event => onPatch(layer.id, { outlineWidth: Number(event.target.value) })}/></label>
+      <label className="comic-bubble-field">气泡<select value={layer.bubble ?? 'none'}
+        onChange={event => onPatch(layer.id, { bubble: event.target.value as ComicTextLayer['bubble'] })}>
+        {BUBBLE_STYLES.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
+      </select></label>
       <div className="comic-text-options">
         <label><input type="checkbox" checked={layer.bold} onChange={event => onPatch(layer.id, { bold: event.target.checked })}/> 粗体</label>
         <label><input type="checkbox" checked={layer.vertical} onChange={event => onPatch(layer.id, { vertical: event.target.checked })}/> 竖排</label>

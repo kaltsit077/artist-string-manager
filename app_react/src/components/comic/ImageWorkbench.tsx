@@ -1,9 +1,10 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
-  Crop, Download, ImagePlus, PanelRightClose, PanelRightOpen, RotateCcw, Type
+  Check, Crop, Download, ImagePlus, PanelRightClose, PanelRightOpen, RotateCcw, Type,
+  ZoomIn, ZoomOut
 } from 'lucide-react';
 import {
-  CROP_RATIOS, fitRatio, fullCrop, layerInCrop, pointInCrop,
+  CROP_RATIOS, fitRatio, fullCrop, layerInCrop,
   type CropRatio, type CropRect
 } from '../../lib/image-edit';
 import {
@@ -11,6 +12,7 @@ import {
   useHistoryThumbMenu, type ComicPreview
 } from './useComicShared';
 import { renderImageDoc, type ComicTextLayer } from './render';
+import { usePictureEditor, nudgeScale } from './usePictureEditor';
 import { TextLayerOverlay, TextLayerPanel } from './TextLayers';
 import { BRUSH_DEFAULT_PERCENT, BrushMarksPanel, brushWidthOf } from './MosaicBrush';
 import { CanvasStage } from './CanvasStage';
@@ -30,8 +32,10 @@ export function ImageWorkbench({ active = true, onSend }: {
   /** 把裁剪后的画面交给卡片工具：只传图，不烘焙文字，卡片里仍可继续编辑。 */
   onSend?: (payload: { image: string; width: number; height: number }, target: 'comic' | 'textcard') => void;
 }) {
-  const [src, setSrc] = useState('');
-  const [natural, setNatural] = useState({ w: 0, h: 0 });
+  // 一张图 = 当前画面（裁过就是新图）+ 缩放 + 位置；裁剪框是「待确定」的取景，确定后才烘焙成新画面。
+  const editor = usePictureEditor();
+  const { picture, natural, scale, position } = editor;
+  const src = picture.src;
   const [crop, setCrop] = useState<CropRect | null>(null);
   const [ratioKey, setRatioKey] = useState('free');
   const [tool, setTool] = useState<Tool>('crop');
@@ -56,19 +60,19 @@ export function ImageWorkbench({ active = true, onSend }: {
   const patchLayer = (id: string, patch: Partial<ComicTextLayer>) =>
     setLayers(old => old.map(layer => layer.id === id ? { ...layer, ...patch } : layer));
 
-  /** 换图：尺寸、裁剪、比例、涂抹一起重置；文字图层按百分比保留（换图后仍落在相同的相对位置）。 */
+  /** 换图：尺寸、裁剪、缩放、位置、涂抹一起重置；文字图层按百分比保留（换图后仍落在相同的相对位置）。 */
   const applyImage = useCallback((next: string) => {
     if (!next) return;
-    setSrc(next);
     setMarks([]);
     const probe = new Image();
     probe.onload = () => {
-      setNatural({ w: probe.naturalWidth, h: probe.naturalHeight });
-      setCrop(fullCrop(probe.naturalWidth, probe.naturalHeight));
+      const w = probe.naturalWidth, h = probe.naturalHeight;
+      editor.setImage(next, w, h);
+      setCrop(fullCrop(w, h));
       setRatioKey('free');
     };
     probe.src = next;
-  }, []);
+  }, [editor]);
 
   const openFile = (file?: File) => { if (file) void readImage(file).then(applyImage); };
   const chooseHistoryImage = async (file: string) => {
@@ -89,21 +93,23 @@ export function ImageWorkbench({ active = true, onSend }: {
 
   const ready = natural.w > 0 && natural.h > 0;
   const full = ready ? fullCrop(natural.w, natural.h) : null;
-  // 裁剪时看整张图（才能选到任意范围）；文字时看裁剪后的取景窗口。
-  const view = tool === 'crop' || !crop ? full : crop;
+  // 裁剪时看整张当前画面（才能选到任意范围）；文字/导出时看整张当前画面（裁过的就是新图）。
+  // scale/position 作用在整张画面上，与漫画卡同款：预览与导出都把同一份 transform 交给 scene。
+  const view = full;
   const shownScale = view && frameW ? frameW / view.w : 1;
   const ratio = CROP_RATIOS.find(item => item.key === ratioKey)?.value ?? null;
-  const cropped = Boolean(ready && crop && (crop.x > 0 || crop.y > 0 || crop.w < natural.w || crop.h < natural.h));
+  const cropDraft = Boolean(ready && crop && full && (crop.x > 0 || crop.y > 0 || crop.w < natural.w || crop.h < natural.h));
+  const transform = { fit: 'cover' as const, scale, x: position.x, y: position.y };
 
-  /** 文字模式的画布 = 取景窗口（原图像素）：文字按原图百分比落位，字号也是原图像素，
-      所以预览直接显示尺寸、导出乘倍率，两边都是同一个 paintScene。 */
+  /** 文字模式的画布 = 整张当前画面：文字按画面百分比落位，字号是画面像素，预览与导出同一个 paintScene。 */
   const imageScene = view
     ? createScene({
       width: view.w,
       height: view.h,
-      pictures: [{ src, crop: view }],
+      pictures: [{ src, crop: null }],
       texts: layers.map(layer => ({ ...layer })),
-      marks
+      marks,
+      fit: transform.fit, scale: transform.scale, x: transform.x, y: transform.y
     })
     : null;
 
@@ -113,14 +119,51 @@ export function ImageWorkbench({ active = true, onSend }: {
   };
   const resetCrop = () => { setRatioKey('free'); setCrop(full); };
 
+  /** 裁剪坐标 → 新画面百分比：原图上的点换算到裁剪框内的相对位置，供文字/笔迹跟随裁剪。 */
+  const intoCrop = (xPercent: number, yPercent: number, rect: CropRect) => ({
+    x: ((xPercent / 100 * natural.w - rect.x) / rect.w) * 100,
+    y: ((yPercent / 100 * natural.h - rect.y) / rect.h) * 100
+  });
+
+  /** 裁剪前的快照：撤销时连画面、原图标记、文字/笔迹、尺寸、取景框一起还原。 */
+  const [undoSnap, setUndoSnap] = useState<{
+    picture: typeof picture; layers: ComicTextLayer[]; marks: SceneMark[]; crop: CropRect | null; natural: typeof natural;
+  } | null>(null);
+
+  /** 确定裁剪：把取景框烘焙成新图，原图留住可撤销；文字/笔迹按框换算到新画面坐标系。 */
+  const confirmCrop = async () => {
+    if (!src || !cropDraft || !crop) return;
+    const rect = { ...crop };
+    setUndoSnap({ picture, layers, marks, crop: { ...crop }, natural: { ...natural } });
+    const movedLayers = layers.map(layer => ({ ...layer, ...intoCrop(layer.x, layer.y, rect) }));
+    const movedMarks = marks.map(mark => ({
+      ...mark, points: mark.points.map(point => intoCrop(point.x, point.y, rect))
+    }));
+    await editor.crop(rect);
+    setLayers(movedLayers);
+    setMarks(movedMarks);
+    setCrop(fullCrop(rect.w, rect.h));
+    setRatioKey('free');
+    setTool('text');
+  };
+
+  /** 撤销裁剪：回到烘焙前的整图，文字/笔迹坐标按快照还原。 */
+  const undoCropNow = () => {
+    if (!undoSnap) return;
+    editor.setDoc(undoSnap.picture, undoSnap.natural.w, undoSnap.natural.h);
+    setLayers(undoSnap.layers);
+    setMarks(undoSnap.marks);
+    setCrop(undoSnap.crop);
+    setUndoSnap(null);
+    setTool('crop');
+  };
+
   const addText = () => {
-    // 字号按原图像素存，取取景宽度的 5%：大图小图、裁前裁后都不会一上来就过大或看不见。
-    const base = crop && crop.w > 8 ? crop.w : natural.w || 840;
+    // 字号按当前画面的 5%：大图小图、裁前裁后都不会一上来就过大或看不见。
+    const base = natural.w > 8 ? natural.w : 840;
     const fontSize = Math.max(12, Math.min(600, Math.round(base * 0.05)));
-    // 默认落点跟着当前取景框走：裁到右下角再添加文字，文字也不会跑出可见范围。
-    const at = crop && ready
-      ? { x: ((crop.x + crop.w * 0.08) / natural.w) * 100, y: ((crop.y + crop.h * 0.12) / natural.h) * 100 }
-      : { x: 8, y: 12 };
+    // 默认落在画面左上角一点，坐标系恒为整张当前画面。
+    const at = { x: 8, y: 12 };
     const layer: ComicTextLayer = {
       id: crypto.randomUUID(), text: '输入文字', x: at.x, y: at.y, fontSize,
       color: '#ff4038', outline: '#ffffff', outlineWidth: 3, bold: true, vertical: true
@@ -130,18 +173,19 @@ export function ImageWorkbench({ active = true, onSend }: {
   };
 
   const openPreview = async () => {
-    if (!src || !crop) return;
-    const { blob, width, height } = await renderImageDoc(src, crop, layers, multiplier, marks);
+    if (!src || !view) return;
+    // 当前画面已含裁剪结果，整张导出；transform 与预览同一份，保证所见即所得。
+    const { blob, width, height } = await renderImageDoc(src, null, layers, multiplier, marks, transform);
     setPreview({ src: await blobToDataUrl(blob), blob, fileName: 'image-tool.png', width, height });
   };
 
   const sendTo = async (target: 'comic' | 'textcard') => {
-    if (!src || !crop || !onSend || sending) return;
+    if (!src || !view || !onSend || sending) return;
     setSending(target);
     try {
-      // 只发裁剪画面：图层留在这边，进卡片后由同一套编辑器再加，避免文字被烤成像素。
-      const { blob } = await renderImageDoc(src, crop, [], 1);
-      onSend({ image: await blobToDataUrl(blob), width: crop.w, height: crop.h }, target);
+      // 只发当前画面：图层留在这边，进卡片后由同一套编辑器再加，避免文字被烤成像素。
+      const { blob, width, height } = await renderImageDoc(src, null, [], 1, [], transform);
+      onSend({ image: await blobToDataUrl(blob), width, height }, target);
     } finally {
       setSending('');
     }
@@ -151,7 +195,7 @@ export function ImageWorkbench({ active = true, onSend }: {
     <aside className="comic-editor">
       <div className="comic-heading">
         <div><small>图片创作 / 图片工具</small><h1>图片工具</h1></div>
-        <button className="primary" disabled={!src || !crop} onClick={() => void openPreview()}><Download size={15}/> 导出 PNG</button>
+        <button className="primary" disabled={!src || !view} onClick={() => void openPreview()}><Download size={15}/> 导出 PNG</button>
       </div>
       <label className="comic-upload">
         <input ref={uploadRef} type="file" accept="image/*" onChange={e => openFile(e.target.files?.[0])}/>
@@ -186,10 +230,36 @@ export function ImageWorkbench({ active = true, onSend }: {
             <span>{crop ? `${crop.w} × ${crop.h} px` : '等待图片'}</span>
             <button type="button" className="ghost small" disabled={!crop} onClick={resetCrop}><RotateCcw size={14}/> 重置</button>
           </div>
-          <p className="comic-hint">拖动框内移动取景，拖四个角或四条边改大小；选比例后锁住宽高比。裁剪不破坏原图，重置即可回到整张。</p>
+          <div className="image-crop-actions">
+            <button type="button" className="primary" disabled={!cropDraft} onClick={() => void confirmCrop()}><Check size={15}/> 确定裁剪</button>
+            {undoSnap && <button type="button" className="ghost" onClick={undoCropNow}><RotateCcw size={14}/> 撤销裁剪</button>}
+          </div>
+          <p className="comic-hint">拖动框内移动取景，拖四个角或四条边改大小；选比例后锁住宽高比。点「确定裁剪」把框内画面裁成新图，原图留住可随时撤销；已有的文字/打码会跟着画面一起裁。</p>
         </section>
       ) : (
         <>
+          <section className="comic-fields">
+            <div className="comic-section-title"><h2>画面缩放</h2></div>
+            <div className="comic-inline">
+              <label>缩放 {scale.toFixed(1)}×<input type="range" min="1" max="2.5" step="0.1" value={scale}
+                onChange={e => editor.setScale(Number(e.target.value))}/></label>
+            </div>
+            <div className="comic-image-tools">
+              <button type="button" className="ghost small" aria-label="缩小图片" title="缩小图片" disabled={scale <= 1}
+                onClick={() => editor.nudge(-0.1)}><ZoomOut size={15}/></button>
+              <span>{scale.toFixed(1)}×</span>
+              <button type="button" className="ghost small" aria-label="放大图片" title="放大图片" disabled={scale >= 2.5}
+                onClick={() => editor.nudge(0.1)}><ZoomIn size={15}/></button>
+              <button type="button" className="ghost small" onClick={editor.resetView}><RotateCcw size={14}/> 重置</button>
+            </div>
+            <div className="comic-inline">
+              <label>水平位置<input type="range" min="0" max="100" value={position.x}
+                onChange={e => editor.setPosition({ x: Number(e.target.value) })}/></label>
+              <label>垂直位置<input type="range" min="0" max="100" value={position.y}
+                onChange={e => editor.setPosition({ y: Number(e.target.value) })}/></label>
+            </div>
+            <p className="comic-hint">放大后可在画面上直接拖动图片调整位置；导出与预览用同一份缩放和位置。</p>
+          </section>
           <TextLayerPanel
             layers={layers} selectedId={selected}
             onSelect={setSelected}
@@ -221,14 +291,14 @@ export function ImageWorkbench({ active = true, onSend }: {
       {onSend && <section className="comic-fields">
         <h2>用到卡片</h2>
         <div className="image-send-row">
-          <button type="button" className="ghost" disabled={!src || !crop || Boolean(sending)} onClick={() => void sendTo('comic')}>
+          <button type="button" className="ghost" disabled={!src || !view || Boolean(sending)} onClick={() => void sendTo('comic')}>
             {sending === 'comic' ? '正在生成…' : '用作漫画主图'}
           </button>
-          <button type="button" className="ghost" disabled={!src || !crop || Boolean(sending)} onClick={() => void sendTo('textcard')}>
+          <button type="button" className="ghost" disabled={!src || !view || Boolean(sending)} onClick={() => void sendTo('textcard')}>
             {sending === 'textcard' ? '正在生成…' : '用作文字卡片配图'}
           </button>
         </div>
-        <p className="comic-hint">只传裁剪框内的画面；文字图层不烘焙，进卡片后仍可用同一套编辑器继续加。</p>
+        <p className="comic-hint">传当前画面（含裁剪与缩放）；文字图层不烘焙，进卡片后仍可用同一套编辑器继续加。</p>
       </section>}
 
       <section className="comic-fields">
@@ -237,9 +307,9 @@ export function ImageWorkbench({ active = true, onSend }: {
           <label>尺寸档位<select value={multiplier} onChange={e => setMultiplier(Number(e.target.value) as 1 | 2 | 4)}>
             <option value={1}>1× 原尺寸</option><option value={2}>2×</option><option value={4}>4×</option>
           </select></label>
-          <label>输出像素<input readOnly value={crop ? `${crop.w * multiplier} × ${crop.h * multiplier}` : '—'}/></label>
+          <label>输出像素<input readOnly value={view ? `${Math.round(view.w) * multiplier} × ${Math.round(view.h) * multiplier}` : '—'}/></label>
         </div>
-        <p className="comic-hint">{cropped ? '只导出裁剪框内的画面；框外的图层不会出现在成品里。' : '导出当前取景窗口（未裁剪时就是整张图）。'}</p>
+        <p className="comic-hint">{editor.cropped ? '导出裁剪后的画面（含缩放与位置）；撤销裁剪可回到整张原图。' : '导出当前画面（未裁剪时就是整张图）。'}</p>
       </section>
     </aside>
 
@@ -274,10 +344,12 @@ export function ImageWorkbench({ active = true, onSend }: {
           brushWidth={brushWidthOf(imageScene.width, brush)}
           onStroke={mark => setMarks(old => [...old, mark])}
           onSelectText={setSelected}
-          onMoveText={(id, x, y) => {
-            // canvas 给的是「取景窗口的百分比」，写回数据要换算成原图百分比。
-            if (crop) patchLayer(id, pointInCrop(x / 100, y / 100, crop, natural.w, natural.h));
-          }} />}
+          onMoveText={(id, x, y) => patchLayer(id, { x, y })}
+          onResizeText={(id, fontSize) => patchLayer(id, { fontSize })}
+          onMoveImage={(dx, dy) => editor.setPosition({
+            x: position.x - dx / Math.max(1, imageScene.width) * 220,
+            y: position.y - dy / Math.max(1, imageScene.height) * 220
+          })} />}
         {/* 裁剪视图只选范围：底图由 CropStage 画（contain），文字层退成只读参考。 */}
         {src && view && tool === 'crop' && <TextLayerOverlay
           layers={layers}
@@ -299,7 +371,7 @@ export function ImageWorkbench({ active = true, onSend }: {
       </aside>}
     </main>
 
-    <Modal open={Boolean(preview)} title="导出预览" subtitle={`${cropped ? '裁剪后成像' : '完整画面'} · ${preview?.width ?? 0} × ${preview?.height ?? 0} px`}
+    <Modal open={Boolean(preview)} title="导出预览" subtitle={`${editor.cropped ? '裁剪后成像' : '完整画面'} · ${preview?.width ?? 0} × ${preview?.height ?? 0} px`}
       onClose={() => setPreview(null)} size="md"
       footer={<>
         <button type="button" className="ghost" onClick={() => setPreview(null)}>关闭</button>

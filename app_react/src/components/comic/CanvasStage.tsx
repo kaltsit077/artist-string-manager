@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { paintScene } from './paint';
-import { hitTest, type Box, type Scene, type SceneMark } from './scene';
+import { paintScene, textHandles } from './paint';
+import { clampFontSize, hitTest, textBoxes, type Box, type Scene, type SceneMark } from './scene';
 
 /**
  * 预览画布：一块 canvas + 尺寸观测 + 指针交互。
@@ -24,13 +24,15 @@ export function CanvasStage(props: {
   onSelectText?: (id: string | null) => void;
   /** 文字拖动：交回画布百分比，宿主直接写回数据。 */
   onMoveText?: (id: string, xPercent: number, yPercent: number) => void;
+  /** 选中文字的四角把手拖动：等比改字号（画布坐标），宿主写回 fontSize。 */
+  onResizeText?: (id: string, fontSize: number) => void;
   /** 空白处拖动：交回**本次增量**（画布坐标）与落点所在的那张图（-1 = 不在图上）。 */
   onMoveImage?: (dx: number, dy: number, index: number) => void;
   /** 底部向上渐隐到白色的高度（画布设计坐标）：卡片图片区传它，导出用同一个值。 */
   fadeBottom?: number;
   className?: string;
 }) {
-  const { scene, selectedId, interactive = true, painting = false, brushWidth = 36, onStroke, onSelectText, onMoveText, onMoveImage, fadeBottom, className } = props;
+  const { scene, selectedId, interactive = true, painting = false, brushWidth = 36, onStroke, onSelectText, onMoveText, onResizeText, onMoveImage, fadeBottom, className } = props;
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -42,6 +44,8 @@ export function CanvasStage(props: {
   const draftRef = useRef<SceneMark | null>(null);
   const drag = useRef<{
     id: string | null;
+    /** resize = 拖四角把手等比改字号；move = 拖文字或图片。 */
+    mode: 'move' | 'resize';
     /** 落点所在的那张图：多图拼接时拖动只挪这一张，-1 表示不在图上。 */
     index: number;
     /** 按下点：文字用「起点 + 累计位移」算绝对值，图片只要增量。 */
@@ -49,6 +53,8 @@ export function CanvasStage(props: {
     /** 上一次的指针位置：图片位移按增量给，宿主累加不会翻倍。 */
     last: { x: number; y: number };
     origin: { x: number; y: number };
+    /** resize 起点：字号与文字锚点，按对角距离比例缩放。 */
+    resize?: { fontSize: number; center: { x: number; y: number }; startDist: number };
     moved: boolean;
   } | null>(null);
   const [loaded, setLoaded] = useState(0);
@@ -110,11 +116,11 @@ export function CanvasStage(props: {
     const ratio = size.w / scene.width;
     ctx.scale(ratio * dpr, ratio * dpr);
     const target = draft ? { ...scene, marks: [...scene.marks, draft] } : scene;
-    void paintScene(ctx, target, imagesRef.current, { selectedId, fadeBottom }).then(result => {
+    void paintScene(ctx, target, imagesRef.current, { selectedId, fadeBottom, showHandles: Boolean(onResizeText) }).then(result => {
       boxesRef.current = result.boxes;
       rectsRef.current = result.rects;
     });
-  }, [scene, size, selectedId, loaded, draft, fadeBottom]);
+  }, [scene, size, selectedId, loaded, draft, fadeBottom, onResizeText]);
 
   /** 客户端坐标 → 画布坐标（设计坐标）。 */
   const toCanvas = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -140,17 +146,42 @@ export function CanvasStage(props: {
     }
     if (!interactive) return;
     const point = toCanvas(event);
+    // 把手命中优先：选中的文字四角把手，按下就进入等比缩放，不触发拖动/取消选中。
+    if (onResizeText && selectedId) {
+      const box = boxesRef.current.find(item => item.id === selectedId)?.box;
+      if (box) {
+        const handle = textHandles(box).find(h => Math.hypot(h.x - point.x, h.y - point.y) <= Math.max(8, box.w * 0.02));
+        if (handle) {
+          const text = scene.texts.find(item => item.id === selectedId);
+          if (text) {
+            // 对角：锚点取把手对面的角，等比缩放就是新距离 / 原距离。
+            const opposite = textHandles(box).find(h => h.x !== handle.x && h.y !== handle.y)!;
+            drag.current = {
+              id: selectedId, mode: 'resize', index: -1, start: point, last: point,
+              origin: { x: text.x, y: text.y },
+              resize: {
+                fontSize: text.fontSize, center: opposite,
+                startDist: Math.max(1, Math.hypot(point.x - opposite.x, point.y - opposite.y))
+              },
+              moved: false
+            };
+            event.currentTarget.setPointerCapture(event.pointerId);
+            return;
+          }
+        }
+      }
+    }
     const id = hitTest(boxesRef.current, point);
     if (id) {
       const text = scene.texts.find(item => item.id === id);
       onSelectText?.(id);
       if (!text || !onMoveText) return;
-      drag.current = { id, index: -1, start: point, last: point, origin: { x: text.x, y: text.y }, moved: false };
+      drag.current = { id, mode: 'move', index: -1, start: point, last: point, origin: { x: text.x, y: text.y }, moved: false };
     } else {
       onSelectText?.(null);
       if (!onMoveImage) return;
       const index = pictureAt(rectsRef.current, point);
-      drag.current = { id: null, index, start: point, last: point, origin: { x: 0, y: 0 }, moved: false };
+      drag.current = { id: null, mode: 'move', index, start: point, last: point, origin: { x: 0, y: 0 }, moved: false };
     }
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -178,7 +209,11 @@ export function CanvasStage(props: {
     const dy = point.y - current.start.y;
     if (!current.moved && Math.abs(dx) + Math.abs(dy) < 2) return;
     current.moved = true;
-    if (current.id) {
+    if (current.mode === 'resize' && current.resize) {
+      const dist = Math.hypot(point.x - current.resize.center.x, point.y - current.resize.center.y);
+      const size = clampFontSize(Math.round(current.resize.fontSize * dist / current.resize.startDist), scene.width);
+      onResizeText?.(current.id!, size);
+    } else if (current.id) {
       onMoveText?.(
         current.id,
         clamp(current.origin.x + dx / scene.width * 100),

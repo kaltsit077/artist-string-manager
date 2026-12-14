@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react';
 import type { CropRect } from '../../lib/image-edit';
 import { paperCell, paperMosaic, paperTileSize, paperTileUrl } from './mosaic';
 import { paintScene } from './paint';
-import { createScene, type Scene, type SceneMark } from './scene';
+import { createScene, type BubbleStyle, type Scene, type SceneMark } from './scene';
 
 export type ComicTextLayer = {
   id: string;
@@ -15,6 +15,8 @@ export type ComicTextLayer = {
   outlineWidth: number;
   bold: boolean;
   vertical: boolean;
+  /** 漫画气泡样式；缺省为无气泡，兼容旧数据。 */
+  bubble?: BubbleStyle;
 };
 /** 卡片里的一张图：`src` 就是画到卡片上的那张画面。
     裁剪过的图额外记住原图与裁剪矩形——重置能回到整张，再裁一次也还在原来的框上继续调。
@@ -651,13 +653,16 @@ export async function renderTextCard(data: TextCardData, multiplier = 1): Promis
   return { blob, width: canvas.width, height: canvas.height };
 }
 
+/** 可选视图变换：图片工具裁成新图后缩放/位置也作用其上，预览与导出必须传同一份。 */
+export type DocTransform = { fit?: 'cover' | 'contain'; scale?: number; x?: number; y?: number };
+
 /**
- * 图片工具导出：画布 = 取景窗口的原图像素，图片按 crop 1:1 铺满，文字按原图百分比叠上去。
- * 与预览调用同一个 `paintScene`，所以字形、描边、打码位置两边一致。
+ * 图片工具导出：画布 = 当前画面的像素。传 transform（裁后缩放/位置）时整张走 cover + 缩放 + 位移；
+ * 不传则按 crop 取景 1:1 铺满（卡片裁剪调用）。与预览调用同一个 `paintScene`，字形、描边、打码两边一致。
  */
 export async function renderImageDoc(
   src: string, crop: { x: number; y: number; w: number; h: number } | null, layers: ComicTextLayer[], multiplier = 1,
-  marks: SceneMark[] = []
+  marks: SceneMark[] = [], transform?: DocTransform
 ): Promise<{ blob: Blob; width: number; height: number }> {
   const im = await loadImage(src);
   if (!im) throw new Error('请先上传图片');
@@ -668,12 +673,18 @@ export async function renderImageDoc(
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('无法创建图片画布');
   ctx.scale(multiplier, multiplier);
+  // 传了 transform（图片工具的「裁后缩放/位置」）：画面已是裁好的新图，整张铺进画布走 cover + 缩放 + 位移，
+  // 不再按 crop 1:1 平移；不传则保持原来的取景导出，卡片裁剪调用不受影响。
   const scene = createScene({
     width: view.w,
     height: view.h,
-    pictures: [{ src, crop: view }],
+    pictures: [{ src, crop: transform ? null : view }],
     texts: layers.map(layer => ({ ...layer })),
-    marks: marks.map(mark => ({ width: mark.width, points: mark.points.map(point => ({ ...point })) }))
+    marks: marks.map(mark => ({ width: mark.width, points: mark.points.map(point => ({ ...point })) })),
+    fit: transform?.fit ?? 'cover',
+    scale: transform?.scale ?? 1,
+    x: transform?.x ?? 50,
+    y: transform?.y ?? 50
   });
   await paintScene(ctx, scene, [im]);
   const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b || new Blob()), 'image/png'));

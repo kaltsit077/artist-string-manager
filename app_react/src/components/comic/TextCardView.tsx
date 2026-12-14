@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Crop, Download, ImagePlus, PanelRightClose, PanelRightOpen, RotateCcw, X } from 'lucide-react';
-import { likerNames, renderImageDoc, renderTextCard, type ComicPicture } from './render';
+import { likerNames, renderTextCard, type ComicPicture } from './render';
 import { ImageCropDialog } from './ImageCropDialog';
 import { CensoredText } from './CensoredText';
 import { LikeGlyph } from './LikeGlyph';
@@ -8,9 +8,10 @@ import { LikerField, PersonField, type ComicPerson } from './PersonField';
 import { ContextMenu, Modal } from '../ui/Modal';
 import {
   useComicPeople, useComicHistory, useHistoryThumbMenu, useComicDrop,
-  readImage, blobToDataUrl, historyImageDataUrl, buildPreview, downloadUrl, type ComicPreview, type ImageHandoff
+  readImage, historyImageDataUrl, buildPreview, downloadUrl, type ComicPreview, type ImageHandoff
 } from './useComicShared';
 import type { CropRect } from '../../lib/image-edit';
+import { applyCrop as sharedApplyCrop, undoCrop } from './usePictureEditor';
 
 /** 横版 Text. 卡：左图右文，顶部 Text. 标签，右上角青色关闭按钮（装饰）。
  *  人物库 / 生成历史 / 历史选图 / 拖入 / 导出预览都走 useComicShared，与漫画动态卡片同一套行为。 */
@@ -67,12 +68,10 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
   /** 裁剪配图：图框只有 556×372，框内拖不动，所以裁剪放大到弹窗里做；确认后把新画面存进 picture。 */
   const [cropOpen, setCropOpen] = useState(false);
   const applyCrop = async (rect: CropRect) => {
-    const base = picture.original ?? picture.src;
-    const { blob } = await renderImageDoc(base, rect, [], 1);
-    setPicture({ src: await blobToDataUrl(blob), original: base, crop: rect });
+    setPicture(await sharedApplyCrop(picture, rect));
     setCropOpen(false);
   };
-  const undoCrop = () => setPicture(current => (current.original ? { src: current.original } : current));
+  const undoCropNow = () => setPicture(current => undoCrop(current));
   /** 改名要同时更新卡片上的名字与点赞名单，再用共享规则改人物库。 */
   const renamePerson = (from: string, to: string) => {
     const oldName = from.trim(); const nextName = to.trim();
@@ -108,7 +107,7 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
         <h2>配图</h2>
         <div className="comic-inline">
           <button type="button" className="ghost small" disabled={!image} onClick={() => setCropOpen(true)}><Crop size={14}/> 裁剪配图</button>
-          {picture.original && <button type="button" className="ghost small" onClick={undoCrop}><RotateCcw size={14}/> 撤销裁剪</button>}
+          {picture.original && <button type="button" className="ghost small" onClick={undoCropNow}><RotateCcw size={14}/> 撤销裁剪</button>}
         </div>
         <p className="comic-hint">{picture.original
           ? '已裁剪：图框只显示裁剪后的画面，按封面填满；撤销裁剪回到整张原图。'

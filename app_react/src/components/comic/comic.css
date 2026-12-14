@@ -322,6 +322,14 @@
   display: flex; align-items: center; justify-content: space-between; gap: var(--gap-2);
   margin-top: var(--gap-3); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; color: var(--text-2);
 }
+/* 确定裁剪 / 撤销：主按钮占满可用宽度，窄栏不换行 */
+.image-crop-actions { display: flex; flex-wrap: wrap; gap: var(--gap-2); margin-top: var(--gap-3); }
+.image-crop-actions .primary { flex: 1 1 132px; justify-content: center; white-space: nowrap; }
+/* 画面缩放行的 +- 工具：沿用卡片预览的同款紧凑行 */
+.image-tool-page .comic-image-tools { margin-top: var(--gap-2); }
+/* 气泡样式选择：与字号/颜色行同款，占满一行 */
+.comic-bubble-field { display: flex; align-items: center; gap: var(--gap-2); }
+.comic-bubble-field select { flex: 1 1 auto; min-width: 0; }
 .image-tool-page .comic-fields input[readonly] { background: var(--surface-2); color: var(--muted); }
 /* 裁好的图交给卡片：两个入口并排，窄栏时自动折行 */
 .image-send-row { display: flex; flex-wrap: wrap; gap: var(--gap-2); }
