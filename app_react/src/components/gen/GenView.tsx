@@ -668,6 +668,9 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       notifyHistoryChanged();
       // 出图后把结果交回画布里的看图窗（左图），不再另弹大图；窗口自适应由图片 onLoad 接手。
       if (first?.images?.[0]?.url) revealPreview();
+      // 并把左图切到这张新图：新记录插到历史头部时，看图窗的稳定标识仍指向旧图，不主动投递就会停在旧图上。
+      // 复用「加载参数」的同一套 focus 投递（按 at 去重、只动左图），对照模式的右图不受影响。
+      if (first?.id) setPreviewFocus({ id: String(first.id), index: 0, at: Date.now() });
       void doQuote();
       // 生成时把与这次出图相关的偏好一起落盘：步数即使没等到防抖计时器也不会丢。
       void saveSettings({ fileNamePrefix: params.fileNamePrefix, generationGroup: params.group,
