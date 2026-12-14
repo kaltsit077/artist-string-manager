@@ -69,6 +69,7 @@ And：必须保持的约束
 | REQ-006 | 提示词翻译只读，不回写正文 | implemented | `ui/TranslateCard.tsx`、`lib/translate.ts` |
 | REQ-007 | 画布窗口按模块设最小尺寸，窄窗收缩次要信息，画布不自己滚动 | implemented | `CANVAS_MODULE_MIN`、`.cw-*` 的 `overflow: clip`、`PromptSegments#scrollBodyTo` |
 | REQ-008 | 图片编辑走向「在画面上直接操作」：文字双击原位编辑、可复制图层，逐步趋近 Compositor / PhotoCraft 的自由度 | in_progress | `components/comic/CanvasStage.tsx`、`paint.ts#hiddenTextId`、`TextLayers.tsx#onDuplicate`；方向详见 `docs/ARCHITECTURE.md`「图片编辑的长期方向」 |
+| REQ-009 | 降低大图场景的内存抖动与主线程卡顿：参考图/base64 不重复过 IPC，画面绘制按帧合并，草稿画布复用 | implemented | `components/gen/GenView.tsx#doQuote`、`electron/main.ts`（流帧节流）、`components/comic/CanvasStage.tsx`、`mosaic.ts#paintStrokes`、`useComicShared.ts#saveComicPeople` |
 
 ### REQ-008 图片编辑的长期方向：在画面上直接操作
 
@@ -98,6 +99,39 @@ And：原图层不受影响；复制结果进同一条渲染链路，导出一�
 - **不引入现成开源 PS 作为组件**：已核实 Compositor（Swift / macOS 原生 / MIT）、ArtCraft-PhotoCraft（Rust 原生 + WASM / early alpha / MIT-Apache）都是**独立完整应用**，语言栈不同、不是可 import 的编辑模块； 本应用是 Electron + React，硬嵌等于推翻 `paintScene` 一条链路。它们只作为**工作流目标**参考，不嵌入、不照搬其代码。
 - **反阉割**：新增编辑能力优先做「在画面上直接操作」；若只能先在侧栏改数值才能看到效果，视为阉割实现，需先与用户确认，不得默认交付。
 - **分阶段推进**：本轮做「双击文字原位编辑 + 复制图层」；多图层选中、编组、自由变换手柄、滤镜等更接近完整 PS 的能力，按用户后续确认逐步加入，不一次堆齐、不擅自扩张范围。
+
+### REQ-009 内存与交互流畅度
+
+- **状态**：`implemented`（本轮针对任务管理器里 Electron 近 2GB、界面拖动画面发黏的问题做定向优化）。
+- **背景**：图片相关状态大量使用 data URL；原实现把整份 `params`（含全部参考图 base64）送进报价 IPC、每帧流式预览都推整张 base64、CanvasStage 每次渲染复制长字符串并整块重画、打码每笔新建两张 canvas、人物库每次改动同步写 localStorage。这些操作本身不泄漏，但会制造巨额短命对象，表现为内存曲线飙高与卡顿。
+
+**验收标准（可观察）**
+
+```text
+Given：生图页挂了多张参考图，并且正在拖动参数滑杆
+When：报价随之刷新
+Then：报价 IPC 负载只含参考图“张数”与算价字段，不含任何 base64 图片内容
+And：连续改参数只触发一次报价（防抖 180ms）
+
+Given：正在流式生成，采样帧逐张到达
+When：与主进程通信
+Then：非 final 帧按约 250ms 节流，final 帧必达，采样步数仍按真实步号推进
+
+Given：漫画卡或图片工具正在拖动文字/涂抹
+When：同一帧内发生多次状态更新
+Then：canvas 只绘制一次；命中框仍对应最后一次绘制
+And：src 依赖用短签名比较，不再每次渲染 join 几 MB 的 data URL
+
+Given：画面上有多笔涂抹
+When：重绘
+Then：整批笔迹共用两张草稿 canvas，不再逐笔 createElement
+```
+
+**边界与约束**
+
+- 不改变预览 / 导出共用的 `paintScene` 链路，节流和防抖只发生在事件入口，绘制结果仍是同一份场景。
+- 不改数据契约：人物库仍写 localStorage，只是合并 400ms 内的连续写入并在 `pagehide` 兜底落盘；跨窗口事件仍带完整快照。
+- 不对历史图片做无损降级：历史网格仍走主进程缩略图缓存，编辑用图仍保留原图内容。
 
 ## 6. 已确认的产品约束（不属于新需求，改之前必须先问）
 

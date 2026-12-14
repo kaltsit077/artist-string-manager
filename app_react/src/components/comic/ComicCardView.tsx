@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Crop, Download, ImagePlus, PanelRightClose, PanelRightOpen, Pencil, RotateCcw, Trash2, ZoomIn, ZoomOut } from 'lucide-react';
 import { CARD_WIDTH, FRAME_FADE_H, FRAME_H_MAX, FRAME_H_MIN, cardScene, comicAvatarSize, comicFrameHeight, comicGap, likerNames, loadImage, renderComicCard, renderImageDoc, type ComicCardData, type ComicPicture, type ComicTextLayer } from './render';
 import { moveItem, RowDragHandle, useRowDrag } from '../ui/useRowDrag';
@@ -70,6 +70,8 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
   onHandoffDone?: () => void;
 }) {
   const [card, setCard] = useState(initial);
+  // scene 只在卡片数据真的变了才重建：面板输入/焦点变化不再触发整块 canvas 重画。
+  const scene = useMemo(() => cardScene(card), [card]);
   const { characters, upsertPerson, renamePerson: renameSavedPerson, removePerson } = useComicPeople();
   const { images: historyImages } = useComicHistory(active);
   const [batch, setBatch] = useState<string[]>([]);
@@ -483,7 +485,7 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
             {/* 图片区：图片、文字、打码全部由 scene 画到这一块 canvas 上，导出调用同一个 paintScene。
                 拖动由 canvas 自己命中，文字与图片的位移都换算回设计坐标再写回数据。 */}
             <CanvasStage className="comic-scene"
-              scene={cardScene(card)}
+              scene={scene}
               selectedId={selectedText}
               interactive={card.images.length > 0}
               painting={brushing && card.images.length > 0}

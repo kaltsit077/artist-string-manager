@@ -20,8 +20,22 @@ export function loadComicPeople(): ComicPerson[] {
   } catch { return []; }
 }
 
-function saveComicPeople(list: ComicPerson[]) {
+// 人物库里可能塞了几十张头像 data URL：同步 JSON.stringify + setItem 会卡住主线程。
+// 合并连续改动，关窗前再兜底写一次；内存里的 ref 已经是最新值，界面不会等落盘。
+let peopleSaveTimer: number | undefined;
+let pendingPeople: ComicPerson[] | null = null;
+function flushComicPeople() {
+  if (!pendingPeople) return;
+  const list = pendingPeople;
+  pendingPeople = null;
+  if (peopleSaveTimer !== undefined) { window.clearTimeout(peopleSaveTimer); peopleSaveTimer = undefined; }
   try { localStorage.setItem(PEOPLE_KEY, JSON.stringify(list)); } catch { /* 隐私模式下写不进去，不影响本次编辑 */ }
+}
+if (typeof window !== 'undefined') window.addEventListener('pagehide', flushComicPeople);
+function saveComicPeople(list: ComicPerson[]) {
+  pendingPeople = list;
+  if (peopleSaveTimer !== undefined) window.clearTimeout(peopleSaveTimer);
+  peopleSaveTimer = window.setTimeout(flushComicPeople, 400);
 }
 
 /** 人物预设：命名一律去首尾空白，同名覆盖而不是重复添加。 */

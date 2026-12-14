@@ -135,6 +135,12 @@ export function paintStrokes(ctx: CanvasRenderingContext2D, strokes: StrokePath[
   const scaleX = Math.abs(matrix.a) || 1;
   const scaleY = Math.abs(matrix.d) || 1;
   const unit = Math.max(1, Math.round(cell));
+  // 两块草稿画布在整批笔迹里复用：以前每一笔新建两张 canvas，几十笔就是上百次分配与 GC。
+  const scratch = document.createElement('canvas');
+  const tiny = document.createElement('canvas');
+  const sctx = scratch.getContext('2d');
+  const tctx = tiny.getContext('2d');
+  if (!sctx) return;
 
   for (const stroke of strokes) {
     const box = strokeBounds(stroke, unit, area);
@@ -144,21 +150,21 @@ export function paintStrokes(ctx: CanvasRenderingContext2D, strokes: StrokePath[
     const sw = Math.max(1, Math.round(box.w * scaleX));
     const sh = Math.max(1, Math.round(box.h * scaleY));
 
-    const scratch = document.createElement('canvas');
+    // resize 会清空画布并重置上下文状态，省掉逐笔 createElement 的分配。
     scratch.width = sw;
     scratch.height = sh;
-    const sctx = scratch.getContext('2d');
-    if (!sctx) continue;
+    sctx.setTransform(1, 0, 0, 1, 0, 0);
+    sctx.globalCompositeOperation = 'source-over';
     // 只拷这一块：涂抹与画布上其它内容（叠加多笔）都在同一份像素上继续，不会二次取样整屏。
     sctx.drawImage(ctx.canvas, sx, sy, sw, sh, 0, 0, sw, sh);
 
     const cols = Math.max(1, Math.round(box.w / unit));
     const rows = Math.max(1, Math.round(box.h / unit));
-    const tiny = document.createElement('canvas');
-    tiny.width = cols;
-    tiny.height = rows;
-    const tctx = tiny.getContext('2d');
     if (tctx) {
+      tiny.width = cols;
+      tiny.height = rows;
+      tctx.setTransform(1, 0, 0, 1, 0, 0);
+      tctx.globalCompositeOperation = 'source-over';
       tctx.imageSmoothingEnabled = true;
       tctx.imageSmoothingQuality = 'high';
       tctx.drawImage(scratch, 0, 0, sw, sh, 0, 0, cols, rows);

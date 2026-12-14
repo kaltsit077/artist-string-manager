@@ -2,6 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { paintScene, textHandles } from './paint';
 import { clampFontSize, hitTest, textBoxes, type Box, type Scene, type SceneMark } from './scene';
 
+/** 图片 src 可能是几 MB 的 data URL；直接 join 会在每次渲染复制整串，只取短签名做依赖。 */
+function sourceSignature(src: string): string {
+  if (!src) return '0';
+  const len = src.length;
+  const mid = Math.floor(len / 2);
+  return `${len}:${src.slice(0, 32)}:${src.slice(mid, mid + 32)}:${src.slice(-32)}`;
+}
+
 /**
  * 预览画布：一块 canvas + 尺寸观测 + 指针交互。
  *
@@ -66,7 +74,11 @@ export function CanvasStage(props: {
     moved: boolean;
   } | null>(null);
   const [loaded, setLoaded] = useState(0);
-  const srcKey = scene.pictures.map(picture => picture.src).join('|');
+  const srcKey = scene.pictures.map(picture => sourceSignature(picture.src)).join(',');
+  const showHandles = Boolean(onResizeText);
+  /** 同一帧里的多次状态更新只画一次；旧绘制结果到达时直接丢掉，避免拖动手感发黏。 */
+  const paintFrame = useRef(0);
+  const paintSeq = useRef(0);
 
   // 图片解码：同一张图只解一次；换图/追加图时补解，解完重绘。
   useEffect(() => {
@@ -109,26 +121,38 @@ export function CanvasStage(props: {
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !size.w || !size.h) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const pixelW = Math.round(size.w * dpr);
-    const pixelH = Math.round(size.h * dpr);
-    if (canvas.width !== pixelW || canvas.height !== pixelH) {
-      canvas.width = pixelW;
-      canvas.height = pixelH;
-    }
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, pixelW, pixelH);
-    // 显示尺寸 / 画布尺寸 = 预览缩放；场景仍按设计坐标画，打码格也跟着等比。
-    const ratio = size.w / scene.width;
-    ctx.scale(ratio * dpr, ratio * dpr);
-    const target = draft ? { ...scene, marks: [...scene.marks, draft] } : scene;
-    void paintScene(ctx, target, imagesRef.current, { selectedId, fadeBottom, showHandles: Boolean(onResizeText), hiddenTextId: editingId }).then(result => {
-      boxesRef.current = result.boxes;
-      rectsRef.current = result.rects;
+    const seq = ++paintSeq.current;
+    if (paintFrame.current) cancelAnimationFrame(paintFrame.current);
+    paintFrame.current = requestAnimationFrame(() => {
+      paintFrame.current = 0;
+      const liveCanvas = canvasRef.current;
+      if (!liveCanvas) return;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const pixelW = Math.round(size.w * dpr);
+      const pixelH = Math.round(size.h * dpr);
+      if (liveCanvas.width !== pixelW || liveCanvas.height !== pixelH) {
+        liveCanvas.width = pixelW;
+        liveCanvas.height = pixelH;
+      }
+      const ctx = liveCanvas.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, pixelW, pixelH);
+      // 显示尺寸 / 画布尺寸 = 预览缩放；场景仍按设计坐标画，打码格也跟着等比。
+      const ratio = size.w / scene.width;
+      ctx.scale(ratio * dpr, ratio * dpr);
+      const target = draft ? { ...scene, marks: [...scene.marks, draft] } : scene;
+      void paintScene(ctx, target, imagesRef.current, { selectedId, fadeBottom, showHandles, hiddenTextId: editingId }).then(result => {
+        if (seq !== paintSeq.current) return;
+        boxesRef.current = result.boxes;
+        rectsRef.current = result.rects;
+      });
     });
-  }, [scene, size, selectedId, loaded, draft, fadeBottom, onResizeText, editingId]);
+    return () => {
+      if (paintFrame.current) cancelAnimationFrame(paintFrame.current);
+      paintFrame.current = 0;
+    };
+  }, [scene, size, selectedId, loaded, draft, fadeBottom, showHandles, editingId]);
 
   /** 客户端坐标 → 画布坐标（设计坐标）。 */
   const toCanvas = (event: ReactPointerEvent<HTMLCanvasElement>) => {

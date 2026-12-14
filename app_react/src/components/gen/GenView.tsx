@@ -596,8 +596,18 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   const doQuote = async () => {
     if (!api) return;
     try {
-      const next = await api.genQuote({ ...params, count: params.batchCount || 1,
-        action: tab === 'image' && refImage ? 'img2img' : 'generate', subscription: settings?.subscription });
+      // 报价只用到参考图的“张数”，不需要把整张 base64 过 IPC。
+      // 原先把整个 params 展开送过去，8 张参考图就是几十 MB 的结构化克隆，
+      // 调一次参数抖一次，主线程跟着 GC 卡顿；这里只送计数与算价字段。
+      const { vibeImages, preciseReferences, ...quoteParams } = params;
+      const next = await api.genQuote({
+        ...quoteParams,
+        vibeImages: new Array(Array.isArray(vibeImages) ? vibeImages.length : 0).fill(1),
+        preciseReferences: new Array(Array.isArray(preciseReferences) ? preciseReferences.length : 0).fill(1),
+        count: params.batchCount || 1,
+        action: tab === 'image' && refImage ? 'img2img' : 'generate',
+        subscription: settings?.subscription
+      });
       setQuote(next);
     } catch (e: any) { toast(`估算失败：${e?.message || e}`); }
   };
@@ -608,7 +618,13 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       toast(`离线词库已更新：${Number(result.count || 0).toLocaleString('zh-CN')} 条`);
     } catch (e: any) { toast(`离线词库下载失败：${e?.message || e}`); }
   };
-  useEffect(() => { if (api) void doQuote(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [api, params, tab, refImage, settings?.subscription]);
+  // 参数连续变化时合并成一次报价：滑杆拖动不再每次都打一轮 IPC。
+  useEffect(() => {
+    if (!api) return;
+    const timer = window.setTimeout(() => { void doQuote(); }, 180);
+    return () => window.clearTimeout(timer);
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [api, params, tab, refImage, settings?.subscription]);
 
   // 逐张进度：每张落盘就更新，先出的图立刻进画布；旧 runId 的事件直接丢掉。
   useEffect(() => {

@@ -1076,11 +1076,18 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
       // final 帧没有步号（或缺成 0），统一按「最后一步」推：进度只能往前走，不许倒回第 1 步。
       const lastStep = Math.max(0, Number(options.steps) - 1);
       let images: any[];
+      // 流帧是整张图的 base64：一张 2~4MB，20 多步全发会在渲染层堆出几百 MB 垃圾。
+      // 逐帧预览保留观感（约 4 帧/秒），final 永远发，进度条仍按真实步号走。
+      let lastFrameSentAt = 0;
       try {
         images = await nai.generateBuiltStream(built, naiSettings(), (frame: any) => {
+          const isFinal = frame.eventType === 'final';
+          const now = Date.now();
+          if (!isFinal && now - lastFrameSentAt < 250) return;
+          lastFrameSentAt = now;
           const ext = naiStream.detectImageExt(frame.image);
           const mime = ext === 'jpg' ? 'image/jpeg' : 'image/png';
-          const step = frame.eventType === 'final'
+          const step = isFinal
             ? lastStep
             : (Number(frame.step) >= 0 ? Number(frame.step) : lastStep);
           sendProgress({

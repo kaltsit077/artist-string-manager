@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Check, Crop, Download, ImagePlus, PanelRightClose, PanelRightOpen, RotateCcw, Type,
   ZoomIn, ZoomOut
@@ -94,7 +94,7 @@ export function ImageWorkbench({ active = true, onSend }: {
   }, [active, tool, natural.w, natural.h]);
 
   const ready = natural.w > 0 && natural.h > 0;
-  const full = ready ? fullCrop(natural.w, natural.h) : null;
+  const full = useMemo(() => (ready ? fullCrop(natural.w, natural.h) : null), [ready, natural.w, natural.h]);
   // 裁剪时看整张当前画面（才能选到任意范围）；文字/导出时看整张当前画面（裁过的就是新图）。
   // scale/position 作用在整张画面上，与漫画卡同款：预览与导出都把同一份 transform 交给 scene。
   const view = full;
@@ -104,7 +104,7 @@ export function ImageWorkbench({ active = true, onSend }: {
   const transform = { fit: 'cover' as const, scale, x: position.x, y: position.y };
 
   /** 文字模式的画布 = 整张当前画面：文字按画面百分比落位，字号是画面像素，预览与导出同一个 paintScene。 */
-  const imageScene = view
+  const imageScene = useMemo(() => view
     ? createScene({
       width: view.w,
       height: view.h,
@@ -113,7 +113,7 @@ export function ImageWorkbench({ active = true, onSend }: {
       marks,
       fit: transform.fit, scale: transform.scale, x: transform.x, y: transform.y
     })
-    : null;
+    : null, [view, src, layers, marks, transform.fit, transform.scale, transform.x, transform.y]);
 
   const chooseRatio = (item: CropRatio) => {
     setRatioKey(item.key);
