@@ -122,7 +122,8 @@ export type ArtistApi = {
 
   translationStatus: () => Promise<{ configured: boolean; provider: string }>;
   translationSave: (key: string) => Promise<{ configured: boolean; provider: string }>;
-  translateGoogle: (texts: string[]) => Promise<string[]>;
+  /** 目标语言默认 zh-CN（英译中）；中译英传 'en'。 */
+  translateGoogle: (texts: string[], target?: 'zh-CN' | 'en') => Promise<string[]>;
 
   listImports: () => Promise<ImportRecord[]>;
 

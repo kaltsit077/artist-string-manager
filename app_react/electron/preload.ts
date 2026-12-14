@@ -29,7 +29,7 @@ contextBridge.exposeInMainWorld('artistApp', {
   undoRetranslate: (payload: any) => ipcRenderer.invoke('notes:undo', payload),
   translationStatus: () => ipcRenderer.invoke('translation:status'),
   translationSave: (key: any) => ipcRenderer.invoke('translation:save', key),
-  translateGoogle: (texts: any) => ipcRenderer.invoke('translation:google', texts),
+  translateGoogle: (texts: any, target?: any) => ipcRenderer.invoke('translation:google', texts, target),
   listImports: () => ipcRenderer.invoke('prompt:imports'),
   dictStatus: () => ipcRenderer.invoke('dict:status'),
   dictSearch: (q: any, l: any) => ipcRenderer.invoke('dict:search', q, l),

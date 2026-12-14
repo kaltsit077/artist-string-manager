@@ -43,7 +43,14 @@ export function useInputContextMenu(onToast: (message: string) => void) {
     open: false, x: 0, y: 0, items: [], actions: {}
   });
   // 翻译浮层：有选中就翻选中，没选中就翻这一框；只读结果，不回写提示词。
-  const [translate, setTranslate] = useState<{ text: string; at: { x: number; y: number } } | null>(null);
+  const [translate, setTranslate] = useState<{
+    text: string;
+    at: { x: number; y: number };
+    input: HTMLInputElement | HTMLTextAreaElement;
+    start: number;
+    end: number;
+    readOnly: boolean;
+  } | null>(null);
 
   const replaceRange = useCallback((el: HTMLInputElement | HTMLTextAreaElement, text: string, from: number, to: number) => {
     const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -83,7 +90,8 @@ export function useInputContextMenu(onToast: (message: string) => void) {
       const canWeightSelection = hasSelection && isPromptSelection && !readOnly;
       const weightedCount = canWeightSelection ? countWeightedTags(selectedText) : 0;
       const selectedTagCount = canWeightSelection ? countSelectionTags(selectedText) : 0;
-      // 翻译只给提示词框：选中就翻选中，没选中就翻整框。结果只是浮层，不改正文。
+      // 翻译只给提示词框：选中就翻选中，没选中就翻整框。结果在浮层里可编辑，
+      // 只在用户点「应用」时才写回正文（且写的是英文行）。
       const translateText = hasSelection ? selectedText : value;
       const canTranslate = isPromptSelection && !readOnly && Boolean(String(translateText || '').trim());
       const copyText = () => {
@@ -113,7 +121,8 @@ export function useInputContextMenu(onToast: (message: string) => void) {
           });
         },
         selectAll: () => { input.focus(); input.select(); },
-        translate: () => setTranslate({ text: translateText, at: { x: event.clientX, y: event.clientY } }),
+        translate: () => setTranslate({ text: translateText, at: { x: event.clientX, y: event.clientY },
+          input, start, end, readOnly }),
         saveSelection: () => selectionLibraryHandler?.(selectedText,
           (el as HTMLElement).dataset.promptField === 'negative' ? 'negative' : 'text'),
         drawSelection: () => selectionDrawHandler?.(selectedText)
@@ -174,6 +183,11 @@ export function useInputContextMenu(onToast: (message: string) => void) {
         at={translate?.at || null}
         onClose={() => setTranslate(null)}
         onToast={onToast}
+        onApply={translate ? next => {
+          // 覆盖触发翻译时的那段原文（选中范围或整框），走同一套受控写入。
+          if (!translate.readOnly) replaceRange(translate.input, next, translate.start, translate.end);
+          setTranslate(null);
+        } : undefined}
       />
     </>
   );

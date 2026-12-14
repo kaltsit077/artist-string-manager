@@ -1491,9 +1491,9 @@ ipcMain.handle('prompt:translate', (_e, text, cat = '') => ({
 }));
 ipcMain.handle('translation:status', () => ({ configured: Boolean(translationKey), provider: 'Google Cloud Translation' }));
 ipcMain.handle('translation:save', (_e, key) => { saveTranslationSettings(key); return { configured: Boolean(translationKey), provider: 'Google Cloud Translation' }; });
-ipcMain.handle('translation:google', async (_e, texts) => {
+ipcMain.handle('translation:google', async (_e, texts, target) => {
   const fetchImpl: any = net?.fetch ? net.fetch.bind(net) : fetch;
-  return translationService.translateGoogle(texts, translationKey, fetchImpl);
+  return translationService.translateGoogle(texts, translationKey, fetchImpl, target);
 });
 // 按分组批量修正译名：词典优先、Google 补漏、强制覆盖旧 note（不再因"已有说明"跳过）。
 // 覆盖前整库备份，返回旧 note 快照供一键撤回。画师分组与整串不动。
