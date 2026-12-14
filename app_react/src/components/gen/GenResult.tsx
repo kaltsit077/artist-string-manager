@@ -43,6 +43,9 @@ export function GenResult(props: {
   onDeleteImage: (record: any, index: number) => void;
   /** 加载这一版参数（含该图的种子），并把下一次生成接到它后面 */
   onLoadParams: (record: any, imageIndex?: number) => void;
+  /** 右键菜单紧跟「加载参数」的两个局部回填：只改种子 / 只改提示词 */
+  onLoadSeed?: (record: any, imageIndex?: number) => void;
+  onLoadPrompt?: (record: any, imageIndex?: number) => void;
   /** 归档这一条生成记录（生成页与历史页共用同一个弹层） */
   onArchive: (record: any, image: { file: string; url: string; abs: string } | null) => void;
   /** 当前接续点，卡片上打标记 */
@@ -50,7 +53,7 @@ export function GenResult(props: {
 }) {
   const { result, history, genGroups, favorites, onDelete, onTrash, trash, onRestore, onRestoreMany, onDeleteMany, onOpenFolder, onShowInFolder, onMove,
     onCreateGroup, onRenameGroup, onDeleteGroup, onUseAsReference, onToggleFavorite, onExportZip,
-    onConvertIndex, onShowRecord, onCopyImage, onDeleteImage, onLoadParams, onArchive, lineageParentId } = props;
+    onConvertIndex, onShowRecord, onCopyImage, onDeleteImage, onLoadParams, onLoadSeed, onLoadPrompt, onArchive, lineageParentId } = props;
   const images = Array.isArray(result?.images) ? result.images : [];
 
   const [dateFilter, setDateFilter] = useState('');
@@ -110,6 +113,8 @@ export function GenResult(props: {
   const menuItems: MenuItem[] = menu ? [
     { key: 'copy', label: '复制图片' },
     { key: 'load', label: '加载参数' },
+    ...(onLoadSeed ? [{ key: 'loadSeed', label: '只加载种子' } as MenuItem] : []),
+    ...(onLoadPrompt ? [{ key: 'loadPrompt', label: '只加载提示词' } as MenuItem] : []),
     { key: 'archive', label: '归档到词库' },
     { key: 'sep', label: '', separator: true },
     { key: 'ref', label: '设为参考图' },
@@ -168,6 +173,8 @@ export function GenResult(props: {
     const { rec, index } = ctx;
     if (key === 'copy') { const rel = rec.images?.[index]?.file; if (rel) onCopyImage(rel); }
     else if (key === 'load') onLoadParams(rec, index);
+    else if (key === 'loadSeed') onLoadSeed?.(rec, index);
+    else if (key === 'loadPrompt') onLoadPrompt?.(rec, index);
     else if (key === 'archive') {
       const img = rec.images?.[index];
       onArchive(rec, img ? { file: img.file || '', url: img.url || '', abs: img.abs || '' } : null);

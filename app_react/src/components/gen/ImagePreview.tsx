@@ -35,12 +35,15 @@ export function ImagePreview(props: {
   genStage?: GenStage;
   /** 右键「加载参数」：回填这张图的提示词与参数，并把下一次生成接在这一版后面（与历史卡同一动作）。 */
   onLoadParams?: (rec: any, index: number) => void;
+  /** 右键菜单紧跟「加载参数」的两个局部回填：只改种子 / 只改提示词 */
+  onLoadSeed?: (rec: any, index: number) => void;
+  onLoadPrompt?: (rec: any, index: number) => void;
   /** 单击差异条里的单个词条：只把这一条加进提示词（段名来自它所在的段，整串行不带段名）。 */
   onAddTag?: (text: string, target: { segment?: string; negative?: boolean }) => void;
 }) {
   const { result, history, favorites, onToggleFavorite, onUseAsReference, prompt, onNaturalSize,
     pick = null, lockedCount = 0, lockedNames = [], onClosePreview, genStage = null,
-    focus = null, onLoadParams, onAddTag } = props;
+    focus = null, onLoadParams, onLoadSeed, onLoadPrompt, onAddTag } = props;
   const [ctx, setCtx] = useState<{ x: number; y: number; rec: any; index: number } | null>(null);
   const [removedOpen, setRemovedOpen] = useState(false);
   // 对照（PK）模式：左右各存一张图的稳定标识（id#index），而非数字下标——
@@ -468,14 +471,22 @@ export function ImagePreview(props: {
         </Overlay>
       )}
 
-      {onLoadParams && (
+      {(onLoadParams || onLoadSeed || onLoadPrompt) && (
         <ContextMenu
           open={Boolean(ctx)}
           x={ctx?.x || 0}
           y={ctx?.y || 0}
-          items={[{ key: 'load', label: '加载参数' }] as MenuItem[]}
+          items={[
+            ...(onLoadParams ? [{ key: 'load', label: '加载参数' } as MenuItem] : []),
+            ...(onLoadSeed ? [{ key: 'loadSeed', label: '只加载种子' } as MenuItem] : []),
+            ...(onLoadPrompt ? [{ key: 'loadPrompt', label: '只加载提示词' } as MenuItem] : [])
+          ]}
           onPick={key => {
-            if (key === 'load' && ctx) onLoadParams(ctx.rec, ctx.index);
+            if (ctx) {
+              if (key === 'load') onLoadParams?.(ctx.rec, ctx.index);
+              else if (key === 'loadSeed') onLoadSeed?.(ctx.rec, ctx.index);
+              else if (key === 'loadPrompt') onLoadPrompt?.(ctx.rec, ctx.index);
+            }
             setCtx(null);
           }}
           onClose={() => setCtx(null)}

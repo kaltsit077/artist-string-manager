@@ -874,7 +874,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     const next = favorites.includes(id) ? favorites.filter(item => item !== id) : [...favorites, id];
     setFavorites(next); void api?.genSave({ favorites: next });
   };
-  const backfill = (rec: any, imageIndex = 0) => {
+  /** 只回填提示词：正面分段（含锁定规则）、负面词、角色提示词快照；不碰种子和其它参数。 */
+  const backfillPromptsOnly = (rec: any) => {
     // 新记录存分段数组；旧记录存 {artist,quality,scene}，normalizeSegments 会转成分段。
     const restored = normalizeSegments(rec.fields);
     // 只存了整条 prompt 的老记录：把它落到最后一段，其余段保持回填来的结构。
@@ -899,8 +900,22 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
         return list.map((item, index) => index === target ? { ...item, text: String(rec.negative) } : item);
       });
     }
-    const p = rec.params || {};
+    // 角色提示词是生成输入的一部分，跟随「只加载提示词」一起回来。
+    if (Array.isArray(rec.charCaptions)) setParams((prev: any) => ({ ...prev, charCaptions: rec.charCaptions }));
+    return lockedCount;
+  };
+
+  /** 这张图真正用到的种子：新记录按图存 seeds 数组，老记录只有一个 seed。 */
+  const seedOf = (rec: any, imageIndex = 0): number | null => {
+    const p = rec?.params || {};
     const seed = Array.isArray(p.seeds) ? p.seeds[imageIndex] : p.seed;
+    return seed != null && Number.isFinite(Number(seed)) ? Number(seed) : null;
+  };
+
+  const backfill = (rec: any, imageIndex = 0) => {
+    const lockedCount = backfillPromptsOnly(rec);
+    const p = rec.params || {};
+    const seed = seedOf(rec, imageIndex);
     const width = numericBackfill(p.width, NaN) > 0 ? numericBackfill(p.width, NaN) : 0;
     const height = numericBackfill(p.height, NaN) > 0 ? numericBackfill(p.height, NaN) : 0;
     setParams((prev: any) => {
@@ -932,6 +947,20 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     // 还是最近生成的那张，回填完看不出自己刚加载的是哪一版。
     setPreviewFocus({ id: String(rec.id), index: imageIndex, at: Date.now() });
     toast(`已加载第 ${number} 版参数；生成后会接在这条线上`);
+  };
+
+  /** 右键「只加载种子」：只把这张图实际用到的种子写回并锁成固定，提示词与其它参数不动。 */
+  const loadSeedOnly = (rec: any, imageIndex = 0) => {
+    const seed = seedOf(rec, imageIndex);
+    if (seed == null) { toast('这张图没有可用的种子'); return; }
+    setParams((prev: any) => ({ ...prev, seed, seedMode: 'fixed' }));
+    toast(`已只加载种子：${seed}`);
+  };
+
+  /** 右键「只加载提示词」：只回填分段提示词/负面词/角色提示词，种子、尺寸与接续线保持原样。 */
+  const loadPromptOnly = (rec: any, _imageIndex = 0) => {
+    const lockedCount = backfillPromptsOnly(rec);
+    toast(`已只加载提示词${lockedCount ? `；${lockedCount} 段已锁定，内容保持不变` : ''}`);
   };
 
   // 差异条里点单个词条：只把这一条追加进目标段，不动别的段、也不覆盖已有内容。
@@ -1214,7 +1243,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
           onToggleFavorite={toggleFavorite} onUseAsReference={file => { void useRefImage(file); }}
           prompt={prompt} onNaturalSize={fitPreview}
           pick={previewPick} focus={previewFocus}
-          onLoadParams={continueFrom} onClosePreview={closePreview}
+          onLoadParams={continueFrom} onLoadSeed={loadSeedOnly} onLoadPrompt={loadPromptOnly}
+          onClosePreview={closePreview}
           onAddTag={addDiffTag}
           genStage={genStage}
           lockedCount={segments.filter(item => item.locked).length}
@@ -1236,7 +1266,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
         onRestoreMany={ids => { void restoreRecords(ids); }} onDeleteMany={ids => { void deleteRecords(ids); }}
         onOpenFolder={() => { void api?.genOpenFolder(); }}
         onShowInFolder={file => { void api?.genShowInFolder(file); }}
-        onLoadParams={continueFrom} lineageParentId={lineageParent?.id || ''}
+        onLoadParams={continueFrom} onLoadSeed={loadSeedOnly} onLoadPrompt={loadPromptOnly}
+        lineageParentId={lineageParent?.id || ''}
         onArchive={(rec, image) => setArchiveTarget({ record: rec, image })}
         onMove={moveRecord} onCreateGroup={createGroup} onRenameGroup={renameGroup} onDeleteGroup={deleteGroup}
         onUseAsReference={file => { void useRefImage(file); }} onToggleFavorite={toggleFavorite}
@@ -1311,7 +1342,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
             onToggleFavorite={toggleFavorite} onUseAsReference={file => { void useRefImage(file); }}
             prompt={prompt} onNaturalSize={fitPreview}
             pick={previewPick} focus={previewFocus}
-            onLoadParams={continueFrom} onClosePreview={closePreview}
+            onLoadParams={continueFrom} onLoadSeed={loadSeedOnly} onLoadPrompt={loadPromptOnly}
+            onClosePreview={closePreview}
             genStage={genStage}
             lockedCount={segments.filter(item => item.locked).length}
             lockedNames={segments.filter(item => item.locked).map(item => item.name)} />
@@ -1360,7 +1392,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
             onToggleFavorite={toggleFavorite} onUseAsReference={file => { void useRefImage(file); }}
             prompt={prompt} onNaturalSize={fitPreview}
             pick={previewPick} focus={previewFocus}
-            onLoadParams={continueFrom} onClosePreview={closePreview}
+            onLoadParams={continueFrom} onLoadSeed={loadSeedOnly} onLoadPrompt={loadPromptOnly}
+            onClosePreview={closePreview}
             genStage={genStage}
             lockedCount={segments.filter(item => item.locked).length}
             lockedNames={segments.filter(item => item.locked).map(item => item.name)} />
