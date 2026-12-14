@@ -19,7 +19,8 @@ import { LibraryPicker } from '../library/LibraryPicker';
 import { FormDialog } from '../ui/Modal';
 import { registerSelectionArtistDraw, registerSelectionLibrary } from '../ui/InputContextMenu';
 import { GenParams, type GenCanvasModule, type GenTab } from './GenParams';
-import { CharacterPromptList, characterPromptInfo, characterPromptTools } from './CharacterPrompts';
+import { CharacterPromptList, characterPromptInfo, characterPromptTools, newCharId, type CharPrompt } from './CharacterPrompts';
+import { CharPresetBar, type CharPromptPreset } from './CharPresetBar';
 import { GenResult } from './GenResult';
 import { ImagePreview, type PreviewPick, type GenStage } from './ImagePreview';
 import { ArtistDraw } from './ArtistDraw';
@@ -112,6 +113,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   const [textView, setTextView] = useState<'bench' | 'canvas'>('canvas');
   // 角色提示词抽屉：右侧抽拉，挡住的是参数 / 看图侧，左侧提示词栏始终完整可见。
   const [charOpen, setCharOpen] = useState(false);
+  // 角色预设：单个角色的快照；与分段预设 / 风格预设一样进设置 JSON，不进生成参数。
+  const [charPresets, setCharPresets] = useState<CharPromptPreset[]>([]);
   const [options, setOptions] = useState<any>({ models: [], samplers: [], sizes: [] });
   const [settings, setSettings] = useState<any>({ hasKey: false, model: '', groups: [] });
   const [params, setParams] = useState<any>({
@@ -210,6 +213,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
         setOptions(opts || { models: [], samplers: [], sizes: [] });
         setSettings(st || { hasKey: false, model: '', groups: [] });
         setParams((prev: any) => ({ ...prev, charCaptions: Array.isArray(st?.charCaptions) ? st.charCaptions : [] }));
+        setCharPresets(Array.isArray(st?.charPromptPresets)
+          ? st.charPromptPresets.filter((item: any) => item && typeof item === 'object') : []);
         setHistory(Array.isArray(hist) ? hist : []);
         setGenGroups(Array.isArray(st?.groups) ? st.groups : []);
         if (!favoritesTouched.current) setFavorites(Array.isArray(st?.favorites) ? st.favorites : []);
@@ -456,6 +461,29 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
 
   const saveSettings = async (patch: any) => {
     try { setSettings(await api?.genSave(patch)); } catch (e: any) { toast(`保存失败：${e?.message || e}`); }
+  };
+
+  // 角色预设：同名再存视为更新；插入时另生成 id，改文字不会回写预设。
+  const saveCharPreset = (item: CharPrompt) => {
+    const name = String(item.name || '').trim() || '未命名角色';
+    const next = [
+      ...charPresets.filter(preset => preset.name !== name),
+      { ...item, id: `charpreset-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, name }
+    ].slice(0, 100);
+    setCharPresets(next);
+    void saveSettings({ charPromptPresets: next });
+    toast(`已保存角色预设「${name}」`);
+  };
+  const insertCharPreset = (preset: CharPromptPreset) => {
+    updateParams({ charCaptions: [...charItems, { ...preset, id: newCharId() }] });
+    toast(`已插入角色「${preset.name || '未命名角色'}」`);
+  };
+  const deleteCharPreset = (id: string) => {
+    const hit = charPresets.find(preset => preset.id === id);
+    const next = charPresets.filter(preset => preset.id !== id);
+    setCharPresets(next);
+    void saveSettings({ charPromptPresets: next });
+    if (hit) toast(`已删除角色预设「${hit.name || '未命名角色'}」`);
   };
   const changeCanvas = (next: CanvasLayout) => {
     setCanvasLayout(next);
@@ -1378,8 +1406,10 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
         <span className="grow" />
         <button type="button" className="mini" onClick={charTools.add}><Plus size={13} aria-hidden="true" />创建角色</button>
       </div>
+      <CharPresetBar presets={charPresets} onInsert={insertCharPreset} onDelete={deleteCharPreset} />
       <div className="char-drawer-body">
-        <CharacterPromptList items={charItems} onPatch={charTools.patch} onRemove={charTools.remove} />
+        <CharacterPromptList items={charItems} onPatch={charTools.patch} onRemove={charTools.remove}
+          onSavePreset={saveCharPreset} />
       </div>
     </aside>
   );

@@ -102,6 +102,13 @@
 .char-drawer .drawer-tools .mini svg{display:block}
 /* 两个滚动区：左侧是 bench-prompts-body，右侧是这里，各自 overflow 互不影响 */
 .char-drawer-body{flex:1 1 auto;min-height:0;overflow:auto;padding:var(--gap-3);display:flex;flex-direction:column;gap:var(--gap-2)}
+/* 角色预设条：抽屉窄，一行排「标签 + 下拉 + 插入 + 删除」，下拉可压缩、按钮不换行 */
+.char-preset-bar{display:flex;align-items:center;gap:var(--gap-2);flex-wrap:wrap;padding:0 var(--gap-3) var(--gap-2)}
+.char-preset-list{flex:1 1 96px;min-width:72px;height:var(--h-xs);padding:0 6px;font-size:var(--fs-sm)}
+.char-preset-bar .mini{height:var(--h-xs);padding:0 var(--gap-2);white-space:nowrap}
+.char-row-save{flex:0 0 auto;width:var(--h-xs);height:var(--h-xs);color:var(--faint)}
+.char-row-save:hover{color:var(--accent);background:var(--surface-2)}
+.char-row-save svg{display:block;width:13px;height:13px}
 .char-prompt-empty{margin:0;line-height:1.6}
 .char-prompt-list{display:flex;flex-direction:column;gap:var(--gap-2)}
 .char-prompt-row{display:flex;flex-direction:column;gap:var(--gap-2);padding:var(--gap-2) var(--gap-3) var(--gap-3);border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface-2)}
