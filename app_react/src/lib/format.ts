@@ -32,12 +32,15 @@ export function numericBackfill(incoming: any, fallback: number): number {
 export function sizeKeysFromPixels(width: number, height: number): { sizeKey: string; aspect: string } {
   const w = Number(width), h = Number(height);
   if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return { sizeKey: '1MP', aspect: '1:1' };
-  // 按长边匹配档位标称尺寸，而不是按面积：1216×832 属 1.5MP 档（标称 1216），
-  // 面积 1.21MP 按面积会被误判成 1MP。
-  const tiers: Array<[string, number]> = [['0.5MP', 768], ['1MP', 1024], ['1.5MP', 1216], ['2MP', 1408]];
-  const long = Math.max(w, h);
+  // 档位面积取 GenParams 里各档标称尺寸的乘积，和选档 / 换比例时的算法同一套口径。
+  // 不能按长边反推：1MP 的 9:16 是 768×1344（长边 1344），按长边会被误判成 2MP。
+  // 用比例误差（对数距离）而非绝对面积差，避免大档位的绝对差值压过小档位。
+  const tiers: Array<[string, number]> = [
+    ['0.5MP', 768 * 512], ['1MP', 1024 * 1024], ['1.5MP', 1216 * 1216], ['2MP', 1408 * 1408]
+  ];
+  const area = w * h;
   const sizeKey = tiers.reduce((best, item) =>
-    Math.abs(item[1] - long) < Math.abs(best[1] - long) ? item : best, tiers[1])[0];
+    Math.abs(Math.log(item[1] / area)) < Math.abs(Math.log(best[1] / area)) ? item : best, tiers[1])[0];
   // 常见比例候选，取宽高比误差最小者。
   const candidates: Array<[string, number]> = [
     ['1:1', 1], ['4:3', 4 / 3], ['3:4', 3 / 4], ['16:9', 16 / 9],
