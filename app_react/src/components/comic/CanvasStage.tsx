@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { paintScene, textHandles } from './paint';
 import { clampFontSize, hitTest, textBoxes, type Box, type Scene, type SceneMark } from './scene';
 
@@ -26,13 +26,21 @@ export function CanvasStage(props: {
   onMoveText?: (id: string, xPercent: number, yPercent: number) => void;
   /** 选中文字的四角把手拖动：等比改字号（画布坐标），宿主写回 fontSize。 */
   onResizeText?: (id: string, fontSize: number) => void;
+  /** 正在原位编辑的文字 id：命中时画布隐藏该段字，改由叠在画面上的输入框显示。 */
+  editingId?: string | null;
+  /** 双击画面上的文字：宿主把 editingId 指向它，开始原位编辑。 */
+  onEditText?: (id: string) => void;
+  /** 原位编辑框内容变化：宿主写回该图层的 text。 */
+  onTextChange?: (id: string, text: string) => void;
+  /** 收起编辑框（Esc / 失焦）。 */
+  onEndEdit?: () => void;
   /** 空白处拖动：交回**本次增量**（画布坐标）与落点所在的那张图（-1 = 不在图上）。 */
   onMoveImage?: (dx: number, dy: number, index: number) => void;
   /** 底部向上渐隐到白色的高度（画布设计坐标）：卡片图片区传它，导出用同一个值。 */
   fadeBottom?: number;
   className?: string;
 }) {
-  const { scene, selectedId, interactive = true, painting = false, brushWidth = 36, onStroke, onSelectText, onMoveText, onResizeText, onMoveImage, fadeBottom, className } = props;
+  const { scene, selectedId, interactive = true, painting = false, brushWidth = 36, onStroke, onSelectText, onMoveText, onResizeText, onMoveImage, fadeBottom, className, editingId, onEditText, onTextChange, onEndEdit } = props;
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -116,11 +124,11 @@ export function CanvasStage(props: {
     const ratio = size.w / scene.width;
     ctx.scale(ratio * dpr, ratio * dpr);
     const target = draft ? { ...scene, marks: [...scene.marks, draft] } : scene;
-    void paintScene(ctx, target, imagesRef.current, { selectedId, fadeBottom, showHandles: Boolean(onResizeText) }).then(result => {
+    void paintScene(ctx, target, imagesRef.current, { selectedId, fadeBottom, showHandles: Boolean(onResizeText), hiddenTextId: editingId }).then(result => {
       boxesRef.current = result.boxes;
       rectsRef.current = result.rects;
     });
-  }, [scene, size, selectedId, loaded, draft, fadeBottom, onResizeText]);
+  }, [scene, size, selectedId, loaded, draft, fadeBottom, onResizeText, editingId]);
 
   /** 客户端坐标 → 画布坐标（设计坐标）。 */
   const toCanvas = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -134,6 +142,18 @@ export function CanvasStage(props: {
     x: point.x / Math.max(1, scene.width) * 100,
     y: point.y / Math.max(1, scene.height) * 100
   });
+
+  /** 双击画面文字：命中即进入原位编辑。单击仍走拖动逻辑，互不干扰。 */
+  const onDoubleClick = (event: ReactMouseEvent<HTMLCanvasElement>) => {
+    if (!interactive || painting || !onEditText) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const point = {
+      x: (event.clientX - rect.left) / Math.max(1, rect.width) * scene.width,
+      y: (event.clientY - rect.top) / Math.max(1, rect.height) * scene.height
+    };
+    const id = hitTest(boxesRef.current, point);
+    if (id) { event.preventDefault(); onEditText(id); }
+  };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     // 涂抹优先：这一层此刻只用来画，不再选中或拖图。
@@ -241,14 +261,45 @@ export function CanvasStage(props: {
     drag.current = null;
   };
 
+  // 原位编辑框：位置/字号与 canvas 同一套百分比 + 显示缩放，字形样式跟随图层。
+  // 它是覆盖在 canvas 上的临时 DOM，只存在于编辑期，不参与导出。
+  const editing = editingId ? scene.texts.find(item => item.id === editingId) : null;
+  const displayScale = size.w / Math.max(1, scene.width);
+  const editorStyle: CSSProperties | undefined = editing ? {
+    left: `${editing.x}%`,
+    top: `${editing.y}%`,
+    color: editing.color,
+    fontSize: `${Math.max(8, editing.fontSize) * displayScale}px`,
+    fontWeight: editing.bold ? 700 : 500,
+    lineHeight: editing.vertical ? 1.12 : 1.2,
+    writingMode: editing.vertical ? 'vertical-rl' : 'horizontal-tb',
+    textShadow: editing.outlineWidth > 0
+      ? `${editing.outline} 0 0 ${editing.outlineWidth * 2 * displayScale}px`
+      : undefined
+  } : undefined;
+
   return <div ref={wrapRef} className={`${className ?? ''}${painting ? ' is-painting' : ''}`.trim()}>
     <canvas ref={canvasRef}
       className="scene-canvas"
       style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none' }}
+      onDoubleClick={onDoubleClick}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={end}
       onPointerCancel={cancel} />
+    {editing && <textarea
+      autoFocus
+      className="scene-text-editor"
+      aria-label="画面文字编辑"
+      style={editorStyle}
+      value={editing.text}
+      onChange={event => onTextChange?.(editing.id, event.target.value)}
+      onBlur={() => onEndEdit?.()}
+      onKeyDown={event => {
+        event.stopPropagation();
+        if (event.key === 'Escape') { event.preventDefault(); onEndEdit?.(); }
+      }}
+      onPointerDown={event => event.stopPropagation()}/>}
   </div>;
 }
 

@@ -79,6 +79,8 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
   const drop = useComicDrop();
   const [scale, setScale] = useState<1 | 2 | 4>(2);
   const [selectedText, setSelectedText] = useState<string | null>(null);
+  /** 双击画面文字进入原位编辑时，指向正在编辑的图层 id；null = 不编辑。 */
+  const [editingText, setEditingText] = useState<string | null>(null);
   /** 涂抹打码：开启后画布只用来画，笔迹存在 card.marks 里（预览与导出同一套绘制）。 */
   const [brushing, setBrushing] = useState(false);
   /** 笔刷粗细按画布宽度百分比存，卡片与图片工具共用同一档手感。 */
@@ -308,6 +310,16 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
     const layer: ComicTextLayer = { id: crypto.randomUUID(), text: '输入文字', x: 8, y: 12, fontSize: 38, color: '#ff4038', outline: '#ffffff', outlineWidth: 3, bold: true, vertical: true };
     patch({ textLayers: [...card.textLayers, layer] }); setSelectedText(layer.id);
   };
+  /** 复制文字图层：新 id、整体字段照搬、略微错开落点以便看出是两份，原图层不动。 */
+  const duplicateText = (id: string) => {
+    const source = card.textLayers.find(layer => layer.id === id);
+    if (!source) return;
+    const copy: ComicTextLayer = { ...source, id: crypto.randomUUID(), x: source.x + 3, y: source.y + 3 };
+    patch({ textLayers: [...card.textLayers, copy] });
+    setSelectedText(copy.id);
+  };
+  /** 原位编辑写回：{ text } 与侧栏 patchText 同一条路径，数据契约不变。 */
+  const editText = (id: string, text: string) => patchText(id, { text });
   const selectedLayer = card.textLayers.find(layer => layer.id === selectedText);
   /** 点赞两态由这个列表决定：空 = 未点赞，有名字 = 「甲，乙，丙 点赞了此帖」。 */
   const likers = likerNames(card.likedBy);
@@ -346,8 +358,10 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
         selectedId={selectedText}
         onSelect={setSelectedText}
         onPatch={patchText}
+        onDuplicate={duplicateText}
         onRemove={id => {
           patch({ textLayers: card.textLayers.filter(item => item.id !== id) });
+          if (editingText === id) setEditingText(null);
           if (selectedText === id) setSelectedText(null);
         }}
         onAdd={addText}
@@ -478,6 +492,10 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
               onSelectText={setSelectedText}
               onMoveText={(id, x, y) => patchText(id, { x, y })}
               onResizeText={(id, fontSize) => patchText(id, { fontSize })}
+              editingId={editingText}
+              onEditText={id => { setSelectedText(id); setEditingText(id); }}
+              onTextChange={editText}
+              onEndEdit={() => setEditingText(null)}
               fadeBottom={FRAME_FADE_H}
               onMoveImage={(dx, dy, index) => setCard(value => {
                 // 多图拼接：拖哪张挪哪张，只走左右，不再整块平移。

@@ -129,6 +129,14 @@
 .comic-scene canvas, .image-tool-scene canvas { width: 100%; height: 100%; display: block; }
 .comic-scene canvas, .image-tool-scene canvas { cursor: grab; }
 .comic-scene canvas:active, .image-tool-scene canvas:active { cursor: grabbing; }
+/* 双击文字后的原位编辑框：透明底无边框，字形由 CanvasStage 内联跟随图层；只叠在画布上、不进导出。 */
+.scene-text-editor {
+  position: absolute; z-index: 2; margin: 0; padding: 0; border: 0; outline: 1px dashed #13a89c;
+  background: transparent; resize: none; overflow: hidden; white-space: pre;
+  min-width: 1ch; min-height: 1em; transform-origin: top left;
+  font-family: sans-serif; caret-color: currentColor;
+}
+.scene-text-editor:focus { outline: 1px dashed #13a89c; }
 /* 涂抹模式：光标变成笔，压在图上的发布者头像/名字不再抢指针（否则画不到左上角）。 */
 .is-painting canvas, .is-painting canvas:active { cursor: crosshair; }
 .comic-image-wrap.is-painting .comic-publisher { pointer-events: none; }

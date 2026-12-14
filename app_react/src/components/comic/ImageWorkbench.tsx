@@ -41,6 +41,8 @@ export function ImageWorkbench({ active = true, onSend }: {
   const [tool, setTool] = useState<Tool>('crop');
   const [layers, setLayers] = useState<ComicTextLayer[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  /** 双击画面文字进入原位编辑时指向该图层；null = 不编辑。 */
+  const [editing, setEditing] = useState<string | null>(null);
   /** 涂抹打码：笔迹按取景窗口的百分比存，与文字图层同一套语义。 */
   const [marks, setMarks] = useState<SceneMark[]>([]);
   const [brushing, setBrushing] = useState(false);
@@ -171,6 +173,14 @@ export function ImageWorkbench({ active = true, onSend }: {
     setLayers(old => [...old, layer]);
     setSelected(layer.id);
   };
+  /** 复制文字图层：新 id、字段照搬、略错开落点；原图层不动。 */
+  const duplicateLayer = (id: string) => {
+    const source = layers.find(layer => layer.id === id);
+    if (!source) return;
+    const copy: ComicTextLayer = { ...source, id: crypto.randomUUID(), x: source.x + 3, y: source.y + 3 };
+    setLayers(old => [...old, copy]);
+    setSelected(copy.id);
+  };
 
   const openPreview = async () => {
     if (!src || !view) return;
@@ -264,8 +274,10 @@ export function ImageWorkbench({ active = true, onSend }: {
             layers={layers} selectedId={selected}
             onSelect={setSelected}
             onPatch={patchLayer}
+            onDuplicate={duplicateLayer}
             onRemove={id => {
               setLayers(old => old.filter(item => item.id !== id));
+              if (editing === id) setEditing(null);
               if (selected === id) setSelected(null);
             }}
             onAdd={addText} addDisabled={!src}
@@ -346,6 +358,10 @@ export function ImageWorkbench({ active = true, onSend }: {
           onSelectText={setSelected}
           onMoveText={(id, x, y) => patchLayer(id, { x, y })}
           onResizeText={(id, fontSize) => patchLayer(id, { fontSize })}
+          editingId={editing}
+          onEditText={id => { setSelected(id); setEditing(id); }}
+          onTextChange={(id, text) => patchLayer(id, { text })}
+          onEndEdit={() => setEditing(null)}
           onMoveImage={(dx, dy) => editor.setPosition({
             x: position.x - dx / Math.max(1, imageScene.width) * 220,
             y: position.y - dy / Math.max(1, imageScene.height) * 220

@@ -23,6 +23,11 @@ export type PaintOptions = {
   fadeBottom?: number;
   /** 选中文字时画出四角缩放把手；只在可编辑预览里传，导出不传，成品图不带把手。 */
   showHandles?: boolean;
+  /**
+   * 正在原位编辑的文字：预览里跳过它的 canvas 字形（气泡保留），避免与叠在上面的
+   * DOM 编辑框重影。只在预览传；导出不传，成品图仍是完整文字。
+   */
+  hiddenTextId?: string | null;
 };
 
 /** 一次绘制的产物：文字框与图片落点（画布坐标）供交互层命中，绘制即布局，不另算一遍。 */
@@ -69,7 +74,8 @@ export async function paintScene(
     if (!box) continue;
     // 气泡在文字之下绘制：白底 + 深色描边不遮字，文字的彩描边仍然清晰。
     if (text.bubble && text.bubble !== 'none') drawBubble(ctx, box, text.bubble);
-    drawText(ctx, text, scene.width, scene.height);
+    // 编辑中的那段字由叠在画布上的 DOM 输入框接手；画布只留气泡与选中框，避免重影。
+    if (options.hiddenTextId !== text.id) drawText(ctx, text, scene.width, scene.height);
     if (options.selectedId === text.id) strokeSelection(ctx, box, options.showHandles);
   }
 

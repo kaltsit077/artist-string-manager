@@ -259,6 +259,16 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 - 不把漫画卡片的「图片调整（适配/缩放/位置）」搬过来：那是卡片版式里的取景参数，属于卡片文档，不是图片本身的裁剪。两者共用的只有底层绘制函数。
 - 数据契约不变：全部是内存态，产物仍是本地下载的 PNG，不新增 IPC、不写 `data/`。
 
+## 图片编辑的长期方向（在画面上直接操作）
+
+用户在 2026-12-15 明确把「像 Compositor / PhotoCraft 那样直接对着画面编辑」定为优化方向（REQUIREMENTS.md#REQ-008），以后继续优化图片编辑时按这个收敛，避免再做出只在侧栏改数值的阉割版。
+
+- **目标形态**：双击画面上的文字就地编辑（输入框叠在文字原位置，字形随图层），选中文字可复制图层；更远的多图层选中 / 编组 / 自由变换 / 滤镜按确认逐步加。
+- **渲染边界不变**：预览与导出仍只走 `paint.ts#paintScene` 这一条入口。原位编辑框是覆盖在 canvas 上的临时 DOM：编辑期给 `paintScene` 传 `hiddenTextId` 隐藏该段 canvas 字形（气泡、选中框照常），导出不传、成品图完整。不在 canvas 里造第二套文本排版或坐标换算。
+- **状态归属**：`editingId` 与文字数据在宿主（`ComicCardView` / `ImageWorkbench`），`CanvasStage` 只做命中、定位与把编辑结果交回；复制图层走各宿主的 `duplicateText`，新 id、不改原图层。
+- **为什么不引开源 PS**：Compositor / PhotoCraft 是独立应用（Swift 原生 macOS / Rust 原生 + WASM，均开源），语言栈与 Electron + React 不同、不是可 import 的模块；硬嵌会推翻上面那条唯一渲染链路。只参考其工作流，不嵌入、不照搬代码。
+- **一处实现、两处可用**：编辑与复制能力落在共享的 `CanvasStage` 与 `TextLayers.tsx#TextLayerPanel`（加 `onDuplicate`），漫画卡与图片工具同时受益，不分成两套。
+
 ## 图片区渲染：Scene（纯几何）+ paintScene（唯一绘制入口）
 
 漫画卡的图片框、文字卡片的配图、图片工具的取景窗，原来是三种成像方式（DOM `object-fit` + `transform`、拼接 `<img>` 条、canvas 导出），预览与导出各写一遍，打码也各有各的假图样。现在统一成三层，横向覆盖这三处：
