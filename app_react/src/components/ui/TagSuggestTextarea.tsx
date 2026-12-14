@@ -166,6 +166,7 @@ export function TagSuggestTextarea(props: {
               onMouseDown={event => event.preventDefault()}
               onMouseEnter={() => setActive(index)}
               onClick={() => accept(item)}>
+              {item.title && <span className="tag-suggest-title">{item.title}</span>}
               <span className="tag-suggest-text">{item.text}</span>
               {item.note && <span className="tag-suggest-note">{item.note}</span>}
               <span className="tag-suggest-group">{item.kind === 'dict' ? (item.from || '词典') : item.from}</span>

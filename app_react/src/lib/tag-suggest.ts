@@ -9,6 +9,8 @@ export type TagSuggestion = {
   key: string;
   /** 真正写进提示词的正文。 */
   text: string;
+  /** 词库词条原本的名称（display_name），显示在正文最前面，仅供辨认、不写进提示词。 */
+  title?: string;
   /** 行内说明（词条备注或词典中文）。 */
   note: string;
   /** 行尾来源：词库显示完整路径，词典显示分类。 */
@@ -35,7 +37,7 @@ export function librarySuggestions(groups: Groups, sections: Section[], query: s
       if (seen.has(key)) continue;
       seen.add(key);
       hits.push({
-        key, text: formatTag(groups, group, tag),
+        key, text: formatTag(groups, group, tag), title: String(tag.display_name || '').trim(),
         note: String(tag.note || ''), from: groupFullPath(groups, sections, group),
         kind: 'library', tone: catClass(group),
         prefix: lower(text).startsWith(q) ? 0 : 1
