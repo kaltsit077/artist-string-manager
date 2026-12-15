@@ -438,6 +438,9 @@ export function ImagePreview(props: {
 
       <footer className="image-preview-foot">
         <span className="muted small-text">{size ? `${size.w} × ${size.h} px` : '等待图片'}</span>
+        {shown?.record?.cost?.anlas != null && <span className="image-preview-cost"
+          title={`本次整批实测扣费 ${shown.record.cost.anlas} Anlas（生成前后余额差）`}
+        >实测 −{shown.record.cost.anlas} Anlas</span>}
         <span className="grow" />
         {shown && <button type="button" className="mini" onClick={() => onUseAsReference(shown.file)}>设为参考图</button>}
         {shown && <button type="button" className="mini" disabled={!size}

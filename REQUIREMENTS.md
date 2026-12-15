@@ -182,6 +182,41 @@ Then：该预设不再出现
 - 这是兼容增量：老 `settings.json` 没有该键时读回为空数组，预设条按既有逻辑隐藏，不报错。
 - 预设数据写在 `settings.json`，与角色快照同形；不从历史记录或别处另存第二份，避免两套来源。
 
+### REQ-013 订阅余额正确显示 + 每次生成实测扣费
+
+- **状态**：`implemented`。
+- **背景**：官方账户连上后账户条一直显示「Anlas —」，报价里的余额 / 剩余张数 / 耗费也全是「尚未同步」。根因是 NovelAI `/user/subscription` 响应**没有顶层 `anlas`**，余额实际在 `trainingStepsLeft.fixedTrainingStepsLeft + purchasedTrainingSteps`；代码两处都读 `sub.anlas`，永远为 null。`tier` 官方给数字档位（3=Opus），被当字符串读，Opus 免费判定也永远不成立。
+
+**验收标准（可观察）**
+
+```text
+Given：官方账户已连上，点「测试连接」或完成一次生成
+When：查看账户条
+Then：显示 Anlas 余额（从 trainingStepsLeft 两项相加）与到期日，不再是「Anlas —」
+
+Given：账户余额已同步
+When：看费用预览
+Then：显示订阅余额、按当前参数的预估耗费、生成后约剩、还够生成几张
+And：文案标明这是「估算」，不代表实际扣费
+
+Given：完成一次生成（含批量）
+When：看历史卡片左下角或看图窗底栏
+Then：显示「−N Anlas」实测扣费（生成前后余额差），title 里给出前后值
+And：批量时记的是整批扣费，不是每张平均
+
+Given：任一侧余额没取到（中转站不提供 /user/subscription）
+When：生成完成
+Then：cost.anlas 记 null，界面不显示实测扣费，但生成与预览照常
+```
+
+**边界与约束**
+
+- 余额解析只认一个实现：`electron/lib/gen-extras.ts#parseSubscription`，`gen:test` 与 `gen:run` 共用主进程 `refreshSubscription`，不再各写一份字段读取。
+- 兼容中转站：响应若直接给 `anlas` 则作兜底；tier 数字 3 与字符串 opus 都识别。时间戳转成 `YYYY-MM-DD`，纯文本日期原样保留。
+- 实测扣费写进历史记录 `record.cost = { anlas, before, after }`（`normalizeHistory` 用展开保留新字段，老记录没有该字段就不显示）。与报价的预估分开存、分开标注，不混为一谈。
+- `settings.subscription` 的字段结构不变（anlas/tier/expiresAt/active），本次只修正来源，向后兼容。
+- 生成前后各拉一次订阅，均为真实 HTTP 请求；不引入第二套余额来源，也不从预估公式反推实际扣费。
+
 ### REQ-011 翻译浮层：中英对照可编辑，规范化后应用回原文
 
 - **状态**：`implemented`。

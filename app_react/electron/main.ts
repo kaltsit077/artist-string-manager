@@ -809,6 +809,23 @@ function naiSettings() {
     fetcher: naiFetch
   };
 }
+/**
+ * 从官方 /user/subscription 拉取并解析订阅，写回缓存与 settings.json。
+ * 测试连接、生成完成后同步余额都走这里，保证 anlas / tier 的解释只有一份。
+ * 失败时保留上一次缓存，返回 null 表示这次没拿到（调用方据此判断能否算实际扣费）。
+ */
+async function refreshSubscription(): Promise<any | null> {
+  try {
+    const res = await naiFetch(`${endpointOfActive()}/user/subscription`, {
+      headers: { Authorization: `Bearer ${activeKey()}`, Accept: 'application/json' }
+    });
+    if (!res?.ok) return null;
+    genSettings.subscription = genExtras.parseSubscription(await res.json());
+    writeGenSettings();
+    return genSettings.subscription;
+  } catch { return null; }
+}
+
 function genSettingsView() {
   const accounts = (genSettings.accounts || []).map((a: any) => ({
     id: a.id, name: a.name, tail: accountTail(a.key),
@@ -1021,22 +1038,8 @@ ipcMain.handle('gen:test', async () => {
     if (!probe || Number(probe.status) >= 500) throw error;
     relayOnly = true;
   }
-  {
-    try {
-      // 订阅信息只取需求字段，余额/到期用于顶部账户条展示。
-      const res = await naiFetch(`${settings.endpoint}/user/subscription`, { headers: { Authorization: `Bearer ${activeKey()}`, Accept: 'application/json' } });
-      if (res?.ok) {
-        const sub = await res.json();
-        genSettings.subscription = {
-          anlas: sub?.anlas != null ? Number(sub.anlas) : null,
-          tier: sub?.tier || sub?.subscriptionTier || '',
-          expiresAt: sub?.expiresAt || sub?.expirationDate || sub?.renewalDate || '',
-          active: sub?.active != null ? Boolean(sub.active) : true
-        };
-        writeGenSettings();
-      }
-    } catch {}
-  }
+  // 订阅余额/到期用于账户条与报价；失败不影响连接结论，保留上次缓存。
+  await refreshSubscription();
   return { ok: true, relay: relayOnly, subscription: genSettings.subscription };
 });
 ipcMain.handle('gen:history', () => genHistoryWithUrls(readGenHistory()));
@@ -1075,6 +1078,10 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
       catch { /* 窗口关掉不能中断生成 */ }
     };
     sendProgress({ stage: 'start', done: 0, total: batchCount });
+    // 生成前取一次余额：与生成后的余额相减就是这次真实扣费（官方以 Actual 为准）。
+    // 拿不到就记 null，不影响生成；刷新内部会更新余额缓存（当天的备份只留一份，不会重复堆文件）。
+    const beforeSub = await refreshSubscription();
+    const beforeAnlas = beforeSub?.anlas != null ? Number(beforeSub.anlas) : null;
     const files: string[] = [];
     const seeds: number[] = [];
     let model = String(payload.model || genSettings.model || '');
@@ -1134,6 +1141,13 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
     }
     if (!files.length) throw new Error('没有返回图片');
 
+    // 生成完成后同步余额并持久化缓存；与生成前的余额相减得到这次真实扣费。
+    // 有订阅免费/电量抵扣时差值可能是 0，这也是有效的实测值，只有任一侧缺数才记 null。
+    const afterSub = await refreshSubscription();
+    const afterAnlas = afterSub?.anlas != null ? Number(afterSub.anlas) : null;
+    const actualCost = beforeAnlas != null && afterAnlas != null && afterAnlas <= beforeAnlas
+      ? Math.max(0, Math.round((beforeAnlas - afterAnlas) * 100) / 100)
+      : null;
     const history = readGenHistory();
     const fields = lineage.appendLineage(history, { id, parentId });
     const record = {
@@ -1159,6 +1173,9 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
         batchCount, interval: intervalMs / 1000
       },
       files,
+      // 实测扣费：前后端余额差（官方 Actual），null 表示这次没取到两侧余额、无法实测。
+      // 与报价的预估分开存，界面上分别标注「预估 / 实测」，不混为一谈。
+      cost: { anlas: actualCost, before: beforeAnlas, after: afterAnlas },
       ...fields,
       operation: { kind: payload.image ? 'img2img' : 'generate' }
     };
@@ -1166,20 +1183,6 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
     const kept = lineage.trimHistory(history);
     writeGenHistory(kept);
     const withUrls = genHistoryWithUrls([record])[0];
-    // 生成完成后同步账户余额并持久化缓存，主进程 API 仍是余额唯一来源。
-    try {
-      const res = await naiFetch(`${endpointOfActive()}/user/subscription`, { headers: { Authorization: `Bearer ${activeKey()}`, Accept: 'application/json' } });
-      if (res?.ok) {
-        const sub = await res.json();
-        genSettings.subscription = {
-          anlas: sub?.anlas != null ? Number(sub.anlas) : null,
-          tier: sub?.tier || sub?.subscriptionTier || '',
-          expiresAt: sub?.expiresAt || sub?.expirationDate || sub?.renewalDate || '',
-          active: sub?.active != null ? Boolean(sub.active) : true
-        };
-        writeGenSettings();
-      }
-    } catch {}
     return { record: withUrls, records: [withUrls], total: kept.length, subscription: genSettings.subscription };
   } finally {
     genBusy = false;

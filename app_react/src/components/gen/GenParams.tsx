@@ -366,7 +366,7 @@ export function GenParams(props: {
           <div className="cost-preview">
             <header>费用预览 <button type="button" className="mini" onClick={onQuote}>重新估算</button></header>
             <strong>{quote ? `本次约扣 ${quote.amount} Anlas（估算）` : '点击重新估算'}</strong>
-            <p className="muted small-text">订阅余额：{quote?.balance != null ? `${Number(quote.balance).toLocaleString('zh-CN')} Anlas` : settings?.subscription?.anlas != null ? `${Number(settings.subscription.anlas).toLocaleString('zh-CN')} Anlas（缓存）` : '尚未同步'}</p>
+            <p className="muted small-text">订阅余额：{quote?.balance != null ? `${Number(quote.balance).toLocaleString('zh-CN')} Anlas` : settings?.subscription?.anlas != null ? `${Number(settings.subscription.anlas).toLocaleString('zh-CN')} Anlas` : '尚未同步（点「测试连接」同步）'}</p>
             {quote?.remaining != null && <p className="muted small-text">按当前估算，生成后约剩 {Number(quote.remaining).toLocaleString('zh-CN')} Anlas</p>}
             {quote?.free
               ? <p className="muted small-text">当前订阅与参数符合免费条件，基础生成不扣 Anlas。</p>

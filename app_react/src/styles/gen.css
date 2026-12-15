@@ -39,6 +39,7 @@
 .image-preview-empty span { display: block; font: 600 22px var(--font-serif); color: var(--border-strong); }
 .image-preview-empty p { margin: var(--gap-1) 0 0; font-size: var(--fs-sm); }
 .image-preview-foot { display: flex; align-items: center; gap: var(--gap-2); flex-wrap: wrap; padding-top: var(--gap-2); border-top: 1px solid var(--border); }
+.image-preview-cost { color: var(--accent-down); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* 生成进度：准备阶段居中卡片（读取余额/核对报价），采样阶段底部横条（步数 + 百分比）。 */
 .gen-prepare-card { display: flex; align-items: center; gap: var(--gap-3); width: min(420px, 100%);

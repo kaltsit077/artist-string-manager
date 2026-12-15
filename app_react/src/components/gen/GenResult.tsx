@@ -292,6 +292,9 @@ export function GenResult(props: {
                   : <span className="no-thumb">无图</span>}
                 {multi && <span className="history-card-multi">{index + 1}/{(rec.images?.length || 0)}</span>}
                 {rec.archive && <span className="history-card-archived" title="已归档到词库">已归档</span>}
+                {rec.cost?.anlas != null && <span className="history-card-cost"
+                  title={`本次实测扣费 ${rec.cost.anlas} Anlas（余额前后差）${rec.cost.before != null && rec.cost.after != null ? `：${rec.cost.before} → ${rec.cost.after}` : ''}`}
+                >−{rec.cost.anlas}</span>}
               </button>
               {/* 星标直接收藏：点图进预览、点星收藏，两件事都在卡片上完成。 */}
               <button type="button" className={`history-card-fav${fav ? ' is-on' : ''}`}

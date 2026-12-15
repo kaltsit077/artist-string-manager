@@ -11,6 +11,36 @@ const clampNum = (value: any, min: number, max: number, fallback: number): numbe
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 };
 
+/**
+ * 解析 NovelAI `/user/subscription` 响应成界面与报价共用的订阅视图。
+ * 官方响应没有顶层 anlas：余额在 trainingStepsLeft.fixedTrainingStepsLeft + purchasedTrainingSteps。
+ * 中转站若直接给 anlas 则作为兜底；tier 是数字档位（3=Opus），也可能给字符串，两种情况都留得住。
+ */
+export function parseSubscription(sub: any): { anlas: number | null; tier: string | number; expiresAt: string; active: boolean } {
+  const steps = sub?.trainingStepsLeft;
+  const fixed = steps?.fixedTrainingStepsLeft;
+  const purchased = steps?.purchasedTrainingSteps;
+  const fromSteps = [fixed, purchased].some(v => v != null && Number.isFinite(Number(v)))
+    ? Number(fixed || 0) + Number(purchased || 0)
+    : null;
+  const rawAnlas = sub?.anlas;
+  const anlas = fromSteps != null ? fromSteps
+    : (rawAnlas != null && Number.isFinite(Number(rawAnlas)) ? Number(rawAnlas) : null);
+  const tierRaw = sub?.tier ?? sub?.subscriptionTier ?? sub?.accountType ?? '';
+  const tier = typeof tierRaw === 'number' ? tierRaw : String(tierRaw);
+  const exp = sub?.expiresAt ?? sub?.expirationDate ?? sub?.renewalDate;
+  let expiresAt = '';
+  if (exp != null && exp !== '') {
+    const num = Number(exp);
+    // 官方给的是秒/毫秒时间戳；纯文本日期（中转站）原样保留。
+    if (Number.isFinite(num) && num > 0) {
+      const ms = num < 1e12 ? num * 1000 : num;
+      expiresAt = new Date(ms).toISOString().slice(0, 10);
+    } else expiresAt = String(exp);
+  }
+  return { anlas, tier, expiresAt, active: sub?.active != null ? Boolean(sub.active) : true };
+}
+
 // 官方前端估算公式（与参考项目 anlas.ts 同系数），无订阅优惠与账号余额信息。
 export function estimateAnlas(options: any = {}): { amount: number; perImage: number; count: number; details: string[]; balance: number | null; remaining: number | null; remainingCount: number | null; free: boolean } {
   const width = clampInt(options.width, 64, 2048, 1024);
@@ -31,7 +61,10 @@ export function estimateAnlas(options: any = {}): { amount: number; perImage: nu
   const preciseCost = precise > 0 ? 5 * precise * count : 0;
   let perImageCost = perImage;
   const subscription = options.subscription && typeof options.subscription === 'object' ? options.subscription : {};
-  const opusFree = subscription.active === true && /opus/i.test(String(subscription.tier || ''))
+  // tier 官方返回数字档位（3=Opus），中转站可能给字符串；两种都要认得。
+  const tierText = String(subscription.tier ?? '');
+  const isOpus = /opus/i.test(tierText) || Number(subscription.tier) === 3;
+  const opusFree = subscription.active === true && isOpus
     && options.action !== 'img2img' && count === 1 && width <= 1024 && height <= 1024
     && pixels <= 1048576 && steps <= 28;
   if (opusFree) perImageCost = 0;

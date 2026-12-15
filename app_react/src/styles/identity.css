@@ -402,6 +402,11 @@
   position: absolute; top: 5px; left: 6px; padding: 1px 5px; border-radius: 8px;
   background: rgba(0,0,0,.55); color: #fff; font-size: var(--fs-xs); font-variant-numeric: tabular-nums;
 }
+/* 实测扣费角标：左下角，不与左上计数、右上收藏重叠。 */
+.history-card-cost {
+  position: absolute; bottom: 5px; left: 6px; z-index: 2; padding: 1px 5px; border-radius: 8px;
+  background: rgba(0,0,0,.55); color: #fff; font-size: var(--fs-xs); font-variant-numeric: tabular-nums;
+}
 .history-card-foot { position: relative; height: 26px; display: flex; align-items: center; padding: 0 8px; }
 .history-card-model {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
