@@ -1503,7 +1503,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
           <div className="param-popover-split" role="separator"><span>采样</span></div>
           {paramModule('advanced')}
         </ParamDropdown>
-        <ParamDropdown label="分辨率" title="分辨率与画面比例" value={`${params.width}×${params.height}`}
+        <ParamDropdown label="分辨率" title="分辨率与画面比例" keepLabel
+          value={String(params.sizeKey || '1MP').replace('MP', ' MP')}
           open={quickOpen === 'resolution'} flashKey={paramFlash.resolution}
           onToggle={() => setQuickOpen(quickOpen === 'resolution' ? null : 'resolution')}
           onClose={() => setQuickOpen(null)}>
