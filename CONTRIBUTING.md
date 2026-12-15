@@ -112,7 +112,7 @@
 - **同一件事只留一个入口**：两个菜单项或按钮如果只是「多做一次确认」的差别，合并成一个。例：历史卡右键的「对照并回填」与「以此版继续」做的是同一件事，现在只剩「加载参数」，统一走 `GenView#continueFrom`。
 - **「存到哪个分组」只有一个控件**：任何弹层/表单要选词库目标分组，只能用 `components/library/GroupSelect.tsx`（表单里写 `type: 'group'`），选项来自 `lib/domain.ts#groupTargets`。禁止再写「目标目录 + 目标文件夹」两段下拉，也不要为某个弹层另拼一份 `categoryOptions`；两级下拉不是多级路径，三级目录在里面根本选不明白。导入确认表每行也算（列窄也用它，浮层已挂到 `body`，不会被列表的 `overflow` 裁掉）。
 - **生图页的词库入口只有两处**：模块坞里一个「词库」（内部切「词库 / 词典」页签）+ 每段一个「从词库取词」图标（存词在选择器页脚）。不要再往坞里加第二个词库/词典窗口，也不要在段头加第二个图标按钮。
-- **提示词翻译只读**：右键「翻译选中内容 / 翻译这一段」的结果是浮层（`ui/TranslateCard.tsx`），只用于查看与复制，绝不回写提示词正文；中文来源先 `dictLookup`、再 `translateGoogle`（`lib/translate.ts`）。
+- **提示词翻译：改好再应用**：右键「翻译选中内容 / 翻译这一段」的结果是浮层（`ui/TranslateCard.tsx`），中英两行都可改；**只有点「应用」才把英文行写回提示词，未点应用前正文不变**；中文不进 NAI 正文。写回用逗号分隔（`lib/translate.ts#PROMPT_TAG_SEPARATOR`），手改过的一侧不被自动重翻覆盖，应用前先等正在重翻的行落地；中文来源先 `dictLookup`、再 `translateGoogle`。
 - **浮层层级只从 `styles/tokens.css` 的 `--z-*` 阶梯取**（`panel 40 / drawer 50 / modal 60 / popover 70 / suggest 75 / viewer 80 / menu 90 / toast 100 / confirm 120`），样式里不写数字。上下文菜单必须高于「触发它的那个浮层」——右键菜单开在参数下拉里，就必须压住下拉。
 - **预览里看得见的视觉层必须由 `paintScene` 画**：图片区（漫画卡 / 文字卡片配图 / 图片工具取景窗）的成像只认 canvas 那一份。CSS 伪元素、`filter`、`box-shadow` 这类只在 DOM 上成立的装饰，导出 canvas 拿不到——漫画卡底部那层白色渐隐曾写在 `.comic-image-wrap::before` 里，预览有、导出丢，就是这条。现在它由 `paint.ts` 的 `fadeBottom` 画，高度取 `render.ts#FRAME_FADE_H`，预览与导出同一个值。
 - 允许改类名做样式降重，但必须同步更新冒烟选择器，并做改前改后截图对照。

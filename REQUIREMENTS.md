@@ -12,7 +12,7 @@
 ### 本项目包含
 
 - 词库：分组、侧栏目录（用户可编辑）、词条（含权重语法）、组合词、词典（Danbooru）导入与联想、目标分组单控件。
-- 提示词：分段编辑、分段预设、词条清单（去重 / 加权 / 定位）、右键翻译（只读）、画师串抽卡。
+- 提示词：分段编辑、分段预设、词条清单（去重 / 加权 / 定位）、右键翻译（中英对照可编辑，改好点应用写回）、画师串抽卡。
 - 生图：NovelAI 文生图 / 图生图、采样参数、历史与版本线、回收站、加载参数。
 - 产出：漫画卡（图片区 + 评论区 + 点赞 + 打码 + 导出）、文字卡片、图片工具（裁剪 + 自由缩放 + 文字图层 + 打码）。三个工具共用同一套图片编辑，见 REQ-014；图片编辑的**长期形态是「在画面上直接操作」的编辑器**，见 REQ-008，后续按该需求继续收敛，不再做只在侧栏改数值的阉割版。
 - 画布：自由画布的模块窗口（可移动 / 缩放 / 记忆布局）、词库小窗（置顶独立窗口）。
@@ -22,7 +22,7 @@
 
 - 多用户、账号体系、权限模型。
 - 云同步、在线协作、把 `data/` 上传到任何服务。
-- 词库内容的自动翻译回写（翻译结果只读，见 `CONTRIBUTING.md`）。
+- 词库内容的自动翻译回写（翻译正文只在翻译浮层里由用户点「应用」写回，不自动改写词库）。
 - 对外发布 API 或插件体系。
 
 ### 暂缓事项
@@ -66,7 +66,7 @@ And：必须保持的约束
 | REQ-003 | 分段预设只取段数与段名，现有文字按序灌入，绝不覆盖内容 | implemented | `lib/format.ts#fillPresetSegments`、`components/gen/PromptSegments.tsx` |
 | REQ-004 | 选词库目标分组只有一个控件（表单里 `type:'group'`） | implemented | `components/library/GroupSelect.tsx`、`lib/domain.ts#groupTargets` |
 | REQ-005 | 图片区预览与导出共用一条渲染链路，渐隐等装饰由 canvas 绘制 | implemented | `components/comic/scene.ts`、`paint.ts#paintScene`、`render.ts#FRAME_FADE_H` |
-| REQ-006 | 提示词翻译只读，不回写正文 | implemented | `ui/TranslateCard.tsx`、`lib/translate.ts` |
+| REQ-006 | 提示词翻译浮层不自动改写正文，只有用户点「应用」才写回（见 REQ-011） | implemented | `ui/TranslateCard.tsx`、`lib/translate.ts` |
 | REQ-007 | 画布窗口按模块设最小尺寸，窄窗收缩次要信息，画布不自己滚动 | implemented | `CANVAS_MODULE_MIN`、`.cw-*` 的 `overflow: clip`、`PromptSegments#scrollBodyTo` |
 | REQ-008 | 图片编辑走向「在画面上直接操作」：文字双击原位编辑、可复制图层、自由变换，逐步趋近 Compositor / PhotoCraft 的自由度 | in_progress | `components/comic/CanvasStage.tsx`、`paint.ts#hiddenTextId`、`TextLayers.tsx#onDuplicate`、`scene.ts#textFrames/hitTest`；方向详见 `docs/ARCHITECTURE.md`「图片编辑的长期方向」 |
 | REQ-009 | 降低大图场景的内存抖动与主线程卡顿：参考图/base64 不重复过 IPC，画面绘制按帧合并，草稿画布复用 | implemented | `components/gen/GenView.tsx#doQuote`、`electron/main.ts`（流帧节流）、`components/comic/CanvasStage.tsx`、`mosaic.ts#paintStrokes`、`useComicShared.ts#saveComicPeople` |
@@ -275,14 +275,18 @@ When：浮层出现
 Then：按中英文逗号/换行切成一行一个词条，重复项只出现一次（与词条清单去重同规则）
 And：每个词条显示两行——中文在上、英文在下，颜色区分（像拼音）；原文是哪侧，另一侧就是翻译结果
 
-When：直接改中文行后失焦
+When：直接改中文行后失焦（该词条的英文行没被手改过）
 Then：只用这一行翻成英文写回该词条的英文行，其它行不动
-When：直接改英文行后失焦
+When：直接改英文行后失焦（该词条的中文行没被手改过）
 Then：只用这一行翻成中文写回该词条的中文行，其它行不动
+When：另一侧已经被手改过，再改这一侧后失焦
+Then：只保留两侧手改的字，不自动重翻覆盖任何一侧
 
-Given：浮层里有中英对照的词条
+Given：浮层里改过词条（无论改的是中文行还是英文行，或改后已失焦重翻）
 When：点「应用」
-Then：把英文行按「一行一个词条」覆盖回触发翻译的原文范围，重复项已去重，权重原样保留
+Then：写回的是最新对照表的英文行（含手改与刚重翻出的译文），词条之间用 `, ` 逗号连接，权重原样保留
+And：应用前先等正在重翻的行落地，不会写回点击瞬间的旧英文
+And：覆盖回触发翻译时的范围——有选区是选区，没选区是整框；重复项已去重
 And：中文不会写进正文（中文不进 NAI 正文）
 And：未点应用前，正文始终不变
 ```
@@ -290,9 +294,9 @@ And：未点应用前，正文始终不变
 **边界与约束**
 
 - 中译英 / 英译中共用一个接口：Google 目标语言按方向切 `zh-CN` / `en`；离线词典优先，缺的才走 Google；没配 Key 时中译英用本地 en 词典兜底。
-- 按逗号拆词与去重复用 `lib/format.ts` 的 `splitPromptTags`，不在翻译层另写一套；写回文本的权重沿用 `formatTagWeight`。
+- 按逗号拆词与去重复用 `lib/format.ts` 的 `splitPromptTags`，不在翻译层另写一套；写回文本的权重沿用 `formatTagWeight`，词条分隔符只认 `lib/translate.ts#PROMPT_TAG_SEPARATOR`（`, `）。
 - 应用只在提示词框（选中或整框）提供，且只读框不写回；浮层编辑期间不碰正文。
-- 编辑中的行失焦才重翻，避免每敲一个字都发请求。
+- 编辑中的行失焦才重翻，避免每敲一个字都发请求；手改过的格子不被自动重翻覆盖；点「应用」时等重翻落地。
 
 ## 6. 已确认的产品约束（不属于新需求，改之前必须先问）
 

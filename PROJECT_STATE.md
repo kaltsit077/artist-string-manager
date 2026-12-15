@@ -62,6 +62,7 @@
 
 ## 7. 最近重要变更
 
+- 2026-12-15：**翻译浮层「应用」改为写回你改好的最新文本，词条之间加逗号**。① `lib/translate.ts#rowsToPrompt` 的拼接从 `\n` 改成 `, `（新增 `PROMPT_TAG_SEPARATOR`，复制英文同一分隔符）；② `TranslateCard` 用 `rowsRef` 同步镜像 + `touchedRef`/`seqRef`/`pendingRef`：手改过的一侧不被自动重翻覆盖，同一格只认最后一次重翻，点「应用」时先让聚焦格子失焦并等所有在飞的重翻落地，再按最新对照表写英文行；③ `InputContextMenu` 触发翻译时定死写回范围：有选区是选区，没选区是整框 `0..长度`（原来没选区时会按光标位置插入而不是整框替换）。同步 `docs/ARCHITECTURE.md`、`REQUIREMENTS.md`（REQ-006 / REQ-011）、`CONTRIBUTING.md`；浮层底部提示改为可换行（`.xlate-foot`）。
 - 2026-12-15：**修原位文字编辑框与文字长度不匹配 + 图片工具文字 / 打码挪到画布两侧留白**。① `CanvasStage.tsx` 的原位编辑 textarea 原来没给宽高，按浏览器默认 `cols=20`（约 11 个汉字宽）裁掉长句（`white-space:pre; overflow:hidden`），与画布选中框（按真实文本量）长度对不上——现在用同一份 `measureTextRect` 算编辑框（锚点 + 描边留白 + 对应 padding），宽高与选中框逐像素一致；`fontSize` 也走 `clampFontSize`；`.scene-text-editor` 自己的虚线 outline 去掉，只留画布的一圈选中框。② 图片工具版式：`TextLayerPanel` 从左栏挪到画布左侧留白的 `.image-tool-dock.is-text`，`BrushMarksPanel` 挪到右侧留白的 `.image-tool-dock.is-marks`，画布列居中并略向左偏（≥1440px 工作区 `padding-right:120px`）；≤1220px 折成「画布一行 + 两块面板并排在下」，≤680px 单列。同步 `docs/ARCHITECTURE.md`、`REQUIREMENTS.md`（REQ-014 验收）。
 - 2026-12-15：**图片创作三工具统一为同一套图片编辑，并补齐自由缩放**（REQ-014）。三处（漫画动态卡片 / 图片工具 / 文字卡片）共用：① `lib/image-edit.ts` 的画面缩放边界 0.2×–8×（连续）、位置 0~100、画布视图缩放 0.25×–4×、`remapPercent`；② `scene.ts` 的 `SceneText.rotate`、`TextFrame`、`textFrames / hitTest / textLocalToWorld / toTextLocal / textHandles / textRotateGrip / imageHandles / panPicture / normalizeDegrees / newTextLayer / duplicateTextLayer`（删除 `textBoxes`，`pictureRects` 不再钳 1×）；③ `paint.ts#paintScene` 在文字局部坐标系里画气泡 / 字 / 选中框与把手（返回 `{ frames, rects }`，删除 `textLayerStyle`）；④ `CanvasStage.tsx` 重写：拖动 / 四角等比缩放（对角固定）/ 旋转 / 原位编辑 / 图片四角缩放 / 滚轮缩放 / Ctrl+滚轮视图缩放 / 中键平移；⑤ `TextLayers.tsx` 改为 `useTextLayers` + `TextLayerPanel`（统一上限字号 8~600、描边 0~16、加旋转滑杆，删除 `TextLayerOverlay`）；⑥ 新增 `PictureControls.tsx`（ScaleSlider / PositionSliders / ScaleStepper）、`StageView.tsx`（useStageView / StageZoomControls）；⑦ `usePictureEditor.ts` 统一裁剪（`applyCrop` / `undoCrop` / `isCropped`）；⑧ 图片工具去掉「裁剪 / 文字」页签与内嵌裁剪，裁剪改走 `ImageCropDialog`，确认后烘焙成新画面并重映射文字 / 打码；⑨ 文字卡片配图接入 `CanvasStage` + `textCardScene`，导出 `renderTextCard` 改走 `paintScene`，补上裁剪 / 缩放 / 位置 / 文字层 / 打码；⑩ 删除 `comic.css` 中旧 DOM 文字层、内嵌工具切换、图外标记等失效样式。文档：`docs/ARCHITECTURE.md`、`REQUIREMENTS.md`（REQ-014）、本页。
 - 2026-12-13：工具条「模型」按钮的当前值从「V5 Full · 高」（档位）改成「V5 Full · 16 步」（本次采样步数）。档位仍在下拉面板的「生成档位」里选；Medium 档位由服务端固定 14 步，触发器显示 14 而不是保存的步数。
@@ -76,9 +77,9 @@
 
 ## 8. 当前验证状态
 
-- 构建：**通过** — `cd app_react && npm run build`（2026-12-15，图片创作三工具统一 + 自由缩放改动后重跑；2325 模块，产物 646kB JS，有既有的 chunk 体积告警 R-003）
+- 构建：**通过** — `cd app_react && npm run build`（2026-12-15，翻译应用改动后重跑；2325 模块，产物 648kB JS，有既有的 chunk 体积告警 R-003）
 - 静态检查：**通过** — `cd app_react && npm run typecheck`（渲染层 + 主进程两套，2026-12-15 重跑）
-- 推送：**本地提交** — `feat: 图片创作三工具统一为同一套图片编辑并支持自由缩放`（本任务相关文件；工作区里另有一批与本任务无关的未提交改动未暂存），由 11:00 自动化统一推
+- 推送：**本地提交** — 已完成提交：图片创作三工具统一（`57981a1`）、原位编辑框与图片工具留白（`4c9214f`）、角色提示词联想 / 分辨率按钮 / 整串卡搜索（`8138990`、`b522922`、`8a7eac8`）及本轮翻译应用；由 11:00 自动化统一推
 - 测试：**未执行** — 本轮未跑 `smoke:data` / `verify:canvas` / `verify:segments` 等回归；按 ADR-0004 由用户按需执行（`scene.ts` 新增了纯函数，可跑 `node app_react/scripts/verify-segments.cjs` 看一下）
-- 手工验证：**未执行** — 待用户开应用目检：① 图片工具里文字面板在画布左侧留白、打码面板在右侧留白，宽窗画布略左偏；② 双击一段长文字原位编辑，编辑框能显示完整文字且与画布选中框同长同高、只有一圈虚线框；③ 三个工具里滑杆 / 工具条 ± / 滚轮 / 拖图片四角都能 0.2×–8× 连续缩放，预览与导出一致；④ Ctrl+滚轮 / 工具条视图缩放 / 中键平移只改查看不改导出；⑤ 文字四角缩放（对角固定）、拖上方圆点旋转、双击原位编辑，三处一致；⑥ 图片工具与文字卡片的裁剪弹窗、撤销裁剪，图片工具裁剪后文字 / 打码跟着画幅缩放；⑦ 文字卡片配图可加文字 / 打码 / 缩放并导出
+- 手工验证：**未执行** — 待用户开应用目检：① 提示词框右键翻译，改中文行后直接点「应用」：写回的是重新翻译后的英文、词条用 `, ` 连接；② 手改英文行后再改中文行失焦：两处手改都保留不被覆盖；③ 不选文字直接右键「翻译这一段」再点「应用」：整段被替换而不是插在光标处
 - 具体命令与环境：见 `docs/operations/PROJECT_COMMANDS.md`

@@ -130,7 +130,7 @@
 .settings-changelog .settings-change-item { padding-left: var(--gap-3); }
 
 /* ===== 提示词翻译浮层（右键「翻译选中内容 / 翻译这一段」） =====
-   只读结果：一行一个词条，中文优先取离线词典、缺的走 Google；不改写提示词。 */
+   中英对照可编辑，点「应用」才把英文行写回提示词；中文优先取离线词典、缺的走 Google。 */
 .xlate-card {
   position: fixed; z-index: var(--z-popover); width: min(480px, calc(100vw - 16px)); max-height: 70vh;
   display: flex; flex-direction: column;
@@ -167,9 +167,10 @@
 .xlate-from { color: var(--faint); font-size: var(--fs-xs); }
 .xlate-busy { color: var(--accent); font-size: var(--fs-xs); }
 .xlate-foot {
-  display: flex; align-items: center; gap: var(--gap-2);
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-1) var(--gap-2);
   padding: var(--gap-2) var(--gap-3); border-top: 1px solid var(--border);
 }
+.xlate-foot > button { flex: 0 0 auto; white-space: nowrap; }
 
 /* 行拖动重排：手柄与 ↑↓ 并排；按住时该行淡化，落点行给一条左侧朱砂线。各列表共用一份。
    拖动途中不改 DOM 顺序（展开的分段有 textarea，逐帧重排会闪），所以这里只做静态标记。 */

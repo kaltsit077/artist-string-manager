@@ -371,12 +371,15 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 - 因为不覆盖内容，应用不再弹确认框；下拉只改选中态，「应用」按钮在没选中时禁用，应用完保留选中值（想再应用一次直接再点）。
 - `onApplyPreset` 回传 `boolean`（是否真的应用）：预设已被删掉时返回 `false`，`PromptSegments` 保持当前内容与选中值不动。
 
-### 提示词翻译：右键只读结果（2026-12）
+### 提示词翻译：中英对照可编辑，改好后应用回原文（2026-12）
 
-提示词框右键多了「翻译选中内容 / 翻译这一段」（有选中就翻选中，没选中翻整框），结果是一张浮层（`ui/TranslateCard.tsx`），**只用于查看与复制，绝不回写提示词**——中文进 NAI 正文没有意义。
+提示词框右键「翻译选中内容 / 翻译这一段」（有选中就翻选中，没选中翻整框），结果是一张浮层（`ui/TranslateCard.tsx`）：每个词条中英两行、两行都可改；**改好的英文行点「应用」才写回原文，未点应用前正文不变**（中文不进 NAI 正文，所以应用写的是英文行）。
 
 - 拆分只走 `lib/format.ts#splitPromptTags`（同一套权重语法与 `artist:` 前缀规则），每条词条一行；重复词条只翻一次。
 - 中文来源两级：先 `api.dictLookup`（离线 Danbooru 词典），词典没覆盖的再走 `api.translateGoogle`（密钥在「词典 → Google 翻译设置」，落盘 `data/translation.json`）。单批上限 128 条，`lib/translate.ts` 负责分批；某批失败只记错误，已拿到的中文照常显示。
+- **手改优先于自动重翻**：一格失焦触发另一侧重翻，但另一侧若已被手改就不再覆盖（`touchedRef` 按格子记）；同一格后发起的重翻覆盖先发起的，晚到的旧结果丢弃（`seqRef`）。
+- **应用写的是「改好后的最新文本」**：`TranslateCard` 用 `rowsRef` 同步镜像对照表；点「应用」时先让聚焦的格子失焦、等所有在飞的重翻落地（`pendingRef`），再用 `rowsToPrompt` 生成正文——英文行逐个用 `, ` 连接（`PROMPT_TAG_SEPARATOR`），权重原样保留。「复制英文」同一写法。
+- 写回范围在右键触发时定死：有选区是选区，没选区是整框 `0..长度`（不是光标位置），走 `InputContextMenu#replaceRange`。
 - 浮层层级取 `--z-popover`，位置按实测尺寸夹回视口，Esc / 点空白关闭。
 
 ## 写入词库的目标分组：只有一个控件（2026-12）

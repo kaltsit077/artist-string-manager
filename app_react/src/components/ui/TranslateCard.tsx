@@ -1,13 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Languages, X } from 'lucide-react';
 import { getApi } from '../../lib/api';
-import { retranslateLine, rowsToPrompt, translatePrompt, type TranslatedTag, type TranslateSide } from '../../lib/translate';
+import {
+  PROMPT_TAG_SEPARATOR, retranslateLine, rowsToPrompt, translatePrompt,
+  type TranslatedTag, type TranslateSide
+} from '../../lib/translate';
 
 /**
  * 翻译对照浮层：贴在右键位置，一行一个词条，每个词条中英两行、颜色区分（像拼音）。
- * 两行都可直接改，失焦只重翻另一侧；可把英文行（一行一个 + 去重）应用回原文。
- * 中文不进 NAI 正文，所以应用写的是英文行。
+ * 两行都可直接改，失焦只重翻「没被手改过」的另一侧；点「应用」时先等正在重翻的行落地，
+ * 再把英文行（含手改）用逗号连成正文覆盖回原文。中文不进 NAI 正文，所以应用写英文行。
  */
 export function TranslateCard(props: {
   open: boolean;
@@ -23,23 +26,44 @@ export function TranslateCard(props: {
   const api = getApi();
   const box = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState<TranslatedTag[]>([]);
+  // rows 的同步镜像：重翻是异步的，点「应用」时必须在同一拍里拿到最新行（含刚重翻完的译文）。
+  const rowsRef = useRef<TranslatedTag[]>([]);
+  // 被用户手改过的格子（`${index}:${side}`）：另一侧失焦重翻时不覆盖它。
+  const touchedRef = useRef<Set<string>>(new Set());
+  // 每个格子的重翻序号：后发起的请求先到，旧结果晚到时丢弃。
+  const seqRef = useRef<Record<string, number>>({});
+  // 在飞的重翻任务：「应用」前先等它们落地，避免写回点击瞬间的旧文本。
+  const pendingRef = useRef<Set<Promise<void>>>(new Set());
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [applying, setApplying] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
-  // 正在重翻的行：key 用「词条 + 侧」，避免改一行时另一行跟着转圈。
+  // 正在重翻的格子：key 用「行下标 + 侧」，避免改一行时另一行跟着转圈。
   const [busy, setBusy] = useState<Set<string>>(new Set());
+
+  const commitRows = useCallback((updater: (prev: TranslatedTag[]) => TranslatedTag[]) => {
+    const next = updater(rowsRef.current);
+    rowsRef.current = next;
+    setRows(next);
+  }, []);
 
   // 每次打开重新翻：翻译结果不进任何缓存，原文改了也立刻反映。
   useEffect(() => {
     if (!open || !api) return;
     let alive = true;
     setLoading(true);
+    rowsRef.current = [];
     setRows([]);
+    touchedRef.current = new Set();
+    seqRef.current = {};
+    pendingRef.current = new Set();
     setError('');
     setBusy(new Set());
+    setApplying(false);
     translatePrompt(api, text)
       .then(result => {
         if (!alive) return;
+        rowsRef.current = result.rows;
         setRows(result.rows);
         setError(result.error);
       })
@@ -86,42 +110,65 @@ export function TranslateCard(props: {
   const translated = useMemo(() => rows.filter(row => row.zh && row.en).length, [rows]);
   const rowKey = (row: TranslatedTag) => `${row.text}\u0000${row.weight}`;
 
-  // 编辑某一行只是本地改字；失焦才重翻另一侧，且只在内容真的变了时才发请求。
+  // 编辑某一行只是本地改字并标记「手改」；失焦才重翻另一侧，且只在内容非空、
+  // 另一侧没被手改过时才发请求——手改过的字永远不被自动译文覆盖。
   const editCell = (index: number, side: TranslateSide, value: string) => {
-    setRows(prev => prev.map((row, i) => i === index ? { ...row, [side]: value } : row));
+    touchedRef.current.add(`${index}:${side}`);
+    commitRows(prev => prev.map((row, i) => i === index ? { ...row, [side]: value } : row));
   };
   const blurCell = (index: number, side: TranslateSide) => {
     if (!api) return;
-    const row = rows[index];
+    const row = rowsRef.current[index];
     if (!row) return;
+    const target: TranslateSide = side === 'zh' ? 'en' : 'zh';
+    if (touchedRef.current.has(`${index}:${target}`)) return;
     const source = row[side].trim();
     if (!source) return;
-    const target = side === 'zh' ? 'en' : 'zh';
-    const key = `${rowKey(row)}\u0000${side}`;
-    setBusy(prev => new Set(prev).add(key));
-    void retranslateLine(api, source, side)
+    const slot = `${index}:${side}`;
+    const seq = (seqRef.current[slot] || 0) + 1;
+    seqRef.current[slot] = seq;
+    setBusy(prev => new Set(prev).add(slot));
+    const task = retranslateLine(api, source, side)
       .then(result => {
-        if (!result) return;
-        setRows(prev => prev.map((item, i) => i === index ? { ...item, [target]: result, from: 'google' } : item));
+        if (!result || seqRef.current[slot] !== seq) return;
+        commitRows(prev => prev.map((item, i) => i === index ? { ...item, [target]: result, from: 'google' } : item));
       })
       .catch((e: any) => onToast(`重翻失败：${String(e?.message || e)}`))
-      .finally(() => setBusy(prev => { const next = new Set(prev); next.delete(key); return next; }));
+      .finally(() => {
+        pendingRef.current.delete(task);
+        if (seqRef.current[slot] !== seq) return;
+        setBusy(prev => { const next = new Set(prev); next.delete(slot); return next; });
+      });
+    pendingRef.current.add(task);
   };
 
   if (!open || typeof document === 'undefined') return null;
 
   const copyLines = (side: 'zh' | 'en') => {
-    const list = rows.map(row => row[side]).filter(Boolean);
+    const list = rowsRef.current.map(row => row[side]).filter(Boolean);
     if (!list.length) return onToast(`还没有可复制的${side === 'zh' ? '中文' : '英文'}`);
-    api?.copy(list.join('\n'));
+    // 英文复制与「应用」同一种写法：逗号分隔，粘进提示词即用。
+    api?.copy(list.join(side === 'en' ? PROMPT_TAG_SEPARATOR : '\n'));
     onToast(`已复制 ${list.length} 条${side === 'zh' ? '中文' : '英文'}`);
   };
-  const apply = () => {
-    if (!onApply) return;
-    const next = rowsToPrompt(rows);
-    if (!next.trim()) return onToast('还没有可应用的英文词条');
-    onApply(next);
-    onToast(`已应用 ${rows.length} 条到原文（一行一个 · 已去重）`);
+  const apply = async () => {
+    if (!onApply || applying) return;
+    setApplying(true);
+    try {
+      // 点「应用」时若还有格子处于焦点，先让它失焦触发重翻；再等所有在飞的重翻落地，
+      // 最后按最新对照表写回，保证刚改完的中文能被翻成英文一起应用。
+      const focused = document.activeElement;
+      if (focused instanceof HTMLInputElement && box.current?.contains(focused)) focused.blur();
+      while (pendingRef.current.size) await Promise.allSettled([...pendingRef.current]);
+      const current = rowsRef.current;
+      const next = rowsToPrompt(current);
+      if (!next.trim()) return onToast('还没有可应用的英文词条');
+      const count = current.filter(row => (row.en.trim() || row.text).trim()).length;
+      onApply(next);
+      onToast(`已应用 ${count} 条到原文（逗号分隔）`);
+    } finally {
+      setApplying(false);
+    }
   };
 
   return createPortal(
@@ -141,23 +188,23 @@ export function TranslateCard(props: {
         {loading && <p className="xlate-empty">正在逐条翻译…</p>}
         {!loading && !rows.length && !error && <p className="xlate-empty">这段里没有可翻译的词条。</p>}
         {rows.map((row, index) => {
-          const zhKey = `${rowKey(row)}\u0000zh`;
-          const enKey = `${rowKey(row)}\u0000en`;
+          const zhBusy = busy.has(`${index}:zh`);
+          const enBusy = busy.has(`${index}:en`);
           return (
             <div key={rowKey(row)} className="xlate-row">
               <div className="xlate-lines">
-                <input className="xline xline-zh" aria-label="中文" title="改这行后失焦，会自动重翻英文"
+                <input className="xline xline-zh" aria-label="中文" title="改这行后失焦，会自动重翻英文（英文手改过则不覆盖）"
                   value={row.zh} placeholder="中文"
                   onChange={event => editCell(index, 'zh', event.target.value)}
                   onBlur={() => blurCell(index, 'zh')} />
-                <input className="xline xline-en" aria-label="英文" title="改这行后失焦，会自动重翻中文"
+                <input className="xline xline-en" aria-label="英文" title="改这行后失焦，会自动重翻中文（中文手改过则不覆盖）"
                   value={row.en} placeholder="英文"
                   onChange={event => editCell(index, 'en', event.target.value)}
                   onBlur={() => blurCell(index, 'en')} />
               </div>
               <div className="xlate-rowside">
                 {Math.abs(row.weight - 1) > 0.001 && <span className="xlate-weight">{row.weight}</span>}
-                {busy.has(zhKey) || busy.has(enKey) ? <span className="xlate-busy">翻译中…</span>
+                {zhBusy || enBusy ? <span className="xlate-busy">翻译中…</span>
                   : row.from ? <span className="xlate-from">{row.from === 'dict' ? '词典' : 'Google'}</span> : null}
               </div>
             </div>
@@ -165,12 +212,14 @@ export function TranslateCard(props: {
         })}
       </div>
       <footer className="xlate-foot">
-        <span className="muted small-text">改字失焦自动重翻另一侧 · 应用写英文行</span>
+        <span className="muted small-text" title="改字后失焦会自动重翻另一侧；你手改过的那一侧不会被自动译文覆盖。应用写英文行，词条之间用逗号分隔。">
+          改字重翻另一侧（手改保留）· 应用写英文（逗号分隔）
+        </span>
         <span className="grow" />
         <button type="button" className="ghost small" onClick={() => copyLines('zh')} disabled={!translated}>复制中文</button>
         <button type="button" className="ghost small" onClick={() => copyLines('en')} disabled={!translated}>复制英文</button>
-        {onApply && <button type="button" className="primary small" onClick={apply} disabled={!rows.length}>
-          <Check size={13} aria-hidden="true" /> 应用
+        {onApply && <button type="button" className="primary small" onClick={() => void apply()} disabled={!rows.length || applying}>
+          <Check size={13} aria-hidden="true" /> {applying ? '应用中…' : '应用'}
         </button>}
       </footer>
     </div>,

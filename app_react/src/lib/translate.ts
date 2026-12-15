@@ -127,13 +127,17 @@ export async function retranslateLine(api: ArtistApi, source: string, side: Tran
   return String(out[0] || '').trim();
 }
 
+/** 应用回提示词时的分隔符：词条之间用逗号隔开，与提示词正文的写法一致。 */
+export const PROMPT_TAG_SEPARATOR = ', ';
+
 /**
- * 把当前对照表写成可覆盖原文的正文：一行一个词条（规范化），沿用 splitPromptTags
- * 已做的同项去重；写的是英文行，某行没译出时用原词条兜底，避免漏词。权重原样保留。
+ * 把当前对照表写成可覆盖原文的正文：每个词条用逗号连接（一行一个对应表里的行，
+ * 写进正文时用 `, ` 分隔），沿用 splitPromptTags 已做的同项去重；写的是英文行，
+ * 某行没译出时用原词条兜底，避免漏词。权重原样保留。
  */
 export function rowsToPrompt(rows: TranslatedTag[]): string {
   return rows
     .map(row => formatTagWeight(row.en.trim() || row.text, row.weight))
     .filter(Boolean)
-    .join('\n');
+    .join(PROMPT_TAG_SEPARATOR);
 }
