@@ -1,5 +1,5 @@
 .comic-page{height:100%;min-height:0;display:grid;grid-template-columns:minmax(310px,390px) 1fr;background:var(--bg);overflow:auto}.comic-editor{padding:22px 20px 40px;border-right:1px solid var(--line);overflow:auto}.comic-heading,.comic-section-title,.comic-inline,.comic-preview-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px}.comic-heading{margin-bottom:20px}.comic-heading small{color:var(--muted)}.comic-heading h1{font-size:21px;margin:4px 0}.comic-heading button,.comic-editor button{display:inline-flex;align-items:center;gap:6px}.comic-upload{display:flex;align-items:center;gap:14px;padding:18px;border:1px dashed var(--accent);border-radius:12px;background:var(--accent-soft);cursor:pointer}.comic-upload input{display:none}.comic-upload span{display:grid;gap:4px}.comic-upload small,.comic-hint{color:var(--muted);font-size:12px}.comic-fields{padding:18px 0;border-bottom:1px solid var(--line)}.comic-fields h2{font-size:14px;margin:0 0 12px}.comic-fields>label,.comic-inline label{display:grid;gap:7px;flex:1;margin:10px 0;font-size:12px;color:var(--text-2)}.comic-fields input:not([type=file]),.comic-fields textarea,.comic-fields select,.comic-preview-toolbar select{width:100%;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--surface);color:var(--text);font:inherit}.comic-fields input[type=file]{max-width:100%;font-size: var(--fs-sm)}.comic-fields input[type=range]{padding:0}.comic-section-title h2{margin:0}.comic-preview-area{padding:22px;display:flex;flex-direction:column;align-items:center;overflow:auto;background:#dedede}.comic-preview-toolbar{width:min(100%,568px);margin-bottom:16px;color:#555;font-size:13px}.comic-card{width:min(100%,568px);flex:none;background:#fff;border-radius:22px;overflow:hidden;box-shadow:0 12px 32px rgba(0,0,0,.14);color:#252525}.comic-card-top{height:46px;padding:0 22px;display:flex;align-items:center;font-size:14px;font-weight:600;letter-spacing:.02em;color:#666}.comic-image-wrap{aspect-ratio:568 / var(--comic-frame-h,610);height:auto;min-height:200px;margin:0;position:relative;overflow:hidden;background:#ece8e4}.comic-publisher{position:absolute;left:20px;top:16px;display:flex;align-items:center;gap:10px;padding:0;background:transparent;font-size:13px;z-index:2}.comic-avatar{width:34px;height:34px;flex:none;border-radius:50%;object-fit:cover}.comic-avatar-fallback{display:inline-grid;place-items:center;background:#dcc9bd;color:#533f36;font-size:14px}.comic-empty-image{width:100%;height:100%;display:grid;place-content:center;justify-items:center;gap:10px;color:#888;background:#f0efed;border:0}.comic-caption{padding:24px 22px 0}.comic-caption strong{font-size:18px;line-height:26px;color:#1d1d1d}.comic-caption p{margin:10px 0 0;color:#4a4a4a;font-size:15px;line-height:22px;white-space:pre-wrap}.comic-interaction{padding:0 0 22px;position:relative}.comic-icons{font-size:23px;padding:4px 0 12px}.comic-icons span{float:right;font-size:15px}.comic-comment-float{margin:20px 22px 0;padding:10px;max-height:220px;overflow:auto}.comic-comment{display:flex;gap:9px;align-items:flex-start;padding:5px 0}.comic-comment>div{display:grid;gap:3px;font-size:12px;min-width:0;overflow-wrap:anywhere}.comic-comment>div span{color:#555}.comic-interaction>small{display:block;color:#9a9289;margin:12px 0 0;padding:0 30px;font-size:12px}@media(max-width:900px){.comic-page{grid-template-columns:1fr}.comic-editor{border-right:0;border-bottom:1px solid var(--line);max-height:none}.comic-preview-area{min-height:700px}.comic-image-wrap{height:auto}}
-.comic-text-edit{padding:12px;margin:12px 0;border:1px solid var(--line);border-radius:11px;background:var(--surface-2)}.comic-text-edit.is-selected{border-color:var(--accent)}.comic-text-edit textarea{width:100%;resize:none;border:1px solid var(--line);border-radius:8px;padding:8px;padding-right:26px;background:var(--surface);color:var(--text);font:inherit}.comic-text-edit .comic-inline{align-items:flex-end}.comic-text-edit .comic-inline label{min-width:0}.comic-text-edit input[type=number]{width:72px}.comic-text-edit input[type=color]{width:42px;height:34px;padding:2px}.comic-text-options{display:flex;align-items:center;gap:14px;margin-top:8px;color:var(--text-2);font-size:12px}.comic-text-options label{white-space:nowrap}.comic-text-options label{display:flex;align-items:center;gap:5px}.comic-text-options small{margin-left:auto;color:var(--muted)}.comic-image-wrap{isolation:isolate}.comic-text-layer{position:absolute;z-index:3;white-space:pre-wrap;font-family:sans-serif;line-height:1.12;cursor:grab;touch-action:none;user-select:none;paint-order:stroke fill;-webkit-text-stroke-linejoin:round;text-shadow:0 1px 3px #0006;max-width:90%;outline:1px solid transparent}.comic-text-layer:active{cursor:grabbing}.comic-text-layer.is-selected{outline:1px dashed #13a89c;outline-offset:4px}.comic-empty-image{position:absolute;inset:0;width:100%;height:100%;display:grid;place-items:center;background:#f0efed;border:0}.comic-empty-image button{display:flex;align-items:center;justify-content:center;gap:10px;min-width:180px;padding:15px 22px;border:1px dashed var(--accent);border-radius:12px;background:white;color:#666;cursor:pointer;font:inherit}.comic-empty-image button:hover{color:var(--accent);background:var(--accent-soft)}
+.comic-text-edit{padding:12px;margin:12px 0;border:1px solid var(--line);border-radius:11px;background:var(--surface-2)}.comic-text-edit.is-selected{border-color:var(--accent)}.comic-text-edit textarea{width:100%;resize:none;border:1px solid var(--line);border-radius:8px;padding:8px;padding-right:26px;background:var(--surface);color:var(--text);font:inherit}.comic-text-edit .comic-inline{align-items:flex-end}.comic-text-edit .comic-inline label{min-width:0}.comic-text-edit input[type=number]{width:72px}.comic-text-edit input[type=color]{width:42px;height:34px;padding:2px}.comic-text-options{display:flex;align-items:center;gap:14px;margin-top:8px;color:var(--text-2);font-size:12px}.comic-text-options label{white-space:nowrap}.comic-text-options label{display:flex;align-items:center;gap:5px}.comic-text-options small{margin-left:auto;color:var(--muted)}.comic-image-wrap{isolation:isolate}.comic-empty-image{position:absolute;inset:0;width:100%;height:100%;display:grid;place-items:center;background:#f0efed;border:0}.comic-empty-image button{display:flex;align-items:center;justify-content:center;gap:10px;min-width:180px;padding:15px 22px;border:1px dashed var(--accent);border-radius:12px;background:white;color:#666;cursor:pointer;font:inherit}.comic-empty-image button:hover{color:var(--accent);background:var(--accent-soft)}
 .comic-studio{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}.comic-subnav{display:flex;gap:6px;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--surface)}.comic-subnav button{border:0;border-radius:8px;padding:9px 14px;background:transparent;color:var(--text-2);font:inherit;cursor:pointer}.comic-subnav button:hover{background:var(--surface-2)}.comic-subnav button.is-active{background:var(--accent-soft);color:var(--accent);font-weight:650}.comic-studio>.comic-page{flex:1;min-height:0}.comic-history-trigger{margin-top:10px}
 .comic-image-tools{display:flex;align-items:center;gap:6px;white-space:nowrap}.comic-image-tools>span{min-width:34px;text-align:center;font-variant-numeric:tabular-nums}.comic-image-tools button{flex:0 0 auto;white-space:nowrap}
 .comic-preview-area.has-history{position:relative;padding-right:156px}.comic-history-rail{position:absolute;right:8px;top:14px;bottom:14px;width:140px;display:flex;flex-direction:column;gap:5px;padding:8px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);box-shadow:var(--sh-1);min-height:0}.comic-history-rail>small{font-size: var(--fs-xs);color:var(--muted)}.comic-history-list{display:flex;flex-direction:column;gap:7px;min-height:0;overflow-y:auto;padding-right:3px}.comic-history-list button{display:grid;gap:3px;min-width:0;padding:4px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);cursor:pointer;text-align:left}.comic-history-list button:hover{border-color:var(--accent);background:var(--accent-soft)}.comic-history-list img{width:100%;height:86px;object-fit:cover;border-radius:4px}.comic-history-list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size: var(--fs-xs);color:var(--text-2)}@media(max-width:900px){.comic-preview-area.has-history{padding-right:14px;padding-bottom:200px}.comic-history-rail{top:auto;left:10px;right:10px;bottom:10px;width:auto;height:180px}.comic-history-list{flex-direction:row;overflow-x:auto;overflow-y:hidden}.comic-history-list button{width:90px;flex:0 0 90px}.comic-history-list img{height:115px}}
@@ -256,13 +256,6 @@
   overflow: hidden; background: #f2f0ec; box-shadow: 0 8px 28px rgba(0, 0, 0, .13);
   isolation: isolate;
 }
-.image-stage-img {
-  position: absolute; display: block; max-width: none; max-height: none;
-  object-fit: fill; user-select: none; -webkit-user-drag: none;
-}
-.image-stage .comic-text-layer { z-index: 2; }
-/* 裁剪时文字只作参考，不能抢走指针，否则会误拖动图层。 */
-.image-stage .comic-text-layer.is-locked { pointer-events: none; }
 .image-stage-loading {
   position: absolute; inset: 0; display: grid; place-items: center;
   color: var(--muted); font-size: var(--fs-sm);
@@ -304,18 +297,7 @@
 .image-crop-handle.is-e { right: 0; }
 .image-crop-handle.is-w { left: 0; }
 
-/* 工具切换与比例档位：同一套「纸面小胶囊」，不引入新控件语言。 */
-.image-tool-switch {
-  display: flex; gap: var(--gap-1); padding: var(--gap-1);
-  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2);
-}
-.image-tool-switch button {
-  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: var(--gap-1);
-  height: var(--h-sm); border-radius: var(--r-sm); color: var(--text-2); white-space: nowrap;
-}
-.image-tool-switch button:hover { background: var(--surface); }
-.image-tool-switch button.is-active { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
-.image-tool-switch button:disabled { opacity: .45; cursor: default; }
+/* 比例档位：纸面小胶囊，与裁剪弹窗、键盘提示同一套控件语言。 */
 .image-ratio-row { display: flex; flex-wrap: wrap; gap: var(--gap-1); }
 .image-ratio-row button {
   flex: 0 0 auto; height: var(--h-xs); padding: 0 9px;
@@ -325,10 +307,6 @@
 .image-ratio-row button:hover { border-color: var(--accent-line); }
 .image-ratio-row button.is-active {
   border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 650;
-}
-.image-crop-meta {
-  display: flex; align-items: center; justify-content: space-between; gap: var(--gap-2);
-  margin-top: var(--gap-3); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; color: var(--text-2);
 }
 /* 确定裁剪 / 撤销：主按钮占满可用宽度，窄栏不换行 */
 .image-crop-actions { display: flex; flex-wrap: wrap; gap: var(--gap-2); margin-top: var(--gap-3); }
@@ -342,11 +320,6 @@
 /* 裁好的图交给卡片：两个入口并排，窄栏时自动折行 */
 .image-send-row { display: flex; flex-wrap: wrap; gap: var(--gap-2); }
 .image-send-row button { flex: 1 1 128px; justify-content: center; white-space: nowrap; }
-/* 图层锚点落在裁剪框外：列表里标一下，说明它在文字模式里会被窗口裁掉。 */
-.image-layer-outside {
-  margin-left: var(--gap-2); padding: 0 5px; border-radius: var(--r-pill);
-  background: var(--warn-soft); color: var(--warn); font-size: var(--fs-xs); font-weight: 600;
-}
 
 /* 裁剪舞台：一张 contain 的图 + 一个框。图片工具、漫画卡片、文字卡片共用，尺寸由调用方给。
    遮罩是超大 box-shadow，靠这里的 overflow 收边，不会压到别的区块上。 */
@@ -385,3 +358,18 @@
    壳只给漫画卡这一页用；图片工具与文字卡片仍把历史栏放在各自的预览区里。 */
 .comic-preview-wrap { position: relative; display: flex; min-width: 0; min-height: 0; }
 .comic-preview-wrap > .comic-preview-area { flex: 1 1 auto; min-width: 0; min-height: 0; }
+
+/* ===== 统一后的图片编辑：视图缩放 / 画面缩放 / 文字变换 ===== */
+/* 工具条里控件变多：允许折行，窄窗口不横向溢出（三处工具同一规则）。 */
+.comic-preview-toolbar { flex-wrap: wrap; row-gap: var(--gap-2); }
+.comic-preview-toolbar > span { white-space: nowrap; }
+.stage-zoom > span { min-width: 46px; }
+.picture-scale-tools > span { min-width: 46px; }
+/* 原位编辑框沿文字锚点旋转：保留左上角为原点，与画布绘制同一套旋转方向。 */
+.scene-text-editor { display: block; box-sizing: border-box; }
+/* 文字旋转行沿用描边粗细的整行滑杆，不再挤进字号 / 颜色那一行。 */
+.comic-text-edit > label { display: grid; gap: 7px; margin: 10px 0; font-size: 12px; color: var(--text-2); }
+/* 文字卡片配图区：CanvasStage 绝对铺满固定窗口，空态按钮仍居中可点。 */
+.text-card-image .comic-scene { position: absolute; inset: 0; z-index: 0; }
+.text-card-image { cursor: default; }
+.text-card-image.is-empty { cursor: pointer; }

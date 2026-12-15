@@ -6,8 +6,8 @@
  */
 import { paintStrokes, paperMosaic } from './mosaic';
 import {
-  clampFontSize, measureTextRect, pictureRects, textBoxes,
-  type Box, type BubbleStyle, type Scene, type SceneText
+  clampFontSize, imageHandles, pictureRects, textFrames, textHandles, textRotateGrip,
+  type Box, type BubbleStyle, type Scene, type SceneText, type TextFrame
 } from './scene';
 
 export type PaintOptions = {
@@ -21,8 +21,10 @@ export type PaintOptions = {
    * 图片工具是取景窗口，不传。
    */
   fadeBottom?: number;
-  /** 选中文字时画出四角缩放把手；只在可编辑预览里传，导出不传，成品图不带把手。 */
+  /** 选中文字时画出四角缩放把手与旋转把手；只在可编辑预览里传，导出不传，成品图不带把手。 */
   showHandles?: boolean;
+  /** 图片图层被选中：在画框四角画缩放把手（同样只用于预览，不进导出）。 */
+  selectedImage?: boolean;
   /**
    * 正在原位编辑的文字：预览里跳过它的 canvas 字形（气泡保留），避免与叠在上面的
    * DOM 编辑框重影。只在预览传；导出不传，成品图仍是完整文字。
@@ -30,9 +32,10 @@ export type PaintOptions = {
   hiddenTextId?: string | null;
 };
 
-/** 一次绘制的产物：文字框与图片落点（画布坐标）供交互层命中，绘制即布局，不另算一遍。 */
+/** 一次绘制的产物：文字几何与图片落点（画布坐标）供交互层命中，绘制即布局，不另算一遍。 */
 export type PaintResult = {
-  boxes: Array<{ id: string; box: Box }>;
+  /** 每段文字的完整几何（锚点、未旋转框、把手、角度），顺序与 `scene.texts` 一致。 */
+  frames: TextFrame[];
   /** 每张图的落点，顺序与 `scene.pictures` 一致（多图时用来判断拖的是哪一张）。 */
   rects: Box[];
 };
@@ -68,15 +71,21 @@ export async function paintScene(
     ctx.fillRect(0, height - fade, width, fade);
   }
 
-  const boxes = textBoxes(ctx, scene);
+  const frames = textFrames(ctx, scene);
   for (const text of scene.texts) {
-    const box = boxes.find(item => item.id === text.id)?.box;
-    if (!box) continue;
+    const frame = frames.find(item => item.id === text.id);
+    if (!frame) continue;
+    // 气泡、字、选中框都在文字的局部坐标系里画（平移到锚点再旋转）：字形与框一起转，不会错位。
+    ctx.save();
+    ctx.translate(frame.anchor.x, frame.anchor.y);
+    const angle = frame.rotate * Math.PI / 180;
+    if (angle) ctx.rotate(angle);
     // 气泡在文字之下绘制：白底 + 深色描边不遮字，文字的彩描边仍然清晰。
-    if (text.bubble && text.bubble !== 'none') drawBubble(ctx, box, text.bubble);
+    if (text.bubble && text.bubble !== 'none') drawBubble(ctx, frame.local, text.bubble);
     // 编辑中的那段字由叠在画布上的 DOM 输入框接手；画布只留气泡与选中框，避免重影。
-    if (options.hiddenTextId !== text.id) drawText(ctx, text, scene.width, scene.height);
-    if (options.selectedId === text.id) strokeSelection(ctx, box, options.showHandles);
+    if (options.hiddenTextId !== text.id) drawText(ctx, text, scene.width);
+    if (options.selectedId === text.id) strokeSelection(ctx, frame.local, options.showHandles);
+    ctx.restore();
   }
 
   // 涂抹打码画在最后：笔迹要能盖住字，也能盖住图；取样的就是这一块已经画好的像素。
@@ -85,8 +94,11 @@ export async function paintScene(
     points: mark.points.map(point => ({ x: width * point.x / 100, y: height * point.y / 100 }))
   })), { x: 0, y: 0, w: width, h: height });
 
+  // 图片图层的选中态（预览专用）：虚线画框 + 四角缩放把手。
+  if (options.showHandles && options.selectedImage) drawImageSelection(ctx, scene);
+
   ctx.restore();
-  return { boxes, rects };
+  return { frames, rects };
 }
 
 /**
@@ -200,11 +212,10 @@ function roundedPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: num
   ctx.closePath();
 }
 
-function drawText(ctx: CanvasRenderingContext2D, text: SceneText, canvasWidth: number, canvasHeight: number) {
+/** 字画在局部坐标原点（宿主已平移到锚点并按 rotate 旋转）：预览与导出同一套排版。 */
+function drawText(ctx: CanvasRenderingContext2D, text: SceneText, canvasWidth: number) {
   const size = clampFontSize(text.fontSize, canvasWidth);
   const rows = String(text.text ?? '').split('\n');
-  const px = canvasWidth * text.x / 100;
-  const py = (text.y / 100) * canvasHeight;
   ctx.save();
   ctx.font = `${text.bold ? '700' : '500'} ${size}px sans-serif`;
   ctx.textBaseline = 'top';
@@ -216,8 +227,8 @@ function drawText(ctx: CanvasRenderingContext2D, text: SceneText, canvasWidth: n
     let col = 0;
     for (const row of rows) {
       Array.from(row).forEach((char, index) => {
-        const cx = px + (rows.length - 1 - col) * size * 1.12;
-        const cy = py + index * size * 1.12;
+        const cx = (rows.length - 1 - col) * size * 1.12;
+        const cy = index * size * 1.12;
         if (text.outlineWidth > 0) ctx.strokeText(char, cx, cy);
         ctx.fillText(char, cx, cy);
       });
@@ -225,50 +236,74 @@ function drawText(ctx: CanvasRenderingContext2D, text: SceneText, canvasWidth: n
     }
   } else {
     rows.forEach((row, index) => {
-      const y = py + index * size * 1.2;
-      if (text.outlineWidth > 0) ctx.strokeText(row, px, y);
-      ctx.fillText(row, px, y);
+      const y = index * size * 1.2;
+      if (text.outlineWidth > 0) ctx.strokeText(row, 0, y);
+      ctx.fillText(row, 0, y);
     });
   }
   ctx.restore();
 }
 
-function strokeSelection(ctx: CanvasRenderingContext2D, box: Box, handles = false) {
+function strokeSelection(ctx: CanvasRenderingContext2D, local: Box, handles = false) {
   ctx.save();
   ctx.setLineDash([4, 3]);
   ctx.lineWidth = 1;
   ctx.strokeStyle = '#13a89c';
-  ctx.strokeRect(box.x - 3, box.y - 3, box.w + 6, box.h + 6);
+  ctx.strokeRect(local.x - 3, local.y - 3, local.w + 6, local.h + 6);
   if (handles) {
-    // 四角把手画在虚线框上；半径按画布比例给，导出不画这一层。
+    // 四角把手 + 上方旋转把手画在虚线框上；半径按画布比例给，导出不画这一层。
     ctx.setLineDash([]);
     ctx.fillStyle = '#fff';
     ctx.strokeStyle = '#13a89c';
-    ctx.lineWidth = Math.max(1, Math.min(box.w, box.h) * 0.012);
-    const r = Math.max(3, Math.min(6, Math.min(box.w, box.h) * 0.05));
-    textHandles(box).forEach(({ x: cx, y: cy }) => {
+    ctx.lineWidth = Math.max(1, Math.min(local.w, local.h) * 0.012);
+    const r = Math.max(3, Math.min(6, Math.min(local.w, local.h) * 0.05));
+    textHandles(local).forEach(({ x: cx, y: cy }) => {
       ctx.beginPath();
       ctx.rect(cx - r, cy - r, r * 2, r * 2);
       ctx.fill();
       ctx.stroke();
     });
+    const grip = textRotateGrip(local);
+    const topX = local.x + local.w / 2;
+    const topY = local.y - 3;
+    ctx.beginPath();
+    ctx.moveTo(topX, topY);
+    ctx.lineTo(grip.x, grip.y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(grip.x, grip.y, r * 1.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
   }
   ctx.restore();
 }
 
-/** 四角把手在画布坐标里的位置，与 strokeSelection 同一套偏移，供命中检测复用。 */
-export function textHandles(box: Box): Array<{ x: number; y: number }> {
-  return [
-    { x: box.x - 3, y: box.y - 3 },
-    { x: box.x + box.w + 3, y: box.y - 3 },
-    { x: box.x - 3, y: box.y + box.h + 3 },
-    { x: box.x + box.w + 3, y: box.y + box.h + 3 }
-  ];
+/** 图片图层的选中框与四角缩放把手（预览专用）。 */
+function drawImageSelection(ctx: CanvasRenderingContext2D, scene: Scene) {
+  const handles = imageHandles(scene);
+  if (!handles.length) return;
+  const left = handles[0].x, top = handles[0].y;
+  const right = handles[1].x, bottom = handles[2].y;
+  const r = Math.max(5, Math.min(scene.width, scene.height) * 0.018);
+  ctx.save();
+  ctx.setLineDash([4, 3]);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = '#13a89c';
+  ctx.strokeRect(left, top, right - left, bottom - top);
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#fff';
+  ctx.strokeStyle = '#13a89c';
+  ctx.lineWidth = Math.max(1, Math.min(scene.width, scene.height) * 0.003);
+  handles.forEach(({ x, y }) => {
+    ctx.beginPath();
+    ctx.rect(x - r, y - r, r * 2, r * 2);
+    ctx.fill();
+    ctx.stroke();
+  });
+  ctx.restore();
 }
 
 /** 纸面打码（正文 / 标题 / 评论）：这一层没有底图可采，统一交给 mosaic 的中性灰块。 */
 export async function paintPaperMosaic(ctx: CanvasRenderingContext2D, rects: Box[]): Promise<void> {
   await paperMosaic(ctx, rects);
 }
-
-export { measureTextRect };

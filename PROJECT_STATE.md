@@ -2,8 +2,8 @@
 
 > 当前工作快照，不是完整历史。保持短小、准确、可执行。每次实质性交付后更新本章「最近重要变更」与「当前验证状态」。
 
-- 最后更新：2026-12-13
-- 更新者：AI（本次 ACES 落地任务）
+- 最后更新：2026-12-15
+- 更新者：AI（图片创作三工具统一 + 自由缩放）
 - 项目阶段：1.0.0 已发布形态，按用户需求迭代
 - 当前版本 / 分支：`app_react/package.json` 1.0.0 / `main`（本地有大量未提交改动，见风险 R-001）
 
@@ -18,7 +18,8 @@
 |---|---|---|
 | 提交与推送节奏建立 | 本地 3 条提交 + `git push origin main`（`9d7ef30..b56c6bd`）；本地与远程已对齐，工作区干净 `[CONFIRMED]` | 2026-12-13 |
 | ACES 文档体系落地（入口 / 索引 / 详版三层） | 本页与 `AI_RULES.md`、`ARCHITECTURE.md`、`REQUIREMENTS.md`、`DECISIONS.md`、`LESSONS_LEARNED.md` 已写入并按仓库事实核对 | 2026-12-13 |
-| 类型检查与构建 | `cd app_react && npm run typecheck && npm run build` → 通过（45s，2320 模块，产物 `dist/` 617kB JS）`[CONFIRMED]` | 2026-12-13 |
+| 类型检查与构建 | `cd app_react && npm run typecheck && npm run build` → 通过（2026-12-15 重跑，2325 模块，产物 646kB JS，有既有的 chunk 体积告警 R-003）`[CONFIRMED]` | 2026-12-15 |
+| 图片创作三工具统一 + 自由缩放 | `lib/image-edit.ts`、`scene.ts`、`paint.ts`、`CanvasStage.tsx`、`TextLayers.tsx`、`PictureControls.tsx`、`StageView.tsx`、`usePictureEditor.ts`、`render.ts#textCardScene`；REQ-014、`docs/ARCHITECTURE.md`「图片创作三工具统一」 | 2026-12-15 |
 | 提示词分段 / 词条清单 / 画师串抽卡 | 见 `docs/ARCHITECTURE.md` 对应章节；REQ-003 | 2026-12 |
 | 生图历史、版本线、回收站（单张 + 批量） | `lib/gen-history.ts`、`gen:delete-many`；REQ-002 | 2026-12-12 |
 | 漫画卡图片区 Scene + paintScene 单链路 | ADR-0005、REQ-005 | 2026-12 |
@@ -61,6 +62,7 @@
 
 ## 7. 最近重要变更
 
+- 2026-12-15：**图片创作三工具统一为同一套图片编辑，并补齐自由缩放**（REQ-014）。三处（漫画动态卡片 / 图片工具 / 文字卡片）共用：① `lib/image-edit.ts` 的画面缩放边界 0.2×–8×（连续）、位置 0~100、画布视图缩放 0.25×–4×、`remapPercent`；② `scene.ts` 的 `SceneText.rotate`、`TextFrame`、`textFrames / hitTest / textLocalToWorld / toTextLocal / textHandles / textRotateGrip / imageHandles / panPicture / normalizeDegrees / newTextLayer / duplicateTextLayer`（删除 `textBoxes`，`pictureRects` 不再钳 1×）；③ `paint.ts#paintScene` 在文字局部坐标系里画气泡 / 字 / 选中框与把手（返回 `{ frames, rects }`，删除 `textLayerStyle`）；④ `CanvasStage.tsx` 重写：拖动 / 四角等比缩放（对角固定）/ 旋转 / 原位编辑 / 图片四角缩放 / 滚轮缩放 / Ctrl+滚轮视图缩放 / 中键平移；⑤ `TextLayers.tsx` 改为 `useTextLayers` + `TextLayerPanel`（统一上限字号 8~600、描边 0~16、加旋转滑杆，删除 `TextLayerOverlay`）；⑥ 新增 `PictureControls.tsx`（ScaleSlider / PositionSliders / ScaleStepper）、`StageView.tsx`（useStageView / StageZoomControls）；⑦ `usePictureEditor.ts` 统一裁剪（`applyCrop` / `undoCrop` / `isCropped`）；⑧ 图片工具去掉「裁剪 / 文字」页签与内嵌裁剪，裁剪改走 `ImageCropDialog`，确认后烘焙成新画面并重映射文字 / 打码；⑨ 文字卡片配图接入 `CanvasStage` + `textCardScene`，导出 `renderTextCard` 改走 `paintScene`，补上裁剪 / 缩放 / 位置 / 文字层 / 打码；⑩ 删除 `comic.css` 中旧 DOM 文字层、内嵌工具切换、图外标记等失效样式。文档：`docs/ARCHITECTURE.md`、`REQUIREMENTS.md`（REQ-014）、本页。
 - 2026-12-13：工具条「模型」按钮的当前值从「V5 Full · 高」（档位）改成「V5 Full · 16 步」（本次采样步数）。档位仍在下拉面板的「生成档位」里选；Medium 档位由服务端固定 14 步，触发器显示 14 而不是保存的步数。
 - 2026-12-13：修生成进度的两处误报。只生成一张时显示「第 2/2 张」是 `done + 1` 越过总数（现在夹到总数，单张不显示张数）；从 19/20 跳到「1/16 步」是 final 帧没有 `step_ix` 被兜成 0（`nai-stream.ts` 记 `-1`，`main.ts` 统一按最后一步推）。最后一步到落盘之间显示「收尾中」；流式中断回退普通请求时新增 `stage: 'retry'`，界面显示「流式中断，重画中」。文案只在 `GenView#progressLabel` 一处。
 - 2026-12-13：回填差异的落点拆开——**单击词条 = 只把这一条加进提示词**（`GenView#addDiffTag`，段块里的词条回同名段，整串行落最后一个可写段，同词不重复加）；**全量覆盖只在图片右键「加载参数」**（`continueFrom`）。差异条上原来的「单击应用」和整块 click 一并去掉，避免点词条时把整段覆盖掉。
@@ -73,9 +75,9 @@
 
 ## 8. 当前验证状态
 
-- 构建：**通过** — `cd app_react && npm run build`（2026-12-14，自由文本编辑框改动后重跑；2321 模块，产物 620kB JS，有 chunk 体积告警）
-- 静态检查：**通过** — `cd app_react && npm run typecheck`（渲染层 + 主进程两套，同日重跑）
-- 推送：**待推送** — 本地新增提交 `005e911`（`feat: 评论与文字图层改用可拖拽改大小的自由文本编辑框`），由 11:00 自动化统一推
-- 测试：**未执行** — 本轮未跑 `smoke:data` / `verify:canvas` 等回归；按 ADR-0004 由用户按需执行
-- 手工验证：**未执行** — 待用户开应用目检：① 点评论铅笔后编辑条变大、正文为多行框、右下角可拖；② 图上文字图层面板的文本框同样可拖大、多行编辑；③ 拖动后的尺寸下次打开还在
+- 构建：**通过** — `cd app_react && npm run build`（2026-12-15，图片创作三工具统一 + 自由缩放改动后重跑；2325 模块，产物 646kB JS，有既有的 chunk 体积告警 R-003）
+- 静态检查：**通过** — `cd app_react && npm run typecheck`（渲染层 + 主进程两套，2026-12-15 重跑）
+- 推送：**本地提交** — `feat: 图片创作三工具统一为同一套图片编辑并支持自由缩放`（本任务相关文件；工作区里另有一批与本任务无关的未提交改动未暂存），由 11:00 自动化统一推
+- 测试：**未执行** — 本轮未跑 `smoke:data` / `verify:canvas` / `verify:segments` 等回归；按 ADR-0004 由用户按需执行（`scene.ts` 新增了纯函数，可跑 `node app_react/scripts/verify-segments.cjs` 看一下）
+- 手工验证：**未执行** — 待用户开应用目检：① 三个工具里滑杆 / 工具条 ± / 滚轮 / 拖图片四角都能 0.2×–8× 连续缩放，预览与导出一致；② Ctrl+滚轮 / 工具条视图缩放 / 中键平移只改查看不改导出；③ 文字四角缩放（对角固定）、拖上方圆点旋转、双击原位编辑，三处一致；④ 图片工具与文字卡片的裁剪弹窗、撤销裁剪，图片工具裁剪后文字 / 打码跟着画幅缩放；⑤ 文字卡片配图可加文字 / 打码 / 缩放并导出
 - 具体命令与环境：见 `docs/operations/PROJECT_COMMANDS.md`

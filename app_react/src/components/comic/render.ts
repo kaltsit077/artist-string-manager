@@ -1,23 +1,10 @@
-import type { CSSProperties } from 'react';
 import type { CropRect } from '../../lib/image-edit';
 import { paperCell, paperMosaic, paperTileSize, paperTileUrl } from './mosaic';
 import { paintScene } from './paint';
-import { createScene, type BubbleStyle, type Scene, type SceneMark } from './scene';
+import { createScene, type Scene, type SceneMark, type SceneText } from './scene';
 
-export type ComicTextLayer = {
-  id: string;
-  text: string;
-  x: number;
-  y: number;
-  fontSize: number;
-  color: string;
-  outline: string;
-  outlineWidth: number;
-  bold: boolean;
-  vertical: boolean;
-  /** 漫画气泡样式；缺省为无气泡，兼容旧数据。 */
-  bubble?: BubbleStyle;
-};
+/** 文字图层与 Scene 的文字同一份结构（含 rotate）；不在渲染层另立一份字段。 */
+export type ComicTextLayer = SceneText;
 /** 卡片里的一张图：`src` 就是画到卡片上的那张画面。
     裁剪过的图额外记住原图与裁剪矩形——重置能回到整张，再裁一次也还在原来的框上继续调。
     `offsetX` 是多图拼接时这一张自己的左右偏移（50 = 居中），每张独立，不跟着整块走。 */
@@ -160,18 +147,6 @@ export function mosaicStyle(fontSize = 15, scale = 1): { backgroundImage: string
   const cell = paperCell(fontSize);
   const size = Math.max(2, Math.round(paperTileSize(cell) * scale * 100) / 100);
   return { backgroundImage: `url("${paperTileUrl(cell)}")`, backgroundSize: `${size}px ${size}px` };
-}
-
-/** 文字图层的预览样式（只给裁剪视图的只读参考层用）：字形、描边与画布上的取值一致。 */
-export function textLayerStyle(layer: ComicTextLayer, scale = 1): CSSProperties {
-  return {
-    color: layer.color,
-    WebkitTextStroke: `${layer.outlineWidth * scale}px ${layer.outline}`,
-    fontSize: `${layer.fontSize * scale}px`,
-    fontWeight: layer.bold ? 700 : 500,
-    lineHeight: 1.12,
-    writingMode: layer.vertical ? 'vertical-rl' : 'horizontal-tb'
-  } as CSSProperties;
 }
 
 export type CensorSegment = { text: string; censor: boolean };
@@ -557,8 +532,21 @@ export async function renderComicCard(data: ComicCardData, multiplier = 1): Prom
 
 /* ---------- Text. 横版卡 ---------- */
 
-export type TextCardData = {
+/** 文字卡片配图框（设计坐标）：预览的 CanvasStage 与导出共用同一个尺寸。 */
+export const TEXT_CARD_IMAGE = { w: 556, h: 372 } as const;
+
+/** 卡片配图 + 图上编辑的统一数据：三处图片工具共用同一套 fit / scale / x / y / 文字 / 打码。 */
+export type TextCardImageData = {
   image: string;
+  fit?: 'cover' | 'contain';
+  scale?: number;
+  x?: number;
+  y?: number;
+  textLayers?: ComicTextLayer[];
+  marks?: SceneMark[];
+};
+
+export type TextCardData = TextCardImageData & {
   avatar: string;
   username: string;
   body: string;
@@ -566,9 +554,24 @@ export type TextCardData = {
   likedBy?: string[];
 };
 
+/** 文字卡片配图区的场景：预览与导出共用的一份几何（与卡片同一套 Scene / paintScene）。 */
+export function textCardScene(data: TextCardImageData): Scene {
+  return createScene({
+    width: TEXT_CARD_IMAGE.w,
+    height: TEXT_CARD_IMAGE.h,
+    pictures: data.image ? [{ src: data.image }] : [],
+    texts: (data.textLayers || []).map(layer => ({ ...layer })),
+    marks: (data.marks || []).map(mark => ({ width: mark.width, points: mark.points.map(point => ({ ...point })) })),
+    fit: data.fit === 'contain' ? 'contain' : 'cover',
+    scale: data.scale ?? 1,
+    x: data.x ?? 50,
+    y: data.y ?? 50
+  });
+}
+
 const TEXT_W = 1000;
 const TEXT_PAD = 28;
-const TEXT_IMAGE = { x: 28, y: 76, w: 556, h: 372, r: 12 };
+const TEXT_IMAGE = { x: 28, y: 76, w: TEXT_CARD_IMAGE.w, h: TEXT_CARD_IMAGE.h, r: 12 };
 const TEXT_SIDE_X = 612;
 const TEXT_SIDE_W = TEXT_W - TEXT_SIDE_X - 28;
 const TEXT_BODY_SIZE = 14;
@@ -619,18 +622,13 @@ export async function renderTextCard(data: TextCardData, multiplier = 1): Promis
   ctx.beginPath(); ctx.moveTo(closeX - 6, closeY - 6); ctx.lineTo(closeX + 6, closeY + 6);
   ctx.moveTo(closeX + 6, closeY - 6); ctx.lineTo(closeX - 6, closeY + 6); ctx.stroke();
 
-  // 左图：固定窗口 + cover，和预览一致。
+  // 左图：固定窗口；配图、文字、打码统一交给 textCardScene + paintScene，预览的 CanvasStage 调用同一个函数。
   ctx.save();
   rounded(ctx, TEXT_IMAGE.x, TEXT_IMAGE.y, TEXT_IMAGE.w, TEXT_IMAGE.h, TEXT_IMAGE.r);
   ctx.clip();
-  ctx.fillStyle = '#ece8e4';
-  ctx.fillRect(TEXT_IMAGE.x, TEXT_IMAGE.y, TEXT_IMAGE.w, TEXT_IMAGE.h);
-  const im = await loadImage(data.image);
-  if (im) {
-    const scale = Math.max(TEXT_IMAGE.w / im.width, TEXT_IMAGE.h / im.height);
-    const dw = im.width * scale, dh = im.height * scale;
-    ctx.drawImage(im, TEXT_IMAGE.x + (TEXT_IMAGE.w - dw) / 2, TEXT_IMAGE.y + (TEXT_IMAGE.h - dh) / 2, dw, dh);
-  }
+  ctx.translate(TEXT_IMAGE.x, TEXT_IMAGE.y);
+  const im = data.image ? await loadImage(data.image) : null;
+  await paintScene(ctx, textCardScene(data), [im]);
   ctx.restore();
 
   const size = 44;

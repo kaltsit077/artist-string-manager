@@ -41,6 +41,8 @@ export type SceneText = {
   vertical: boolean;
   /** 气泡样式；缺省按 none 处理，兼容旧数据。 */
   bubble?: BubbleStyle;
+  /** 文字旋转（度，顺时针，绕左上角锚点）；缺省为 0。 */
+  rotate?: number;
 };
 
 export type ScenePicture = {
@@ -77,7 +79,7 @@ export type Scene = {
   /** 涂抹打码的笔迹，画在图与字之上。 */
   marks: SceneMark[];
   fit: 'cover' | 'contain';
-  /** 图片缩放（1~2.5），只在单图、无 crop 时生效。 */
+  /** 图片缩放（自由倍率，默认 1；允许小于 1 也允许大于 2.5）。 */
   scale: number;
   /** 位移百分比（0~100）：50 表示居中，越小越往左上。 */
   x: number;
@@ -88,6 +90,20 @@ export type Scene = {
 
 export type Size = { w: number; h: number };
 export type Box = { x: number; y: number; w: number; h: number };
+export type Point = { x: number; y: number };
+
+/** 一段文字在画布上的完整几何（含旋转）：绘制、命中、把手全拿这一份，不再另算。 */
+export type TextFrame = {
+  id: string;
+  /** 文字锚点（x/y 百分比换算到画布坐标，旋转绕它进行）。 */
+  anchor: Point;
+  /** 未旋转的文字框（相对锚点，已含描边留白），与 measureTextRect 同一份。 */
+  local: Box;
+  /** 四角把手（相对锚点；顺序 左上 → 右上 → 右下 → 左下）。 */
+  handles: Point[];
+  /** 旋转角度（度）。 */
+  rotate: number;
+};
 
 export function createScene(patch: Partial<Scene> & { width: number; height: number }): Scene {
   return { pictures: [], texts: [], marks: [], fit: 'cover', scale: 1, x: 50, y: 50, gap: 0, ...patch };
@@ -118,7 +134,8 @@ export function pictureRects(scene: Scene, sizes: Size[]): Box[] {
     const base = scene.fit === 'cover'
       ? Math.max(width / size.w, height / size.h)
       : Math.min(width / size.w, height / size.h);
-    const scale = base * Math.max(1, scene.scale || 1);
+    // 缩放自由：不再把 1 以下钳回 fit；只防 0 / 负数导致画面消失。
+    const scale = base * Math.max(0.01, Number.isFinite(scene.scale) ? scene.scale : 1);
     const dw = size.w * scale;
     const dh = size.h * scale;
     return [{
@@ -128,7 +145,7 @@ export function pictureRects(scene: Scene, sizes: Size[]): Box[] {
       h: dh
     }];
   }
-  const scale = Math.max(1, scene.scale || 1);
+  const scale = Math.max(0.01, Number.isFinite(scene.scale) ? scene.scale : 1);
   const widthUsed = width * scale;
   const heights = sizes.map((size, index) => size && size.w > 0
     ? widthUsed * size.h / size.w
@@ -146,10 +163,17 @@ export function pictureRects(scene: Scene, sizes: Size[]): Box[] {
   });
 }
 
-/** 字号夹到画布能放下的范围：太大的字会撑爆画布，太小的字在导出里看不清。 */
+/** 字号夹到画布能放下的范围：连续保留 1 位小数（自由变换拖拽不跳整数）。 */
 export function clampFontSize(size: number, canvasWidth: number): number {
   const value = Number.isFinite(size) ? size : 0;
-  return Math.max(8, Math.min(Math.max(16, canvasWidth * 0.8), Math.round(value)));
+  return Math.max(8, Math.min(Math.max(16, canvasWidth * 0.8), Math.round(value * 10) / 10));
+}
+
+/** 角度归一到 (-180, 180]，避免拖旋转把手转很多圈后数值无限增长。 */
+export function normalizeDegrees(value: number): number {
+  const safe = Number.isFinite(value) ? value : 0;
+  const wrapped = ((safe + 180) % 360 + 360) % 360 - 180;
+  return Math.round((wrapped === -180 ? 180 : wrapped) * 10) / 10;
 }
 
 /**
@@ -179,27 +203,137 @@ export function measureTextRect(ctx: CanvasRenderingContext2D, text: SceneText, 
   return { x: -pad, y: -pad, w: width + pad * 2, h: height + pad * 2 };
 }
 
-/** 文字框在画布里的绝对位置（百分比 → 画布坐标）。 */
-export function textBoxes(ctx: CanvasRenderingContext2D, scene: Scene): Array<{ id: string; box: Box }> {
+/** 选中框比字形框外扩 3（与虚线框一致），四角把手与旋转把手都基于它。 */
+export function selectionBox(local: Box): Box {
+  return { x: local.x - 3, y: local.y - 3, w: local.w + 6, h: local.h + 6 };
+}
+
+/** 四角把手（相对锚点；顺序 左上 → 右上 → 右下 → 左下）。 */
+export function textHandles(local: Box): Point[] {
+  const box = selectionBox(local);
+  return [
+    { x: box.x, y: box.y },
+    { x: box.x + box.w, y: box.y },
+    { x: box.x + box.w, y: box.y + box.h },
+    { x: box.x, y: box.y + box.h }
+  ];
+}
+
+/** 旋转把手：在选中框上边中点正上方，沿文字框自身坐标定义（随旋转一起转）。 */
+export function textRotateGrip(local: Box): Point {
+  const box = selectionBox(local);
+  const gap = Math.max(16, Math.min(box.w, box.h) * 0.18);
+  return { x: box.x + box.w / 2, y: box.y - gap };
+}
+
+const radOf = (deg: number) => (Number.isFinite(deg) ? deg : 0) * Math.PI / 180;
+
+/** 文字局部坐标（相对锚点、未旋转）→ 画布坐标。 */
+export function textLocalToWorld(frame: TextFrame, local: Point): Point {
+  const r = radOf(frame.rotate);
+  const c = Math.cos(r), s = Math.sin(r);
+  return {
+    x: frame.anchor.x + local.x * c - local.y * s,
+    y: frame.anchor.y + local.x * s + local.y * c
+  };
+}
+
+/** 画布坐标 → 文字局部坐标（相对锚点、逆旋转）。 */
+export function toTextLocal(frame: TextFrame, point: Point): Point {
+  const r = radOf(frame.rotate);
+  const c = Math.cos(r), s = Math.sin(r);
+  const dx = point.x - frame.anchor.x;
+  const dy = point.y - frame.anchor.y;
+  return { x: dx * c + dy * s, y: -dx * s + dy * c };
+}
+
+/** 文字框几何（绘制、命中、把手共用一份；不再在外面另算一套）。 */
+export function textFrames(ctx: CanvasRenderingContext2D, scene: Scene): TextFrame[] {
   return scene.texts.map(text => {
     const local = measureTextRect(ctx, text, scene.width);
     return {
       id: text.id,
-      box: {
-        x: scene.width * text.x / 100 + local.x,
-        y: scene.height * text.y / 100 + local.y,
-        w: local.w,
-        h: local.h
-      }
+      anchor: { x: scene.width * text.x / 100, y: scene.height * text.y / 100 },
+      local,
+      handles: textHandles(local),
+      rotate: normalizeDegrees(text.rotate ?? 0)
     };
   });
 }
 
-/** 点到哪段文字：后画的在上面，所以从后往前找。 */
-export function hitTest(boxes: Array<{ id: string; box: Box }>, point: { x: number; y: number }): string | null {
-  for (let index = boxes.length - 1; index >= 0; index--) {
-    const { id, box } = boxes[index];
-    if (point.x >= box.x && point.x <= box.x + box.w && point.y >= box.y && point.y <= box.y + box.h) return id;
+/** 点在文字框内：先逆旋转到文字局部坐标，再做矩形判断；后画的在上面，从后往前找。 */
+export function hitTest(frames: TextFrame[], point: Point): string | null {
+  for (let index = frames.length - 1; index >= 0; index--) {
+    const frame = frames[index];
+    const local = toTextLocal(frame, point);
+    const { local: box } = frame;
+    if (local.x >= box.x && local.x <= box.x + box.w && local.y >= box.y && local.y <= box.y + box.h) return frame.id;
   }
   return null;
+}
+
+/** 图片被选中时的四角缩放把手：贴在画框四角内侧（画框 = 当前可视画布）。 */
+export function imageHandles(scene: Scene): Point[] {
+  const inset = Math.max(6, Math.min(scene.width, scene.height) * 0.02);
+  const right = Math.max(inset, scene.width - inset);
+  const bottom = Math.max(inset, scene.height - inset);
+  return [
+    { x: inset, y: inset },
+    { x: right, y: inset },
+    { x: right, y: bottom },
+    { x: inset, y: bottom }
+  ];
+}
+
+/** 拖动图片后的数据补丁：单图改场景 x/y，多图只改被拖那一张的 offsetX。 */
+export type ImagePanPatch = { x?: number; y?: number; offsetIndex?: number; offsetX?: number };
+
+/**
+ * 拖动图片的几何（预览与宿主共用一份）：单图按画框/图片尺寸差换算成 x/y 百分比，
+ * 多图按拼接宽度换算该张的 offsetX；尺寸正好贴合、没有可移动空间时不产生补丁。
+ */
+export function panPicture(scene: Scene, rects: Box[], dx: number, dy: number, index: number): ImagePanPatch | null {
+  if (scene.pictures.length > 1) {
+    const picture = scene.pictures[index];
+    if (!picture) return null;
+    const widthUsed = scene.width * Math.max(0.01, Number.isFinite(scene.scale) ? scene.scale : 1);
+    const offsetX = clampPercent((picture.offsetX ?? 50) + (dx / Math.max(1, widthUsed)) * 100);
+    return { offsetIndex: index, offsetX };
+  }
+  const box = rects[0];
+  if (!box) return null;
+  const patch: ImagePanPatch = {};
+  const ox = scene.width - box.w;
+  const oy = scene.height - box.h;
+  if (Math.abs(ox) > 0.5) patch.x = clampPercent(scene.x + (dx / ox) * 100);
+  if (Math.abs(oy) > 0.5) patch.y = clampPercent(scene.y + (dy / oy) * 100);
+  return patch.x !== undefined || patch.y !== undefined ? patch : null;
+}
+
+/** 新建文字图层的唯一出厂设置（三处图片工具共用，默认字号随画布宽度走）。 */
+export function newTextLayer(canvasWidth: number): SceneText {
+  const base = Number.isFinite(canvasWidth) && canvasWidth > 8 ? canvasWidth : 840;
+  return {
+    id: crypto.randomUUID(),
+    text: '输入文字',
+    x: 8,
+    y: 12,
+    fontSize: clampFontSize(Math.round(base * 0.06), base),
+    color: '#ff4038',
+    outline: '#ffffff',
+    outlineWidth: 3,
+    bold: true,
+    vertical: true,
+    rotate: 0
+  };
+}
+
+/** 复制图层：新 id、字段照搬、略错开落点；原图层不动。 */
+export function duplicateTextLayer(source: SceneText): SceneText {
+  return {
+    ...source,
+    id: crypto.randomUUID(),
+    x: Math.min(100, source.x + 3),
+    y: Math.min(100, source.y + 3)
+  };
 }

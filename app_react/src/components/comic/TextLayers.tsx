@@ -1,21 +1,61 @@
-import { useRef, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useState } from 'react';
 import { Copy, Plus, Trash2 } from 'lucide-react';
-import { textLayerStyle, type ComicTextLayer } from './render';
-import { BUBBLE_STYLES } from './scene';
+import type { ComicTextLayer } from './render';
+import { BUBBLE_STYLES, duplicateTextLayer, newTextLayer } from './scene';
 import { FreeTextarea } from '../ui/FreeTextarea';
 
 /**
- * 图上文字图层的共享编辑件。
- * 图片工具与漫画卡片用的是同一份 `ComicTextLayer`，所以面板字段、拖动手感、打码选项只在这里写一次；
- * 两边唯一的差别是「百分比相对谁」——由宿主通过 positionOf / onMove 换算，组件本身不认坐标系。
+ * 图上文字图层的共享编辑件（三处图片工具共用同一份）：
+ * 漫画动态卡片、图片工具、文字卡片都用 `useTextLayers` + `TextLayerPanel`，
+ * 字段、上限、拖动 / 缩放 / 旋转、原位编辑与打码都走同一条 `paintScene` 链路。
  */
 
-export type TextLayerPoint = { left: number; top: number };
+/** 文字图层状态与动作的唯一实现：新增、复制、改写、删除、选中、原位编辑。 */
+export function useTextLayers() {
+  const [layers, setLayers] = useState<ComicTextLayer[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  const select = useCallback((id: string | null) => {
+    setSelectedId(id);
+    // 选到别的图层 / 点空白：收起原位编辑框，避免两个输入框同时改不同图层。
+    setEditingId(current => (current && current !== id ? null : current));
+  }, []);
+  const patch = useCallback((id: string, next: Partial<ComicTextLayer>) => {
+    setLayers(old => old.map(layer => layer.id === id ? { ...layer, ...next } : layer));
+  }, []);
+  const add = useCallback((canvasWidth: number) => {
+    const layer = newTextLayer(canvasWidth);
+    setLayers(old => [...old, layer]);
+    setSelectedId(layer.id);
+    setEditingId(null);
+    return layer;
+  }, []);
+  const duplicate = useCallback((id: string) => {
+    setLayers(old => {
+      const source = old.find(layer => layer.id === id);
+      if (!source) return old;
+      const copy = duplicateTextLayer(source);
+      setSelectedId(copy.id);
+      setEditingId(null);
+      return [...old, copy];
+    });
+  }, []);
+  const remove = useCallback((id: string) => {
+    setLayers(old => old.filter(layer => layer.id !== id));
+    setSelectedId(current => (current === id ? null : current));
+    setEditingId(current => (current === id ? null : current));
+  }, []);
+  return {
+    layers, setLayers, selectedId, setSelectedId, select,
+    editingId, setEditingId, patch, add, duplicate, remove
+  };
+}
 
 export function TextLayerPanel(props: {
   layers: ComicTextLayer[];
   selectedId: string | null;
-  onSelect: (id: string) => void;
+  onSelect: (id: string | null) => void;
   onPatch: (id: string, patch: Partial<ComicTextLayer>) => void;
   onRemove: (id: string) => void;
   /** 复制这个图层为新的一份（新 id，可独立编辑）；不传则不显示按钮。 */
@@ -24,18 +64,13 @@ export function TextLayerPanel(props: {
   title?: string;
   addLabel?: string;
   addDisabled?: boolean;
-  fontSizeMax?: number;
-  outlineMax?: number;
   emptyHint?: string;
-  /** 选项行尾的补充说明（漫画卡片用来提示可在预览里拖动）。 */
+  /** 选项行尾的补充说明（提示可直接在画面上拖动 / 缩放 / 旋转）。 */
   optionsHint?: string;
-  /** 额外标记：例如图片工具里锚点落在裁剪框外的图层。 */
-  outside?: (layer: ComicTextLayer) => boolean;
 }) {
   const {
     layers, selectedId, onSelect, onPatch, onRemove, onDuplicate, onAdd,
-    title = '文字图层', addLabel = '添加文字', addDisabled, fontSizeMax = 600, outlineMax = 16,
-    emptyHint, optionsHint, outside
+    title = '文字图层', addLabel = '添加文字', addDisabled, emptyHint, optionsHint
   } = props;
 
   return <section className="comic-fields">
@@ -47,7 +82,7 @@ export function TextLayerPanel(props: {
     {layers.map((layer, index) => <div className={`comic-text-edit${selectedId === layer.id ? ' is-selected' : ''}`} key={layer.id}
       onFocusCapture={() => onSelect(layer.id)}>
       <div className="comic-section-title">
-        <b>文字 {index + 1}{outside?.(layer) && <small className="image-layer-outside">框外</small>}</b>
+        <b>文字 {index + 1}</b>
         <span className="comic-text-actions">
           {onDuplicate && <button type="button" className="ghost small" aria-label="复制文字图层" title="复制这个文字图层" onClick={() => onDuplicate(layer.id)}><Copy size={14}/></button>}
           <button type="button" className="ghost small" aria-label="删除文字图层" onClick={() => onRemove(layer.id)}><Trash2 size={14}/></button>
@@ -57,7 +92,7 @@ export function TextLayerPanel(props: {
         storageKey={`comic-text-layer-${layer.id}`} minHeight={80}
         onFocus={() => onSelect(layer.id)} onChange={value => onPatch(layer.id, { text: value })}/>
       <div className="comic-inline">
-        <label>字号<input type="number" min="12" max={fontSizeMax} value={layer.fontSize}
+        <label>字号<input type="number" min="8" max="600" step="1" value={Math.round(layer.fontSize * 10) / 10}
           onChange={event => onPatch(layer.id, { fontSize: Number(event.target.value) })}/></label>
         <label>文字色<input type="color" value={layer.color}
           onChange={event => onPatch(layer.id, { color: event.target.value })}/></label>
@@ -65,8 +100,11 @@ export function TextLayerPanel(props: {
           onChange={event => onPatch(layer.id, { outline: event.target.value })}/></label>
       </div>
       <label>描边粗细 {layer.outlineWidth}
-        <input type="range" min="0" max={outlineMax} value={layer.outlineWidth}
+        <input type="range" min="0" max="16" value={layer.outlineWidth}
           onChange={event => onPatch(layer.id, { outlineWidth: Number(event.target.value) })}/></label>
+      <label>旋转 {Math.round(layer.rotate ?? 0)}°
+        <input type="range" min="-180" max="180" step="1" value={Math.round(layer.rotate ?? 0)} aria-label="文字旋转角度"
+          onChange={event => onPatch(layer.id, { rotate: Number(event.target.value) })}/></label>
       <label className="comic-bubble-field">气泡<select value={layer.bubble ?? 'none'}
         onChange={event => onPatch(layer.id, { bubble: event.target.value as ComicTextLayer['bubble'] })}>
         {BUBBLE_STYLES.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
@@ -78,45 +116,4 @@ export function TextLayerPanel(props: {
       </div>
     </div>)}
   </section>;
-}
-
-/** 画布上的图层：负责选中与拖动，坐标由宿主换算；interactive=false 时只作参考、不抢指针。 */
-export function TextLayerOverlay(props: {
-  layers: ComicTextLayer[];
-  positionOf: (layer: ComicTextLayer) => TextLayerPoint;
-  scale: number;
-  selectedId?: string | null;
-  interactive?: boolean;
-  onSelect?: (id: string) => void;
-  /** 指针在舞台内的相对位置（0~1）；宿主自己换算成各自的坐标。 */
-  onMove?: (id: string, relX: number, relY: number) => void;
-}) {
-  const { layers, positionOf, scale, selectedId, interactive = true, onSelect, onMove } = props;
-  const drag = useRef<{ id: string; rect: DOMRect } | null>(null);
-
-  return <>{layers.map(layer => {
-    const at = positionOf(layer);
-    return <div key={layer.id}
-      className={`comic-text-layer${selectedId === layer.id ? ' is-selected' : ''}${interactive ? '' : ' is-locked'}`}
-      style={{ left: `${at.left}%`, top: `${at.top}%`, ...textLayerStyle(layer, scale) }}
-      onPointerDown={interactive ? (event: ReactPointerEvent<HTMLDivElement>) => {
-        event.stopPropagation();
-        onSelect?.(layer.id);
-        // 父节点就是舞台：以它的实测矩形为准，页面缩放、窗口变化都不会算歪。
-        drag.current = { id: layer.id, rect: event.currentTarget.parentElement!.getBoundingClientRect() };
-        event.currentTarget.setPointerCapture(event.pointerId);
-      } : undefined}
-      onPointerMove={interactive ? (event: ReactPointerEvent<HTMLDivElement>) => {
-        const current = drag.current;
-        if (!current || current.id !== layer.id) return;
-        const { rect } = current;
-        const relX = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
-        const relY = Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height));
-        onMove?.(layer.id, relX, relY);
-      } : undefined}
-      onPointerUp={interactive ? () => { drag.current = null; } : undefined}
-      onPointerCancel={interactive ? () => { drag.current = null; } : undefined}>
-      {layer.text}
-    </div>;
-  })}</>;
 }

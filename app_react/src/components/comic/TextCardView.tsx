@@ -1,26 +1,34 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Crop, Download, ImagePlus, PanelRightClose, PanelRightOpen, RotateCcw, X } from 'lucide-react';
-import { likerNames, renderTextCard, type ComicPicture } from './render';
+import { likerNames, renderTextCard, TEXT_CARD_IMAGE, textCardScene, type ComicPicture } from './render';
 import { ImageCropDialog } from './ImageCropDialog';
 import { CensoredText } from './CensoredText';
 import { LikeGlyph } from './LikeGlyph';
 import { LikerField, PersonField, type ComicPerson } from './PersonField';
 import { ContextMenu, Modal } from '../ui/Modal';
+import { CanvasStage } from './CanvasStage';
+import { TextLayerPanel, useTextLayers } from './TextLayers';
+import { BrushMarksPanel, brushWidthOf, useBrushMarks } from './MosaicBrush';
+import { PositionSliders, ScaleSlider, ScaleStepper } from './PictureControls';
+import { StageZoomControls, useStageView } from './StageView';
 import {
   useComicPeople, useComicHistory, useHistoryThumbMenu, useComicDrop,
   readImage, historyImageDataUrl, buildPreview, downloadUrl, type ComicPreview, type ImageHandoff
 } from './useComicShared';
 import type { CropRect } from '../../lib/image-edit';
+import { SCALE_DEFAULT } from '../../lib/image-edit';
 import { applyCrop as sharedApplyCrop, undoCrop } from './usePictureEditor';
+import type { ImagePanPatch } from './scene';
 
 /** 横版 Text. 卡：左图右文，顶部 Text. 标签，右上角青色关闭按钮（装饰）。
- *  人物库 / 生成历史 / 历史选图 / 拖入 / 导出预览都走 useComicShared，与漫画动态卡片同一套行为。 */
+ *  配图区与漫画卡 / 图片工具统一：CanvasStage 预览、同一套裁剪弹窗、自由缩放、文字图层与涂抹打码，
+ *  导出走 textCardScene + paintScene；人物库 / 生成历史 / 历史选图 / 拖入 / 导出预览都走 useComicShared。 */
 export function TextCardView({ active = true, handoff, onHandoffDone }: {
   active?: boolean;
   handoff?: ImageHandoff | null;
   onHandoffDone?: () => void;
 }) {
-  /** 卡片配图：src 是画到卡片上的那张；裁剪过的图额外留住原图与矩形，重置能回整张。 */
+  /** 卡片配图：src 是画到卡片上的那张；裁剪过的图额外留住原图与矩形，撤销能回整张。 */
   const [picture, setPicture] = useState<ComicPicture>({ src: '' });
   const image = picture.src;
   const [avatar, setAvatar] = useState('');
@@ -28,6 +36,14 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
   const [body, setBody] = useState('在这里写下文字内容……');
   /** 点赞者：空 = 未点赞，有名字 = 「甲，乙，丙 点赞了此帖」。 */
   const [likedBy, setLikedBy] = useState<string[]>([]);
+  /** 配图的画面变换，与漫画卡 / 图片工具同一套边界（0.2×–8×、位置 0~100）。 */
+  const [fit, setFit] = useState<'cover' | 'contain'>('cover');
+  const [scale, setScale] = useState(SCALE_DEFAULT);
+  const [position, setPosition] = useState({ x: 50, y: 50 });
+  const textLayers = useTextLayers();
+  const marksHook = useBrushMarks();
+  const stageView = useStageView();
+  const [selectedImage, setSelectedImage] = useState(false);
   const [multiplier, setMultiplier] = useState<1 | 2 | 4>(2);
   const [preview, setPreview] = useState<ComicPreview | null>(null);
   const { characters, upsertPerson, renamePerson: renameSavedPerson, removePerson } = useComicPeople();
@@ -42,34 +58,60 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
   const fileRef = useRef<HTMLInputElement>(null);
   // 图片工具送来的裁剪图设为卡片配图：按 at 去重，取用后清空投递。
   const consumedHandoff = useRef(0);
+
+  /** 配图画面的统一几何：预览 CanvasStage 与导出 renderTextCard 调同一个 textCardScene。 */
+  const scene = useMemo(() => textCardScene({
+    image, fit, scale, x: position.x, y: position.y,
+    textLayers: textLayers.layers, marks: marksHook.marks
+  }), [image, fit, scale, position.x, position.y, textLayers.layers, marksHook.marks]);
+
+  /** 换图：适配 / 缩放 / 位置回默认、打码清空；文字图层按百分比保留（与另两处工具一致）。 */
+  const resetForImage = (next: string) => {
+    setPicture({ src: next });
+    setFit('cover');
+    setScale(SCALE_DEFAULT);
+    setPosition({ x: 50, y: 50 });
+    marksHook.clear();
+    textLayers.setEditingId(null);
+    setSelectedImage(false);
+  };
   useEffect(() => {
     if (!handoff || handoff.target !== 'textcard' || handoff.at === consumedHandoff.current) return;
     consumedHandoff.current = handoff.at;
-    setPicture({ src: handoff.image });
+    resetForImage(handoff.image);
     onHandoffDone?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handoff, onHandoffDone]);
-  /** 点赞两态由这个列表决定：空 = 未点赞，有名字 = 「甲，乙，丙 点赞了此帖」。 */
-  const likers = likerNames(likedBy);
-
   const applyFiles = async (files: File[]) => {
     const data = await readImage(files[0]);
-    if (data) setPicture({ src: data });
+    if (data) resetForImage(data);
   };
   const chooseHistoryImage = async (file: string) => {
     const data = await historyImageDataUrl(file);
     if (!data) return;
-    if (historyTarget === 'main') setPicture({ src: data });
+    if (historyTarget === 'main') resetForImage(data);
     else setAvatar(data);
   };
   const applyPerson = (person: ComicPerson) => {
     setUsername(person.name); setAvatar(person.avatar);
     upsertPerson(person);
   };
-  /** 裁剪配图：图框只有 556×372，框内拖不动，所以裁剪放大到弹窗里做；确认后把新画面存进 picture。 */
+  /** 选文字 / 选图片是互斥的图层选中态。 */
+  const selectText = (id: string | null) => {
+    textLayers.select(id);
+    if (id) setSelectedImage(false);
+  };
+  const selectImage = (value: boolean) => {
+    setSelectedImage(value);
+    if (value) textLayers.select(null);
+  };
+  const resetView = () => { setScale(SCALE_DEFAULT); setPosition({ x: 50, y: 50 }); };
+  /** 裁剪配图：与两个工具共用的裁剪弹窗；确认后把新画面存进 picture，画框不变，文字/打码留在原位。 */
   const [cropOpen, setCropOpen] = useState(false);
   const applyCrop = async (rect: CropRect) => {
     setPicture(await sharedApplyCrop(picture, rect));
     setCropOpen(false);
+    setSelectedImage(false);
   };
   const undoCropNow = () => setPicture(current => undoCrop(current));
   /** 改名要同时更新卡片上的名字与点赞名单，再用共享规则改人物库。 */
@@ -80,11 +122,17 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
     setLikedBy(names => names.map(name => name === oldName ? nextName : name));
     renameSavedPerson(oldName, nextName);
   };
+  /** 点赞两态由这个列表决定：空 = 未点赞，有名字 = 「甲，乙，丙 点赞了此帖」。 */
+  const likers = likerNames(likedBy);
 
   const openPreview = async () => {
     if (!image) return;
     setPreview(await buildPreview(
-      () => renderTextCard({ image, avatar, username, body, likedBy: likers }, multiplier),
+      () => renderTextCard({
+        image, fit, scale, x: position.x, y: position.y,
+        textLayers: textLayers.layers, marks: marksHook.marks,
+        avatar, username, body, likedBy: likers
+      }, multiplier),
       'text-card.png'
     ));
   };
@@ -104,15 +152,50 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
       <button type="button" className="ghost small comic-history-trigger" onClick={() => { setHistoryTarget('main'); setHistoryOpen(true); }}>从生成历史选图片</button>
 
       <section className="comic-fields">
-        <h2>配图</h2>
+        <div className="comic-section-title"><h2>图片调整</h2></div>
+        <div className="image-crop-actions">
+          <button type="button" className="primary" disabled={!image} onClick={() => setCropOpen(true)}><Crop size={15}/> 裁剪配图</button>
+          {picture.original && <button type="button" className="ghost" onClick={undoCropNow}><RotateCcw size={14}/> 撤销裁剪</button>}
+        </div>
         <div className="comic-inline">
-          <button type="button" className="ghost small" disabled={!image} onClick={() => setCropOpen(true)}><Crop size={14}/> 裁剪配图</button>
-          {picture.original && <button type="button" className="ghost small" onClick={undoCropNow}><RotateCcw size={14}/> 撤销裁剪</button>}
+          <label>适配方式<select value={fit} onChange={e => setFit(e.target.value as 'cover' | 'contain')} disabled={!image}>
+            <option value="cover">填满裁切</option><option value="contain">完整显示</option>
+          </select></label>
+          <ScaleSlider value={scale} onChange={setScale} disabled={!image}/>
+        </div>
+        <div className="comic-inline">
+          <PositionSliders x={position.x} y={position.y}
+            onChangeX={x => setPosition(value => ({ ...value, x }))}
+            onChangeY={y => setPosition(value => ({ ...value, y }))} disabled={!image}/>
         </div>
         <p className="comic-hint">{picture.original
-          ? '已裁剪：图框只显示裁剪后的画面，按封面填满；撤销裁剪回到整张原图。'
-          : '图框固定 556×372 按封面填满，先裁剪可以决定露出哪一块，再让卡片自己铺满。'}</p>
+          ? '已裁剪：图框只显示裁剪后的画面，适配 / 缩放 / 位置作用在裁剪后的画面上；撤销裁剪回到整张原图。'
+          : '图框固定 556×372：可裁剪、自由缩放（0.2×–8×）与拖动定位；裁剪在弹窗里选范围，原图始终留住可撤销。'}</p>
       </section>
+
+      <TextLayerPanel
+        layers={textLayers.layers}
+        selectedId={textLayers.selectedId}
+        onSelect={selectText}
+        onPatch={textLayers.patch}
+        onDuplicate={textLayers.duplicate}
+        onRemove={textLayers.remove}
+        onAdd={() => textLayers.add(TEXT_CARD_IMAGE.w)}
+        addDisabled={!image}
+        emptyHint={image
+          ? '还没有文字图层，点右上角「添加文字」；文字可直接在配图上拖动 / 缩放 / 旋转。'
+          : '上传配图后可以添加图上文字（竖排、描边、旋转均可直接在画面上操作），也可以涂抹打码。'}
+        optionsHint="可直接在画面上拖动"
+      />
+
+      <BrushMarksPanel
+        marks={marksHook.marks} brush={marksHook.brush} canvasWidth={TEXT_CARD_IMAGE.w}
+        painting={marksHook.brushing} disabled={!image}
+        onBrush={marksHook.setBrush}
+        onToggle={marksHook.toggle}
+        onUndo={marksHook.undo}
+        onClear={marksHook.clear}
+      />
 
       <section className="comic-fields">
         <h2>发布者</h2>
@@ -143,6 +226,8 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
     <main className={`comic-preview-area text-card-preview${historyOpen ? ' has-history' : ''}`}>
       <div className="comic-preview-toolbar">
         <span>实时预览</span>
+        <ScaleStepper value={scale} disabled={!image} onChange={setScale} onReset={resetView}/>
+        <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!image}/>
         <label>导出尺寸<select value={multiplier} onChange={e => setMultiplier(Number(e.target.value) as 1 | 2 | 4)}><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select></label>
         <button type="button" className="ghost small" onClick={() => setHistoryOpen(value => !value)} aria-label={historyOpen ? '收起生成历史' : '展开生成历史'} title={historyOpen ? '收起生成历史' : '展开生成历史'}>{historyOpen ? <PanelRightClose size={15}/> : <PanelRightOpen size={15}/>} 历史</button>
       </div>
@@ -151,11 +236,35 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
         <div className="text-card-head"><span>Text.</span><span className="text-card-close" aria-hidden="true"><X size={18} strokeWidth={2.4}/></span></div>
         <div className="text-card-main">
           <div className={`text-card-image${!image ? ' is-empty' : ''}${drop.target === 'preview' ? ' is-drag-over' : ''}`}
-            onClick={() => fileRef.current?.click()}
             onDragOver={event => drop.over(event, 'preview')}
             onDragLeave={event => drop.leave(event, 'preview')}
             onDrop={event => drop.drop(event, 'preview', files => void applyFiles(files))}>
-            {image ? <img src={image} alt="卡片配图"/> : <button type="button"><ImagePlus size={20}/><span>选择图片，或拖入图片</span></button>}
+            {image
+              ? <CanvasStage className="comic-scene"
+                  scene={scene}
+                  view={stageView.view}
+                  onViewChange={stageView.setView}
+                  selectedId={textLayers.selectedId}
+                  selectedImage={selectedImage}
+                  painting={marksHook.brushing}
+                  brushWidth={brushWidthOf(TEXT_CARD_IMAGE.w, marksHook.brush)}
+                  onStroke={marksHook.add}
+                  onSelectText={selectText}
+                  onSelectImage={selectImage}
+                  onMoveText={(id, x, y) => textLayers.patch(id, { x, y })}
+                  onResizeText={(id, fontSize) => textLayers.patch(id, { fontSize })}
+                  onRotateText={(id, rotate) => textLayers.patch(id, { rotate })}
+                  onScaleImage={next => setScale(next)}
+                  onMoveImage={(p: ImagePanPatch) => setPosition(value => ({
+                    ...value,
+                    ...(p.x !== undefined ? { x: p.x } : {}),
+                    ...(p.y !== undefined ? { y: p.y } : {})
+                  }))}
+                  editingId={textLayers.editingId}
+                  onEditText={id => { selectText(id); textLayers.setEditingId(id); }}
+                  onTextChange={(id, text) => textLayers.patch(id, { text })}
+                  onEndEdit={() => textLayers.setEditingId(null)}/>
+              : <button type="button" onClick={() => fileRef.current?.click()}><ImagePlus size={20}/><span>选择图片，或拖入图片</span></button>}
           </div>
           <div className="text-card-side">
             <div className="text-card-author">
@@ -211,7 +320,7 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
       src={picture.original ?? picture.src} crop={picture.crop ?? null}
       onCancel={() => setCropOpen(false)} onApply={rect => void applyCrop(rect)}/>
 
-    <ContextMenu open={Boolean(thumbMenu.menu)} x={thumbMenu.menu?.x || 0} y={thumbMenu.menu?.y || 0}
+    <ContextMenu open={Boolean(thumbMenu.menu)} x={thumbMenu.menu?.x ?? 0} y={thumbMenu.menu?.y ?? 0}
       items={[{ key: 'folder', label: '打开所在文件夹' }]}
       onPick={thumbMenu.pick} onClose={thumbMenu.close} />
   </div>;

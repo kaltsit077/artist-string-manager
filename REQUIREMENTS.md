@@ -14,7 +14,7 @@
 - 词库：分组、侧栏目录（用户可编辑）、词条（含权重语法）、组合词、词典（Danbooru）导入与联想、目标分组单控件。
 - 提示词：分段编辑、分段预设、词条清单（去重 / 加权 / 定位）、右键翻译（只读）、画师串抽卡。
 - 生图：NovelAI 文生图 / 图生图、采样参数、历史与版本线、回收站、加载参数。
-- 产出：漫画卡（图片区 + 评论区 + 点赞 + 打码 + 导出）、文字卡片、图片工具（裁剪 + 文字图层）。图片编辑的**长期形态是「在画面上直接操作」的编辑器**，见 REQ-008；本轮先做双击文字原位编辑 + 复制图层，后续按该需求继续收敛，不再做只在侧栏改数值的阉割版。
+- 产出：漫画卡（图片区 + 评论区 + 点赞 + 打码 + 导出）、文字卡片、图片工具（裁剪 + 自由缩放 + 文字图层 + 打码）。三个工具共用同一套图片编辑，见 REQ-014；图片编辑的**长期形态是「在画面上直接操作」的编辑器**，见 REQ-008，后续按该需求继续收敛，不再做只在侧栏改数值的阉割版。
 - 画布：自由画布的模块窗口（可移动 / 缩放 / 记忆布局）、词库小窗（置顶独立窗口）。
 - AI 创作助手：阶段 1（模型与对话基础设施，`data/ai/` 独立存放）。
 
@@ -68,8 +68,9 @@ And：必须保持的约束
 | REQ-005 | 图片区预览与导出共用一条渲染链路，渐隐等装饰由 canvas 绘制 | implemented | `components/comic/scene.ts`、`paint.ts#paintScene`、`render.ts#FRAME_FADE_H` |
 | REQ-006 | 提示词翻译只读，不回写正文 | implemented | `ui/TranslateCard.tsx`、`lib/translate.ts` |
 | REQ-007 | 画布窗口按模块设最小尺寸，窄窗收缩次要信息，画布不自己滚动 | implemented | `CANVAS_MODULE_MIN`、`.cw-*` 的 `overflow: clip`、`PromptSegments#scrollBodyTo` |
-| REQ-008 | 图片编辑走向「在画面上直接操作」：文字双击原位编辑、可复制图层，逐步趋近 Compositor / PhotoCraft 的自由度 | in_progress | `components/comic/CanvasStage.tsx`、`paint.ts#hiddenTextId`、`TextLayers.tsx#onDuplicate`；方向详见 `docs/ARCHITECTURE.md`「图片编辑的长期方向」 |
+| REQ-008 | 图片编辑走向「在画面上直接操作」：文字双击原位编辑、可复制图层、自由变换，逐步趋近 Compositor / PhotoCraft 的自由度 | in_progress | `components/comic/CanvasStage.tsx`、`paint.ts#hiddenTextId`、`TextLayers.tsx#onDuplicate`、`scene.ts#textFrames/hitTest`；方向详见 `docs/ARCHITECTURE.md`「图片编辑的长期方向」 |
 | REQ-009 | 降低大图场景的内存抖动与主线程卡顿：参考图/base64 不重复过 IPC，画面绘制按帧合并，草稿画布复用 | implemented | `components/gen/GenView.tsx#doQuote`、`electron/main.ts`（流帧节流）、`components/comic/CanvasStage.tsx`、`mosaic.ts#paintStrokes`、`useComicShared.ts#saveComicPeople` |
+| REQ-014 | 图片创作三工具（漫画动态卡片 / 图片工具 / 文字卡片）统一为同一套图片编辑：裁剪、文字、打码、自由缩放（画面倍率 + 画布视图 + 图层手柄） | implemented | `lib/image-edit.ts`、`components/comic/scene.ts`、`paint.ts#paintScene`、`CanvasStage.tsx`、`TextLayers.tsx#useTextLayers`、`PictureControls.tsx`、`StageView.tsx`、`usePictureEditor.ts`、`render.ts#textCardScene` |
 
 ### REQ-008 图片编辑的长期方向：在画面上直接操作
 
@@ -98,7 +99,43 @@ And：原图层不受影响；复制结果进同一条渲染链路，导出一�
 - **编辑仍归 React**：文字数据、`editingId`、复制/写回回调由宿主持有，`CanvasStage` 只负责命中、定位与把编辑结果交回，不在 canvas 里造输入框逻辑。
 - **不引入现成开源 PS 作为组件**：已核实 Compositor（Swift / macOS 原生 / MIT）、ArtCraft-PhotoCraft（Rust 原生 + WASM / early alpha / MIT-Apache）都是**独立完整应用**，语言栈不同、不是可 import 的编辑模块； 本应用是 Electron + React，硬嵌等于推翻 `paintScene` 一条链路。它们只作为**工作流目标**参考，不嵌入、不照搬其代码。
 - **反阉割**：新增编辑能力优先做「在画面上直接操作」；若只能先在侧栏改数值才能看到效果，视为阉割实现，需先与用户确认，不得默认交付。
-- **分阶段推进**：本轮做「双击文字原位编辑 + 复制图层」；多图层选中、编组、自由变换手柄、滤镜等更接近完整 PS 的能力，按用户后续确认逐步加入，不一次堆齐、不擅自扩张范围。
+- **分阶段推进**：已落地「双击文字原位编辑 + 复制图层 + 自由变换（四角缩放 / 旋转，见 REQ-014）」；多图层选中、编组、滤镜等更接近完整 PS 的能力，按用户后续确认逐步加入，不一次堆齐、不擅自扩张范围。
+
+### REQ-014 图片创作三工具统一：同一套图片编辑 + 自由缩放
+
+- **状态**：`implemented`（静态检查通过；待用户目检）。
+- **来源与批准**：用户 2026-12-15 指出图片创作、文字编辑、图片缩放在三个工具里各做各的，要求重做并补上「自由缩放」，且要合规的架构体系。经确认：「自由缩放」包含①画面任意倍率缩放、②画布视图缩放、③图层手柄自由变换；统一范围为漫画动态卡片、图片工具、文字卡片三处一起统一。
+- **背景**：原来三处三套——卡片内联 1~2.5× 档位（重置回 1.2×）、图片工具只在「文字」页签可调、文字卡片完全没有缩放 / 文字层 / 打码；裁剪并存两种模型（卡片弹窗烘焙成新图；图片工具内嵌裁剪舞台、确认后强制切页签）；文字上限不同（120/10 与 600/16），图片工具裁剪模式还用 DOM 覆盖层（`TextLayerOverlay`）另画一套。
+
+**验收标准（可观察）**
+
+```text
+Given：三个工具（漫画动态卡片 / 图片工具 / 文字卡片）里都有图片
+When：调侧栏「缩放」滑杆（0.2×–8×）、工具条 − / +，或在画布上滚动滚轮
+Then：画面倍率连续变化（不再锁 1~2.5 / 0.1 档），预览与导出用同一倍率
+And：选中图片后拖画框四角把手同样连续缩放；拖图片移动位置（只点一下不会碰歪图）
+
+Given：三处工具的预览画布
+When：Ctrl/⌘ + 滚轮、点工具条「− / 百分比 / + / 适应」，或按住中键拖动
+Then：只改画布视图的查看比例与平移，不改画面倍率；导出尺寸与内容不变
+
+Given：画面上有文字图层并选中它
+When：拖四角把手 / 拖上方圆点 / 拖文字本身 / 双击文字
+Then：分别是等比缩放字号（被拖把手的对角固定）、绕锚点旋转、移动位置、原位编辑
+And：三处工具行为一致，文字上限一致（字号 8~600、描边 0~16），新增文字出厂设置一致
+
+Given：在任一工具里裁剪
+When：在弹窗里确认裁剪
+Then：画布 / 图框变为框内画面，原图留住，「撤销裁剪」可回整张
+And：图片工具里已有的文字 / 打码按新画幅重映射位置并等比缩放字号、描边与笔宽
+```
+
+**边界与约束（改之前必须保持）**
+
+- **缩放分三件事**：画面缩放写 `Scene.scale`（进数据、进导出）；画布视图缩放只活在 `StageView`（不进 `Scene`、不进导出）；图层旋转写 `SceneText.rotate`。边界常量与变换纯函数只在 `lib/image-edit.ts` 与 `scene.ts`。
+- **一条渲染 / 交互链路**：三处文字、图片、打码、缩放的预览与导出都走 `paintScene` + `CanvasStage` + `useTextLayers` + `usePictureEditor`。旧的 `TextLayerOverlay` / `textLayerStyle` / `layerInCrop` / `pointInCrop` / `textBoxes` / 内嵌裁剪页签已删除，不得再写回第二套。
+- **数据契约**：`SceneText` 仅新增可选字段 `rotate`（缺省 0）；全部仍是内存态，产物仍是本地下载 PNG，不新增 IPC、不写 `data/`。
+- **模块边界**：`scene.ts` 保持纯函数（不碰 DOM / React），`verify:segments` 仍会转译并断言 `pictureRects` / `cardScene`。详版见 `docs/ARCHITECTURE.md`「图片创作三工具统一（同一套图片编辑 + 自由缩放）」。
 
 ### REQ-009 内存与交互流畅度
 
@@ -261,3 +298,5 @@ And：未点应用前，正文始终不变
 
 变更必须说明：改了什么与为什么、对已有验收标准的影响、对架构 / 接口 / 数据 / 测试的影响、是否需要 ADR、由谁批准。
 不得通过改实现或改措辞悄悄改变已确认的需求。
+
+- 2026-12-15 新增 **REQ-014**（图片创作三工具统一 + 自由缩放），用户提出并确认范围（画面倍率 / 画布视图 / 图层手柄三种缩放都要；漫画卡片、图片工具、文字卡片三处一起统一）。对已有验收标准：REQ-008 的「自由变换」从后续计划提前落地，其余不变；REQ-005 单渲染链路不变（`textCardScene` 也并入同一条 `paintScene`）。架构 / 接口 / 数据：无新 IPC、无新持久化字段，仅 `SceneText` 增加可选 `rotate`；无新依赖、无需新 ADR（沿用 ADR-0005）。批准人：用户。

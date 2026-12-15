@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Brush, Eraser, Undo2 } from 'lucide-react';
 import type { SceneMark } from './scene';
 
@@ -11,10 +12,24 @@ export const BRUSH_PERCENT_MIN = 1;
 export const BRUSH_PERCENT_MAX = 24;
 export const BRUSH_DEFAULT_PERCENT = 6;
 
-/** 笔刷粗细按画布宽度的百分比存：卡片的 568 与图片工具的原图像素画布共用同一档手感。 */
+/** 笔刷粗细按画布宽度的百分比存：三处工具的 568 / 556 / 原图像素画布共用同一档手感。 */
 export function brushWidthOf(canvasWidth: number, percent: number): number {
   const value = Number.isFinite(percent) ? percent : BRUSH_DEFAULT_PERCENT;
   return Math.max(2, canvasWidth * Math.max(BRUSH_PERCENT_MIN, Math.min(BRUSH_PERCENT_MAX, value)) / 100);
+}
+
+/** 涂抹打码状态与动作的唯一实现：三处图片工具共用，笔迹全部落在 Scene.marks 里。 */
+export function useBrushMarks() {
+  const [marks, setMarks] = useState<SceneMark[]>([]);
+  const [brush, setBrush] = useState(BRUSH_DEFAULT_PERCENT);
+  const [brushing, setBrushing] = useState(false);
+  return {
+    marks, setMarks, brush, setBrush, brushing, setBrushing,
+    add: (mark: SceneMark) => setMarks(old => [...old, mark]),
+    undo: () => setMarks(old => old.slice(0, -1)),
+    clear: () => setMarks([]),
+    toggle: () => setBrushing(value => !value)
+  };
 }
 
 export function BrushMarksPanel(props: {

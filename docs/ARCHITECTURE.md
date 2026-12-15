@@ -246,28 +246,30 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 
 提示词分段落盘是 800ms 防抖写 `data/generate/settings.json`，写前比对上次快照，内容没变就不写，避免「读回来立刻写回去」把磁盘当草稿纸。
 
-## 图片工具（裁剪 + 文字，一份文档）
+## 图片创作三工具统一（同一套图片编辑 + 自由缩放）
 
-「图片创作」第三个位置是 `图片工具`（`components/comic/ImageWorkbench.tsx`），它把原来的「图片文字编辑」和新增的裁剪合并成同一份文档：**原图 + 裁剪窗口 + 文字图层**。
+「图片创作」里的三个工具——漫画动态卡片（`ComicCardView.tsx`）、图片工具（`ImageWorkbench.tsx`）、文字卡片（`TextCardView.tsx`）——共用同一套图片编辑能力：**画面变换（适配 / 自由缩放 / 位置）、裁剪（弹窗烘焙成新画面 + 撤销）、文字图层（拖动 / 缩放 / 旋转 / 原位编辑 / 复制）、涂抹打码、画布视图缩放**。以前三处各写一套（卡片内联 1~2.5× 档位、图片工具只在「文字」页签可调、文字卡片没有缩放 / 文字层 / 打码，裁剪也有「内嵌窗口」与「弹窗烘焙」两种模型），现在收成一份：
 
-- **裁剪不是换图，是取景**：`CropRect` 用原图像素记录窗口，原图始终留着；`render.ts#renderImageDoc` 导出时只把画布原点平移 `-crop.x/-crop.y`，再把文字图层画在原图坐标系上。所以裁剪可以随时重来，不需要「撤销上一步」的历史栈，也不会出现「裁完再裁像素被吃掉」。
-- **文字图层坐标的基准只有原图百分比**：预览用 `lib/image-edit.ts#layerInCrop` 换成窗口内百分比，拖动时用 `pointInCrop` 换回原图百分比。先加字再裁剪、先裁剪再加字，文字都粘在画面内容上。
-- **几何只有一份**：`src/lib/image-edit.ts` 负责矩形的收口（`clampCrop` / `resizeCrop` / `fitRatio` / `moveCrop`）与坐标换算，组件只把指针位移除以显示缩放传进来；没有第二套裁剪算式。
-- **渲染只有一份**：文字模式的画面由 `CanvasStage` + `paintScene` 画（见下节「图片区渲染」），导出 `renderImageDoc` 走同一套；裁剪模式下文字退成只读参考层（`TextLayerOverlay` + `render.ts#textLayerStyle`），只用来对照位置，不参与拖动。
-- **图层编辑只有一份**：`components/comic/TextLayers.tsx` 的 `TextLayerPanel`（面板字段）同时给图片工具和漫画卡片用；画布内拖动统一由 `CanvasStage` 的 `onMoveText` 处理，两边唯一的差别是「百分比相对谁」（卡片的画布 = 设计坐标、图片工具的画布 = 取景窗口原图像素）——由宿主换算，组件本身不认坐标系。
-- **裁好的图可以交给卡片**：图片工具的「用作漫画主图 / 用作文字卡片配图」只传裁剪后的画面，不把文字烘焙成像素；投递类型是 `useComicShared.ts#ImageHandoff`（`at` 去重、消费方取用后回调清空），卡片里仍可用同一套编辑器继续加字。
-- 不把漫画卡片的「图片调整（适配/缩放/位置）」搬过来：那是卡片版式里的取景参数，属于卡片文档，不是图片本身的裁剪。两者共用的只有底层绘制函数。
+- **缩放分三件事、互不混用**：
+  - `Scene.scale` = **画面缩放**（写进数据、进导出）。边界唯一在 `lib/image-edit.ts`（`SCALE_MIN 0.2` / `SCALE_MAX 8` / `SCALE_STEP 0.1` / `clampScale` / `nudgeScale` / `formatScale`；位置 `clampPosition` 0~100），`scene.ts#pictureRects` 不再把小于 1 的倍率钳回 1。入口：侧栏 `PictureControls.tsx#ScaleSlider`、工具条 `ScaleStepper`、画布滚轮、选中图片后拖画框四角把手（`CanvasStage` 的 `scale-image`）。
+  - `StageView { zoom, panX, panY }` = **画布视图缩放**，只作用在预览 canvas 的显示变换上，不进 `Scene`、不影响导出。入口：`StageView.tsx#StageZoomControls`（− / 百分比 / + / 适应）、Ctrl/⌘ + 滚轮（围绕指针锚定）、中键拖动平移。
+  - `SceneText.rotate` = **图层自由变换**。文字选中后拖四角把手等比改字号（`resize-text`，固定点是「被拖把手的对角」，锚点随之绕对角移动 `A' = A + (1 - s)(O - A)`）、拖上方圆点绕锚点旋转（`rotate-text`，角度归一到 (-180, 180]）。文字旋转与命中都在 `frame.anchor + frame.rotate` 的局部坐标系里算（`textLocalToWorld` / `toTextLocal`），「先逆旋转再判断矩形」，不写第二套几何。
+- **裁剪只有一种模型**：三处都走 `ImageCropDialog`（弹窗 + `CropStage`），确认后由 `usePictureEditor.ts#applyCrop` 把取景烘焙成新画面存进 `src`，原图留在 `original`、矩形留在 `crop`（`ComicPicture`）；`undoCrop` / `usePictureEditor#undoImageCrop` 回到整张原图。图片工具不再内嵌裁剪舞台、也没有「裁剪 / 文字」页签。图片工具的画布 = 当前画面像素，文字 / 打码按画幅百分比落位；裁剪与撤销裁剪时用 `lib/image-edit.ts#remapPercent` 把位置搬到新画幅，并按宽度比缩放 `fontSize / outlineWidth / mark.width`（两个卡片的画框尺寸固定，文字自然留在原位，不需要搬）。
+- **文字图层只有一份实现**：`TextLayers.tsx#useTextLayers`（状态与动作：select / patch / add / duplicate / remove / 原位编辑）+ `TextLayerPanel`（面板，统一上限：字号 8~600、描边 0~16，含旋转滑杆）；出厂设置只有 `scene.ts#newTextLayer`（默认字号 = 画布宽 × 6%，竖排），复制只有 `duplicateTextLayer`，命中只有 `hitTest(frames, point)`。
+- **交互只有一份**：`CanvasStage.tsx` 一块 canvas 负责命中、拖动、缩放、旋转、原位编辑框定位与画布视图变换，所有命中几何都来自 `paintScene` 的返回（绘制即布局，`{ frames, rects }`）。选中文字与选中图片互斥；只是点一下图片（位移 < 2 屏幕像素）不算拖动，不会把图画碰歪。
+- **导出只有一份**：`render.ts#cardScene` / `textCardScene` / `renderImageDoc` 三个入口都调同一个 `paintScene`；文字卡片配图新增 `textCardScene(data)`，预览 `CanvasStage` 与导出 `renderTextCard` 共用（原来手画 cover）。图片工具的「用作漫画主图 / 用作文字卡片配图」只传画面（含裁剪与缩放），图层不烘焙成像素，进卡片后仍可继续编辑；投递类型是 `useComicShared.ts#ImageHandoff`（`at` 去重、消费后回调清空）。
+- **为什么不是新机制**：没有新增页面、数据结构或渲染入口——`SceneText` 只补了一个可选字段 `rotate`（旧数据缺省 0），`StageView` 只活在预览组件里，`lib/image-edit.ts` 仍是所有变换边界的唯一来源；三处复用的是 hooks / 控件 / 纯函数，版式仍由各宿主按自己的栏宽摆放（复用逻辑，不复用版式）。
 - 数据契约不变：全部是内存态，产物仍是本地下载的 PNG，不新增 IPC、不写 `data/`。
 
 ## 图片编辑的长期方向（在画面上直接操作）
 
 用户在 2026-12-15 明确把「像 Compositor / PhotoCraft 那样直接对着画面编辑」定为优化方向（REQUIREMENTS.md#REQ-008），以后继续优化图片编辑时按这个收敛，避免再做出只在侧栏改数值的阉割版。
 
-- **目标形态**：双击画面上的文字就地编辑（输入框叠在文字原位置，字形随图层），选中文字可复制图层；更远的多图层选中 / 编组 / 自由变换 / 滤镜按确认逐步加。
+- **目标形态**：双击画面上的文字就地编辑（输入框叠在文字原位置，字形随图层），选中文字可复制图层、拖四角自由缩放、绕锚点旋转；选中图片可拖画框四角自由缩放、拖图移动；画布视图可缩放平移。**已落地**（见上节「图片创作三工具统一」）。更远的多图层选中 / 编组 / 滤镜按确认逐步加。
 - **渲染边界不变**：预览与导出仍只走 `paint.ts#paintScene` 这一条入口。原位编辑框是覆盖在 canvas 上的临时 DOM：编辑期给 `paintScene` 传 `hiddenTextId` 隐藏该段 canvas 字形（气泡、选中框照常），导出不传、成品图完整。不在 canvas 里造第二套文本排版或坐标换算。
-- **状态归属**：`editingId` 与文字数据在宿主（`ComicCardView` / `ImageWorkbench`），`CanvasStage` 只做命中、定位与把编辑结果交回；复制图层走各宿主的 `duplicateText`，新 id、不改原图层。
+- **状态归属**：`editingId` 与文字数据在宿主的 `useTextLayers`（`TextLayers.tsx`），`CanvasStage` 只做命中、定位与把编辑结果交回；复制图层走 `useTextLayers#duplicate`，新 id、不改原图层。画布视图 `StageView` 由宿主持有（`useStageView`），只影响预览。
 - **为什么不引开源 PS**：Compositor / PhotoCraft 是独立应用（Swift 原生 macOS / Rust 原生 + WASM，均开源），语言栈与 Electron + React 不同、不是可 import 的模块；硬嵌会推翻上面那条唯一渲染链路。只参考其工作流，不嵌入、不照搬代码。
-- **一处实现、两处可用**：编辑与复制能力落在共享的 `CanvasStage` 与 `TextLayers.tsx#TextLayerPanel`（加 `onDuplicate`），漫画卡与图片工具同时受益，不分成两套。
+- **一处实现、三处可用**：编辑与复制能力落在共享的 `CanvasStage`、`TextLayers.tsx#useTextLayers / TextLayerPanel`、`StageView.tsx`、`PictureControls.tsx`，漫画卡、图片工具、文字卡片同时受益，不分成两套。
 
 ## 图片区渲染：Scene（纯几何）+ paintScene（唯一绘制入口）
 
@@ -275,16 +277,16 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 
 | 层 | 文件 | 职责 | 明确不做 |
 | --- | --- | --- | --- |
-| 数据 | `components/comic/scene.ts` | `Scene = { width, height, pictures, texts, fit, scale, x, y, gap }`；`pictureRects` / `measureTextRect` / `textBoxes` / `hitTest` 全是纯函数 | 不碰 DOM、React、指针、图片解码 |
-| 绘制 | `components/comic/paint.ts` | `paintScene(ctx, scene, images, options)`：底色 → 图 → 底部渐隐（`fadeBottom`）→ 字（或打码）→ 选中框，返回 `{ boxes }` | 不读 React state、不认识卡片字段 |
-| 交互 | `components/comic/CanvasStage.tsx` | 按 `dpr` 设 canvas 像素、调 `paintScene`、用返回的 `boxes` 做命中与拖动 | 不自己算排版、不写第二套坐标换算 |
+| 数据 | `components/comic/scene.ts` | `Scene = { width, height, pictures, texts, marks, fit, scale, x, y, gap }`；`pictureRects` / `measureTextRect` / `textFrames` / `hitTest(frames, point)` / `panPicture` / `normalizeDegrees` / `textHandles` / `imageHandles` 全是纯函数 | 不碰 DOM、React、指针、图片解码 |
+| 绘制 | `components/comic/paint.ts` | `paintScene(ctx, scene, images, options)`：底色 → 图 → 底部渐隐（`fadeBottom`）→ 字（含旋转与气泡）或打码 → 选中框 / 把手，返回 `{ frames, rects }` | 不读 React state、不认识卡片字段 |
+| 交互 | `components/comic/CanvasStage.tsx` | 按 `dpr` 设 canvas 像素、调 `paintScene`、用返回的 `frames / rects` 做命中、拖动、四角缩放、旋转与画布视图变换 | 不自己算排版、不写第二套坐标换算 |
 
-- **预览与导出共用同一套绘制函数**：预览 `CanvasStage` 1:1 调 `paintScene`；导出 `render.ts#renderComicCard` 建同一个 `cardScene(data)`，按 `multiplier` 倍数画进 frameCanvas 再贴回；`renderImageDoc` 用它画取景画面 + 文字图层。像素差只来自倍数，不来自两套代码。
-- **坐标只有一套**：Scene 用「画布坐标」（漫画卡 = `568 × comicFrameHeight(frameH)`；图片工具 = 取景窗口的原图像素）。文字位置存百分比（相对画布），换画布尺寸、换 dpr 都不漂。
+- **预览与导出共用同一套绘制函数**：预览 `CanvasStage` 1:1 调 `paintScene`；导出 `render.ts#renderComicCard` 建同一个 `cardScene(data)`，按 `multiplier` 倍数画进 frameCanvas 再贴回；`renderTextCard` 用 `textCardScene(data)` 画配图，`renderImageDoc` 画图片工具的画面 + 文字图层 + 打码。像素差只来自倍数，不来自两套代码。
+- **坐标只有一套**：Scene 用「画布坐标」（漫画卡 = `568 × comicFrameHeight(frameH)`；文字卡片配图 = `556 × 372`；图片工具 = 当前画面（裁过就是新图）的原图像素）。文字位置存百分比（相对画布），换画布尺寸、换 dpr 都不漂。
 - **绘制即布局**：`paintScene` 顺带返回每个文字框，交互层直接拿它做命中检测与选中框；排版只在 `scene.ts` 算一次，没有再写一份「量字宽」。
 - **React 的职责不变**：卡片字段、面板、文字输入、双击编辑、上传、下载仍在 React 里；canvas 只是这块图片区的显示层。
 - **底部渐隐属于绘制，不属于 CSS**：漫画卡图片区底部往上渐隐到白（120 设计像素，`render.ts#FRAME_FADE_H`）由 `paintScene` 的 `fadeBottom` 画在「图之后、字与涂抹之前」，预览 `CanvasStage` 与导出 `renderComicCard` 传同一个值。之前它是 `.comic-image-wrap::before`，只在 DOM 上成立，导出图因此没有这层过渡；不要再往图片区加「导出看不见」的 CSS 装饰。
-- **为什么现在不用 Konva**：当前交互只有「单层文字拖动 + 图片位移」，`hitTest` 十行左右且与绘制同源，比引入一层事务状态更小。真需要多图层选中、分组、变换手柄时再评估——`CanvasStage` 是唯一要改的边界。
+- **为什么现在不用 Konva**：交互已有「文字拖动 + 四角缩放 + 旋转 + 图片拖动 + 画框四角缩放 + 画布视图缩放」，但命中与变换仍是 `scene.ts` 里一组纯函数（`textFrames / hitTest / panPicture / normalizeDegrees`）加 `CanvasStage` 一个指针状态机，与绘制同源，比引入一层事务状态更小。真需要多图层选中、分组、滤镜时再评估——`CanvasStage` 是唯一要改的边界。
 
 ## 马赛克是可复用的图像效果（`mosaic.ts`）
 
@@ -310,11 +312,11 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 
 漫画动态卡片与文字卡片也要裁剪，但卡片的画布是**固定版式的窗口**（568×框高 / 556×372），在窗口里塞一个裁剪框会和「缩放 + 水平/垂直位置」抢同一块指针，所以裁剪单独开在弹窗里做。
 
-- **裁剪交互只有一份**：`components/comic/CropStage.tsx`。容器 + 一张 `object-fit: contain` 的图 + 裁剪框（压暗、三分线、八个把手），拖动的位移除以实测显示缩放后交给 `lib/image-edit.ts` 的纯函数；它不持有裁剪状态，也不认识调用方。图片工具的裁剪模式与两个卡片的弹窗都用它。
-- **卡片图片是「画面 + 出身」**：`render.ts#ComicPicture = { src, original?, crop? }`。`src` 就是画到卡片上的那张画面；裁剪确认时用 `renderImageDoc` 按原图裁出一张新画面存进 `src`，原图留在 `original`、矩形留在 `crop`——所以「撤销裁剪」能回整张，再打开弹窗还停在原来的框上继续改。
-- **为什么不把 `crop` 直接喂给卡片渲染**：卡片的 `src` 是「已经裁好的那一张画面」，`crop` 只记出身。Scene 里的 `crop` 语义是「画布就是取景窗口」（只有图片工具该传：src 是原图、画布 = 窗口像素、平移 `-crop.x/-crop.y` 后 1:1 映射）。卡片若也带 `crop`，画面会被整体推偏，而且 适配 / 缩放 / 位移 / 多图拼接 全被跳过。这条分界写在 `render.ts#cardScene`（只传 `src`），并由 `verify:segments` 的「卡片画面已裁好」断言守住。
-- **入口位置**：漫画卡片在「图片调整」标题右侧（单图）与缩略图列表每一行（多图按张裁，拼接顺序与位移不受影响）；文字卡片在「配图」区块。`ImageCropDialog` 只有一份，两个卡片共用。
-- 裁剪不替代图片调整：`适配方式 / 缩放 / 水平位置 / 垂直位置 / 框高` 仍作用在裁剪后的画面上，「填满裁切」会把它放大填满图框（提示里已写明，想要完整画面切到「完整显示」）。
+- **裁剪交互只有一份**：`components/comic/CropStage.tsx`。容器 + 一张 `object-fit: contain` 的图 + 裁剪框（压暗、三分线、八个把手），拖动的位移除以实测显示缩放后交给 `lib/image-edit.ts` 的纯函数；它不持有裁剪状态，也不认识调用方。三处工具（漫画卡片、文字卡片、图片工具）的裁剪都只通过 `ImageCropDialog` 使用它，不再有内嵌裁剪模式。
+- **卡片图片是「画面 + 出身」**：`render.ts#ComicPicture = { src, original?, crop? }`。`src` 就是画到卡片上的那张画面；裁剪确认时用 `renderImageDoc` 按原图裁出一张新画面存进 `src`，原图留在 `original`、矩形留在 `crop`——所以「撤销裁剪」能回整张，再打开弹窗还停在原来的框上继续改。图片工具同样把 `ComicPicture` 交给 `usePictureEditor`，裁剪 / 撤销裁剪走同一对纯函数 `applyCrop` / `undoCrop`（文字与打码在画幅变化时另外重映射）。
+- **为什么不把 `crop` 直接喂给卡片渲染**：卡片的 `src` 是「已经裁好的那一张画面」，`crop` 只记出身。Scene 里的 `crop` 语义是「画布就是取景窗口」（只有 `renderImageDoc(base, rect, …)` 烘焙裁剪时该传：src 是原图、画布 = 窗口像素、平移 `-crop.x/-crop.y` 后 1:1 映射）。卡片若也带 `crop`，画面会被整体推偏，而且 适配 / 缩放 / 位移 / 多图拼接 全被跳过。这条分界写在 `render.ts#cardScene`（只传 `src`），并由 `verify:segments` 的「卡片画面已裁好」断言守住。
+- **入口位置**：漫画卡片在「图片调整」标题右侧（单图）与缩略图列表每一行（多图按张裁，拼接顺序与位移不受影响）；文字卡片与图片工具都在「图片调整」区块的「裁剪配图 / 裁剪画面」按钮（可随「撤销裁剪」）。`ImageCropDialog` 只有一份，三处共用。
+- 裁剪不替代图片调整：`适配方式 / 缩放 / 水平与垂直位置 / 框高` 仍作用在裁剪后的画面上，「填满裁切」会把它放大填满图框（提示里已写明，想要完整画面切到「完整显示」）。
 
 ## 提示词联想的来源
 

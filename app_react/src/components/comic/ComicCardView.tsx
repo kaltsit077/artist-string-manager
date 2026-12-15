@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Crop, Download, ImagePlus, PanelRightClose, PanelRightOpen, Pencil, RotateCcw, Trash2, ZoomIn, ZoomOut } from 'lucide-react';
-import { CARD_WIDTH, FRAME_FADE_H, FRAME_H_MAX, FRAME_H_MIN, cardScene, comicAvatarSize, comicFrameHeight, comicGap, likerNames, loadImage, renderComicCard, renderImageDoc, type ComicCardData, type ComicPicture, type ComicTextLayer } from './render';
+import { ArrowDown, ArrowUp, Crop, Download, ImagePlus, PanelRightClose, PanelRightOpen, Pencil, RotateCcw, Trash2 } from 'lucide-react';
+import { CARD_WIDTH, FRAME_FADE_H, FRAME_H_MAX, FRAME_H_MIN, cardScene, comicAvatarSize, comicFrameHeight, comicGap, likerNames, loadImage, renderComicCard, type ComicCardData, type ComicPicture } from './render';
 import { moveItem, RowDragHandle, useRowDrag } from '../ui/useRowDrag';
-import { TextLayerPanel } from './TextLayers';
+import { TextLayerPanel, useTextLayers } from './TextLayers';
 import { CommentInlineEditor } from './CommentEditor';
-import { BRUSH_DEFAULT_PERCENT, BrushMarksPanel, brushWidthOf } from './MosaicBrush';
+import { BrushMarksPanel, brushWidthOf, useBrushMarks } from './MosaicBrush';
 import { CanvasStage } from './CanvasStage';
 import { ImageCropDialog } from './ImageCropDialog';
+import { PositionSliders, ScaleSlider, ScaleStepper } from './PictureControls';
+import { StageZoomControls, useStageView } from './StageView';
 import type { CropRect } from '../../lib/image-edit';
+import { SCALE_DEFAULT } from '../../lib/image-edit';
+import type { ImagePanPatch } from './scene';
 import { CensoredText } from './CensoredText';
 import { LikeGlyph } from './LikeGlyph';
 import { LikerField, PersonField, type ComicPerson } from './PersonField';
@@ -31,9 +35,9 @@ type InlineEdit =
   | { field: 'commentText'; index: number; draft: string }
   | null;
 
-const initial: ComicCardData = {
+const initial: Omit<ComicCardData, 'textLayers' | 'marks'> = {
   images: [], avatar: '', username: '', title: '漫画标题', body: '在这里写下动态正文……',
-  fit: 'cover', scale: 1.2, x: 50, y: 50, textLayers: [], marks: [], avatarSize: 40,
+  fit: 'cover', scale: SCALE_DEFAULT, x: 50, y: 50, avatarSize: 40,
   frameH: 660, gap: 0,
   favoriteCount: 1287, likeCount: 368, likedBy: [],
   comments: [
@@ -70,8 +74,15 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
   onHandoffDone?: () => void;
 }) {
   const [card, setCard] = useState(initial);
-  // scene 只在卡片数据真的变了才重建：面板输入/焦点变化不再触发整块 canvas 重画。
-  const scene = useMemo(() => cardScene(card), [card]);
+  /** 文字图层 / 打码 / 视图缩放三处工具共用同一套 hook，卡片不再自己存一份。 */
+  const textLayers = useTextLayers();
+  const marksHook = useBrushMarks();
+  const stageView = useStageView();
+  const [selectedImage, setSelectedImage] = useState(false);
+  // scene 只在卡片数据、文字或笔迹真的变了才重建：面板输入/焦点变化不再触发整块 canvas 重画。
+  const scene = useMemo(() => cardScene({
+    ...card, textLayers: textLayers.layers, marks: marksHook.marks
+  }), [card, textLayers.layers, marksHook.marks]);
   const { characters, upsertPerson, renamePerson: renameSavedPerson, removePerson } = useComicPeople();
   const { images: historyImages } = useComicHistory(active);
   const [batch, setBatch] = useState<string[]>([]);
@@ -80,13 +91,6 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
   const thumbMenu = useHistoryThumbMenu();
   const drop = useComicDrop();
   const [scale, setScale] = useState<1 | 2 | 4>(2);
-  const [selectedText, setSelectedText] = useState<string | null>(null);
-  /** 双击画面文字进入原位编辑时，指向正在编辑的图层 id；null = 不编辑。 */
-  const [editingText, setEditingText] = useState<string | null>(null);
-  /** 涂抹打码：开启后画布只用来画，笔迹存在 card.marks 里（预览与导出同一套绘制）。 */
-  const [brushing, setBrushing] = useState(false);
-  /** 笔刷粗细按画布宽度百分比存，卡片与图片工具共用同一档手感。 */
-  const [brush, setBrush] = useState(BRUSH_DEFAULT_PERCENT);
   const [preview, setPreview] = useState<ComicPreview | null>(null);
   /** 预览区就地编辑：标题 / 正文 / 发布者名 / 评论者名 / 评论文字，同一时间只开一个。 */
   const [inlineEdit, setInlineEdit] = useState<InlineEdit>(null);
@@ -109,7 +113,7 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
     });
     onHandoffDone?.();
   }, [handoff, onHandoffDone]);
-  const patch = (next: Partial<ComicCardData>) => setCard(value => ({ ...value, ...next }));
+  const patch = (next: Partial<Omit<ComicCardData, 'textLayers' | 'marks'>>) => setCard(value => ({ ...value, ...next }));
   // 多图按顺序追加：先选的那张在上面，后面选的接在下面，列表里可上下移动。
   const upload = async (files: File[]) => {
     const list = (await Promise.all(files.map(readImage))).filter((data): data is string => Boolean(data));
@@ -157,7 +161,7 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
       const im = await loadImage(picture.src);
       return im ? { w: im.naturalWidth, h: im.naturalHeight } : null;
     }));
-    const width = CARD_WIDTH * Math.max(1, card.scale);
+    const width = CARD_WIDTH * Math.max(0.01, card.scale || 1);
     const heights = sizes.map(size => (size && size.w ? width * size.h / size.w : width * 0.75));
     const total = heights.reduce((sum, value) => sum + value, 0) + Math.max(0, comicGap(card.gap)) * (card.images.length - 1);
     patch({ frameH: comicFrameHeight(Math.round(total)), y: 0 });
@@ -218,7 +222,9 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
   const openHistory = (target: typeof historyTarget) => { setHistoryTarget(target); setHistoryOpen(true); };
 
   /** 导出内容就是卡片本身：圆角外透明，不带预览页的灰底。 */
-  const buildCard = async (images = card.images) => renderComicCard({ ...card, images }, scale);
+  const buildCard = async (images = card.images) => renderComicCard({
+    ...card, images, textLayers: textLayers.layers, marks: marksHook.marks
+  }, scale);
   const openPreview = async () => {
     setPreview(await buildPreview(() => buildCard(), 'comic-card.png'));
   };
@@ -306,23 +312,19 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
     if (text) addComment(text);
   };
   const startInline = (next: NonNullable<typeof inlineEdit>) => { cancelEdit.current = false; setInlineEdit(next); };
-  const patchText = (id: string, next: Partial<ComicTextLayer>) =>
-    patch({ textLayers: card.textLayers.map(layer => layer.id === id ? { ...layer, ...next } : layer) });
-  const addText = () => {
-    const layer: ComicTextLayer = { id: crypto.randomUUID(), text: '输入文字', x: 8, y: 12, fontSize: 38, color: '#ff4038', outline: '#ffffff', outlineWidth: 3, bold: true, vertical: true };
-    patch({ textLayers: [...card.textLayers, layer] }); setSelectedText(layer.id);
-  };
-  /** 复制文字图层：新 id、整体字段照搬、略微错开落点以便看出是两份，原图层不动。 */
-  const duplicateText = (id: string) => {
-    const source = card.textLayers.find(layer => layer.id === id);
-    if (!source) return;
-    const copy: ComicTextLayer = { ...source, id: crypto.randomUUID(), x: source.x + 3, y: source.y + 3 };
-    patch({ textLayers: [...card.textLayers, copy] });
-    setSelectedText(copy.id);
-  };
+  const patchText = textLayers.patch;
+  const addText = () => textLayers.add(CARD_WIDTH);
+  const duplicateText = textLayers.duplicate;
   /** 原位编辑写回：{ text } 与侧栏 patchText 同一条路径，数据契约不变。 */
-  const editText = (id: string, text: string) => patchText(id, { text });
-  const selectedLayer = card.textLayers.find(layer => layer.id === selectedText);
+  const editText = (id: string, text: string) => textLayers.patch(id, { text });
+  const selectText = (id: string | null) => {
+    textLayers.select(id);
+    if (id) setSelectedImage(false);
+  };
+  const selectImage = (value: boolean) => {
+    setSelectedImage(value);
+    if (value) textLayers.select(null);
+  };
   /** 点赞两态由这个列表决定：空 = 未点赞，有名字 = 「甲，乙，丙 点赞了此帖」。 */
   const likers = likerNames(card.likedBy);
 
@@ -355,34 +357,27 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
       <button type="button" className="ghost small" onClick={() => openHistory({ kind: 'main' })}>从生成历史追加漫画图片</button>
 
       <TextLayerPanel
-        title="图片文字"
-        layers={card.textLayers}
-        selectedId={selectedText}
-        onSelect={setSelectedText}
+        layers={textLayers.layers}
+        selectedId={textLayers.selectedId}
+        onSelect={selectText}
         onPatch={patchText}
         onDuplicate={duplicateText}
-        onRemove={id => {
-          patch({ textLayers: card.textLayers.filter(item => item.id !== id) });
-          if (editingText === id) setEditingText(null);
-          if (selectedText === id) setSelectedText(null);
-        }}
+        onRemove={textLayers.remove}
         onAdd={addText}
-        fontSizeMax={120}
-        outlineMax={10}
-        emptyHint="添加文字后，可直接在图片预览上拖动定位。"
-        optionsHint="可在预览中拖动文字"
+        emptyHint="添加文字后，可直接在图片预览上拖动定位，拖四角缩放、拖上方圆点旋转。"
+        optionsHint="可直接在画面上拖动"
       />
 
       <BrushMarksPanel
-        marks={card.marks ?? []}
-        brush={brush}
+        marks={marksHook.marks}
+        brush={marksHook.brush}
         canvasWidth={CARD_WIDTH}
-        painting={brushing}
+        painting={marksHook.brushing}
         disabled={!card.images.length}
-        onBrush={setBrush}
-        onToggle={() => setBrushing(value => !value)}
-        onUndo={() => patch({ marks: (card.marks ?? []).slice(0, -1) })}
-        onClear={() => patch({ marks: [] })}
+        onBrush={marksHook.setBrush}
+        onToggle={marksHook.toggle}
+        onUndo={marksHook.undo}
+        onClear={marksHook.clear}
       />
 
       <section className="comic-fields">
@@ -409,7 +404,7 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
         </div>
         <div className="comic-inline">
           {card.images.length <= 1 && <label>适配方式<select value={card.fit} onChange={e => patch({ fit: e.target.value as ComicCardData['fit'] })}><option value="cover">填满裁切</option><option value="contain">完整显示</option></select></label>}
-          <label>缩放 {card.scale.toFixed(1)}×<input type="range" min="1" max="2.5" step="0.1" value={card.scale} onChange={e => patch({ scale: Number(e.target.value) })}/></label>
+          <ScaleSlider value={card.scale} onChange={next => patch({ scale: next })} disabled={!card.images.length}/>
         </div>
         <div className="comic-inline">
           <label>图片显示高度 {comicFrameHeight(card.frameH)} px<input type="range" min={FRAME_H_MIN} max={FRAME_H_MAX} step="10" value={comicFrameHeight(card.frameH)} onChange={e => patch({ frameH: Number(e.target.value) })}/></label>
@@ -422,10 +417,10 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
             ? '这张图已裁剪：填满裁切/完整显示、缩放与位置都作用在裁剪后的画面上，「撤销裁剪」回到整张原图。'
             : '图片框就是卡片上的显示窗口：长图调高框（最高 6000 px）、再用垂直位置挑要露出的那一段；「裁剪画面」可直接框出只保留的那一块。'}</p>
         {card.images.length <= 1 && <div className="comic-inline">
-          <label>水平位置<input type="range" min="0" max="100" value={card.x} onChange={e => patch({ x: Number(e.target.value) })}/></label>
-          <label>垂直位置<input type="range" min="0" max="100" value={card.y} onChange={e => patch({ y: Number(e.target.value) })}/></label>
+          <PositionSliders x={card.x} y={card.y}
+            onChangeX={x => patch({ x })} onChangeY={y => patch({ y })} disabled={!card.images.length}/>
         </div>}
-        {card.images.length > 1 && <label>垂直位置<input type="range" min="0" max="100" value={card.y} onChange={e => patch({ y: Number(e.target.value) })}/></label>}
+        {card.images.length > 1 && <label>垂直位置<input type="range" min="0" max="100" step="0.1" value={card.y} onChange={e => patch({ y: Number(e.target.value) })}/></label>}
       </section>
 
       <section className="comic-fields">
@@ -463,55 +458,55 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
       <main className={`comic-preview-area${historyOpen ? ' has-history' : ''}`}>
         <div className="comic-preview-toolbar">
           <span>实时预览</span>
-          <div className="comic-image-tools">
-            <button type="button" className="ghost small" aria-label="缩小图片" title="缩小图片" disabled={!card.images.length || card.scale <= 1} onClick={() => patch({ scale: Math.max(1, Number((card.scale - 0.1).toFixed(1))) })}><ZoomOut size={15}/></button>
-            <span>{card.scale.toFixed(1)}×</span>
-            <button type="button" className="ghost small" aria-label="放大图片" title="放大图片" disabled={!card.images.length || card.scale >= 2.5} onClick={() => patch({ scale: Math.min(2.5, Number((card.scale + 0.1).toFixed(1))) })}><ZoomIn size={15}/></button>
-            <button type="button" className="ghost small" aria-label="重置图片位置和缩放" title="重置图片位置和缩放" disabled={!card.images.length} onClick={() => patch({
-              scale: card.images.length > 1 ? 1 : 1.2, x: 50, y: 50,
+          <ScaleStepper value={card.scale} disabled={!card.images.length}
+            onChange={next => patch({ scale: next })}
+            onReset={() => patch({
+              scale: SCALE_DEFAULT, x: 50, y: 50,
               images: card.images.map(item => ({ ...item, offsetX: 50 }))
-            })}><RotateCcw size={14}/> 重置</button>
-          </div>
+            })}/>
+          <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!card.images.length}/>
           <label>导出尺寸<select value={scale} onChange={e => setScale(Number(e.target.value) as 1 | 2 | 4)}><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select></label>
           <button type="button" className="ghost small" onClick={() => setHistoryOpen(value => !value)} aria-label={historyOpen ? '收起生成历史' : '展开生成历史'} title={historyOpen ? '收起生成历史' : '展开生成历史'}>{historyOpen ? <PanelRightClose size={15}/> : <PanelRightOpen size={15}/>} 历史</button>
         </div>
 
         <article className="comic-card" style={{ ['--comic-avatar-size' as any]: `${comicAvatarSize(card.avatarSize)}px`, ['--comic-frame-h' as any]: comicFrameHeight(card.frameH) }}>
           <div className="comic-card-top">Pic.</div>
-          <div className={`comic-image-wrap${drop.target === 'preview-main' ? ' is-drag-over' : ''}${brushing ? ' is-painting' : ''}`}
+          <div className={`comic-image-wrap${drop.target === 'preview-main' ? ' is-drag-over' : ''}${marksHook.brushing ? ' is-painting' : ''}`}
             onDragOver={e => drop.over(e, 'preview-main')} onDragLeave={e => drop.leave(e, 'preview-main')}
             onDrop={e => void drop.drop(e, 'preview-main', files => upload(files))}>
             {card.images.length === 0 && <div className="comic-empty-image"><button onClick={() => input.current?.click()}><ImagePlus/><span>选择漫画图片，或拖入图片</span></button></div>}
             {/* 图片区：图片、文字、打码全部由 scene 画到这一块 canvas 上，导出调用同一个 paintScene。
-                拖动由 canvas 自己命中，文字与图片的位移都换算回设计坐标再写回数据。 */}
+                拖动、缩放、旋转由 canvas 自己命中，几何全部换算回 Scene 坐标再写回数据。 */}
             <CanvasStage className="comic-scene"
               scene={scene}
-              selectedId={selectedText}
+              view={stageView.view}
+              onViewChange={stageView.setView}
+              selectedId={textLayers.selectedId}
+              selectedImage={selectedImage}
               interactive={card.images.length > 0}
-              painting={brushing && card.images.length > 0}
-              brushWidth={brushWidthOf(CARD_WIDTH, brush)}
-              onStroke={mark => setCard(value => ({ ...value, marks: [...(value.marks ?? []), mark] }))}
-              onSelectText={setSelectedText}
+              painting={marksHook.brushing && card.images.length > 0}
+              brushWidth={brushWidthOf(CARD_WIDTH, marksHook.brush)}
+              onStroke={marksHook.add}
+              onSelectText={selectText}
+              onSelectImage={selectImage}
               onMoveText={(id, x, y) => patchText(id, { x, y })}
               onResizeText={(id, fontSize) => patchText(id, { fontSize })}
-              editingId={editingText}
-              onEditText={id => { setSelectedText(id); setEditingText(id); }}
+              onRotateText={(id, rotate) => patchText(id, { rotate })}
+              onScaleImage={card.images.length ? next => patch({ scale: next }) : undefined}
+              editingId={textLayers.editingId}
+              onEditText={id => { selectText(id); textLayers.setEditingId(id); }}
               onTextChange={editText}
-              onEndEdit={() => setEditingText(null)}
+              onEndEdit={() => textLayers.setEditingId(null)}
               fadeBottom={FRAME_FADE_H}
-              onMoveImage={(dx, dy, index) => setCard(value => {
-                // 多图拼接：拖哪张挪哪张，只走左右，不再整块平移。
-                if (value.images.length > 1) {
-                  const current = value.images[index];
-                  if (!current) return value;
-                  const widthUsed = CARD_WIDTH * Math.max(1, value.scale);
-                  const offsetX = Math.max(0, Math.min(100, (current.offsetX ?? 50) + dx / widthUsed * 100));
-                  return { ...value, images: value.images.map((item, i) => (i === index ? { ...item, offsetX } : item)) };
+              onMoveImage={(p: ImagePanPatch) => setCard(value => {
+                // 多图拼接：拖哪张挪哪张，只改该张 offsetX；单图改场景 x/y。
+                if (p.offsetIndex != null && p.offsetX != null) {
+                  return { ...value, images: value.images.map((item, i) => (i === p.offsetIndex ? { ...item, offsetX: p.offsetX } : item)) };
                 }
                 return {
                   ...value,
-                  x: Math.max(0, Math.min(100, value.x - dx / CARD_WIDTH * 220)),
-                  y: Math.max(0, Math.min(100, value.y - dy / comicFrameHeight(value.frameH) * 220))
+                  ...(p.x !== undefined ? { x: p.x } : {}),
+                  ...(p.y !== undefined ? { y: p.y } : {})
                 };
               })} />
             <div className={`comic-publisher${drop.target === 'publisher-preview' ? ' is-drag-over' : ''}`}>

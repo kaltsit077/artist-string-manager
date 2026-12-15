@@ -125,22 +125,6 @@ export function resizeCrop(
   return clampCrop({ x, y: north ? bottom - h : top, w, h }, imgW, imgH);
 }
 
-/** 文字图层（原图百分比）→ 裁剪窗口百分比。窗口外的图层会得到负值或 >100，交给 overflow 裁掉。 */
-export function layerInCrop(layer: { x: number; y: number }, crop: CropRect, imgW: number, imgH: number) {
-  return {
-    left: ((layer.x / 100) * imgW - crop.x) / crop.w * 100,
-    top: ((layer.y / 100) * imgH - crop.y) / crop.h * 100
-  };
-}
-
-/** 裁剪窗口内的相对位置（0~1）→ 原图百分比。拖动文字时用它写回，坐标基准始终是整张原图。 */
-export function pointInCrop(relX: number, relY: number, crop: CropRect, imgW: number, imgH: number) {
-  return {
-    x: clamp(((crop.x + relX * crop.w) / imgW) * 100, 0, 100),
-    y: clamp(((crop.y + relY * crop.h) / imgH) * 100, 0, 100)
-  };
-}
-
 /** 原图放进裁剪窗口的定位样式：宽高按窗口放大，左上角用负偏移把窗口外的部分推到框外。 */
 export function imageInCrop(crop: CropRect, imgW: number, imgH: number) {
   return {
@@ -148,5 +132,56 @@ export function imageInCrop(crop: CropRect, imgW: number, imgH: number) {
     height: `${(imgH / crop.h) * 100}%`,
     left: `${(-crop.x / crop.w) * 100}%`,
     top: `${(-crop.y / crop.h) * 100}%`
+  };
+}
+
+/* ---------- 画面变换（缩放 / 位置）与画布视图缩放 ---------- */
+
+/**
+ * 画面缩放：图片内容在画框里的倍率，预览与导出共用一份。
+ * 不再锁 1~2.5：允许缩到 1 以下、放大到 8，连续任意值；按钮只负责 ±0.1 的轻推。
+ */
+export const SCALE_MIN = 0.2;
+export const SCALE_MAX = 8;
+export const SCALE_STEP = 0.1;
+export const SCALE_SLIDER_STEP = 0.01;
+export const SCALE_DEFAULT = 1;
+
+export function clampScale(value: number): number {
+  const safe = Number.isFinite(value) ? value : SCALE_DEFAULT;
+  return Math.round(Math.min(SCALE_MAX, Math.max(SCALE_MIN, safe)) * 100) / 100;
+}
+export const nudgeScale = (value: number, delta: number = SCALE_STEP) => clampScale(value + delta);
+/** 缩放显示文案：去掉尾随 0（1× / 1.2× / 1.25×）。 */
+export const formatScale = (value: number) => `${Number(clampScale(value).toFixed(2))}×`;
+
+/** 图片在画框里的位置百分比（0~100，50 = 居中），预览与导出共用。 */
+export const clampPosition = (value: number) =>
+  Math.min(100, Math.max(0, Number.isFinite(value) ? value : 50));
+
+/** 画布视图缩放：只影响编辑时的查看比例和平移，不进入 Scene、不影响导出。 */
+export const VIEW_ZOOM_MIN = 0.25;
+export const VIEW_ZOOM_MAX = 4;
+export const VIEW_ZOOM_STEP = 0.1;
+export const VIEW_ZOOM_DEFAULT = 1;
+
+export function clampViewZoom(value: number): number {
+  const safe = Number.isFinite(value) ? value : VIEW_ZOOM_DEFAULT;
+  return Math.round(Math.min(VIEW_ZOOM_MAX, Math.max(VIEW_ZOOM_MIN, safe)) * 100) / 100;
+}
+
+export type StageView = { zoom: number; panX: number; panY: number };
+export const DEFAULT_STAGE_VIEW: StageView = { zoom: VIEW_ZOOM_DEFAULT, panX: 0, panY: 0 };
+
+/**
+ * 把画幅百分比从一个矩形搬到另一个矩形（裁剪 / 撤销裁剪时文字、笔迹跟随画面）。
+ * from / to 用同一套像素坐标（原图像素）；返回相对 to 的百分比，允许落在 0~100 之外。
+ */
+export function remapPercent(point: { x: number; y: number }, from: CropRect, to: CropRect) {
+  const absX = from.x + (point.x / 100) * Math.max(1, from.w);
+  const absY = from.y + (point.y / 100) * Math.max(1, from.h);
+  return {
+    x: ((absX - to.x) / Math.max(1, to.w)) * 100,
+    y: ((absY - to.y) / Math.max(1, to.h)) * 100
   };
 }
