@@ -409,10 +409,11 @@ export function removeSegment(segments: PromptSegment[], id: string, field: 'tex
 }
 
 /**
- * 回填分段：锁定的段原位保留，其余槽位按顺序被待回填分段覆盖。
- * 锁定段会先按段名吃掉同名的那一段，避免它的内容被挤成末尾的新段；
- * 待回填分段多于空槽时追加到末尾，少于空槽时多出来的槽位只清空内容、保留段名。
- * 全都锁定时不动任何一段，返回原列表副本。
+ * 回填分段：把待回填内容按位置「套」进当前分段，段数始终以当前分段为准。
+ * - 待回填段多于当前段：前面的槽位全部被覆盖，多出来的待回填段不再追加（避免出现「旧段 + 新段」两截）。
+ * - 待回填段少于当前段：当前多出来的尾部段原样保留，不清空、不并入别的段。
+ * - 锁定段原位保留，并先按段名吃掉同名的待回填段，避免它的内容被挤进别的槽位。
+ * - 全都锁定时不动任何一段，返回原列表副本。
  */
 export function backfillSegments(prev: PromptSegment[], incoming: PromptSegment[]): PromptSegment[] {
   const copy = prev.map(item => ({ ...item }));
@@ -427,22 +428,15 @@ export function backfillSegments(prev: PromptSegment[], incoming: PromptSegment[
     if (at >= 0) consumed.add(at);
   });
   const rest = incoming.filter((_item, index) => !consumed.has(index));
-  const used = new Set(copy.map(item => item.id));
   const out: PromptSegment[] = [];
   let cursor = 0;
   for (const slot of copy) {
     if (slot.locked) { out.push(slot); continue; }
     const next = rest[cursor++];
-    // 位置沿用原来的 id：React key 和折叠状态不会因为回填而重置。
+    // 位置沿用原来的 id：React key 和折叠状态不会因为回填而重置；
+    // 没有对应待回填段时保留原段内容，不动用户的尾部段。
     if (next) out.push({ ...next, id: slot.id, locked: false });
-    else out.push({ ...slot, text: '', negative: '', group: '', locked: false });
-  }
-  for (; cursor < rest.length; cursor++) {
-    const extra = rest[cursor];
-    let id = extra.id || newSegment().id;
-    while (used.has(id)) id = `${id}-r`;
-    used.add(id);
-    out.push({ ...extra, id, locked: false });
+    else out.push(slot);
   }
   return out;
 }

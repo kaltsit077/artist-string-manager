@@ -120,17 +120,17 @@ check('未知 id 原样返回同一个引用', () => {
   assert.equal(removeSegment(list, 'zzz'), list);
 });
 
-// 回填：锁定段原位不动，其余槽位按顺序被覆盖。
+// 回填：按位置套进当前槽位；段数以当前为准，不追加、不清空尾部。
 const incoming = (prefix, count) => Array.from({ length: count }, (_, i) => ({ id: `${prefix}${i}`, name: `${prefix}${i}`, text: `${prefix}-${i}` }));
 
-check('回填时锁定段原位保留，其余槽位按顺序覆盖', () => {
+check('回填时锁定段原位保留，其余槽位按顺序覆盖，段数不变', () => {
   const prev = [seg('a', 'keep me', { locked: true }), seg('b', 'old-b'), seg('c', 'old-c')];
   const out = backfillSegments(prev, incoming('n', 3));
-  assert.deepEqual(texts(out), ['keep me', 'n-0', 'n-1', 'n-2']);
+  assert.deepEqual(texts(out), ['keep me', 'n-0', 'n-1']);
   assert.equal(out[0].locked, true);
   assert.equal(out[0].name, 'a');
   // 覆盖时沿用原来的 id：React key 与折叠状态不会因为回填重置。
-  assert.deepEqual(out.map(item => item.id), ['a', 'b', 'c', 'n2']);
+  assert.deepEqual(out.map(item => item.id), ['a', 'b', 'c']);
   assert.ok(out.every(item => item.locked !== true || item.id === 'a'));
 });
 
@@ -174,24 +174,28 @@ check('全部锁定时回填不改任何内容，且返回新数组', () => {
   assert.notEqual(out, prev);
 });
 
-check('待回填分段少于空槽时，多出来的槽位只清空内容、保留段名', () => {
+check('待回填分段少于当前段时，多出的尾部段原样保留', () => {
   const prev = [seg('a', 'old-a'), seg('b', 'old-b', { name: 'B 段' }), seg('c', 'old-c')];
   const out = backfillSegments(prev, incoming('n', 1));
-  assert.deepEqual(texts(out), ['n-0', '', '']);
+  assert.deepEqual(texts(out), ['n-0', 'old-b', 'old-c']);
   assert.equal(out[1].name, 'B 段');
   assert.equal(out[2].id, 'c');
 });
 
-check('追加段的 id 与已有 id 冲突时自动改名，不丢内容', () => {
-  const prev = [seg('n0', 'old')];
-  const out = backfillSegments(prev, incoming('n', 3));
-  assert.deepEqual(out.map(item => item.id), ['n0', 'n1', 'n2']);
-  const clash = backfillSegments(
-    [seg('dup', 'locked-old', { locked: true }), seg('free', 'old')],
-    [{ id: 'q', name: 'Q', text: 'a' }, { id: 'dup', name: 'D', text: 'fresh' }]);
-  assert.deepEqual(clash.map(item => item.id), ['dup', 'free', 'dup-r']);
-  assert.equal(clash[0].text, 'locked-old');
-  assert.equal(clash[2].text, 'fresh');
+check('待回填段多于当前段时只覆盖当前槽位，不在末尾追加', () => {
+  const prev = [seg('n0', 'old'), seg('n1', 'old-1')];
+  const out = backfillSegments(prev, incoming('n', 5));
+  assert.equal(out.length, 2);
+  assert.deepEqual(out.map(item => item.id), ['n0', 'n1']);
+  assert.deepEqual(texts(out), ['n-0', 'n-1']);
+});
+
+check('回填沿用当前槽位 id，不引入待回填段的 id', () => {
+  const prev = [seg('free', 'old')];
+  const out = backfillSegments(prev, [{ id: 'dup', name: 'Q', text: 'fresh' }]);
+  assert.deepEqual(out.map(item => item.id), ['free']);
+  assert.equal(out[0].text, 'fresh');
+  assert.equal(out[0].name, 'Q');
 });
 
 check('回填不修改传入的分段对象', () => {
