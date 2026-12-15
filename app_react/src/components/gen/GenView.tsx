@@ -1458,7 +1458,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       <CharPresetBar presets={charPresets} onInsert={insertCharPreset} onDelete={deleteCharPreset} />
       <div className="char-drawer-body">
         <CharacterPromptList items={charItems} onPatch={charTools.patch} onRemove={charTools.remove}
-          onSavePreset={saveCharPreset} />
+          onSavePreset={saveCharPreset}
+          dictSuggest={settings?.dictSuggest !== false} />
       </div>
     </aside>
   );

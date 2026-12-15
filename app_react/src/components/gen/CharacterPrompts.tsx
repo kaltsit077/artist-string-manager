@@ -1,4 +1,5 @@
 import { BookmarkPlus, X } from 'lucide-react';
+import { TagSuggestTextarea } from '../ui/TagSuggestTextarea';
 
 /** NAI 角色提示词：正面 / 负面各一段，按角色顺序随生成一起发送。 */
 export type CharPrompt = {
@@ -36,11 +37,14 @@ export function characterPromptTools(items: CharPrompt[], commit: (next: CharPro
   };
 }
 
-/** 角色列表：一行一个角色，正面 / 负面各一个输入框；列表本身不滚动，交给外层容器滚。 */
-export function CharacterPromptList({ items, onPatch, onRemove, onSavePreset }: {
+/** 角色列表：一行一个角色，正面 / 负面各一个输入框；列表本身不滚动，交给外层容器滚。
+ *  两个输入框都接主提示词同款联想（词库 + 可选离线词典），写法与主分段保持一致。 */
+export function CharacterPromptList({ items, onPatch, onRemove, dictSuggest = false, onSavePreset }: {
   items: CharPrompt[];
   onPatch: (id: string, patch: Partial<CharPrompt>) => void;
   onRemove: (id: string) => void;
+  /** 打字时是否同时联想离线词典；与主提示词共用同一个设置开关。 */
+  dictSuggest?: boolean;
   /** 保存单个角色为预设；不传就不显示入口。 */
   onSavePreset?: (item: CharPrompt) => void;
 }) {
@@ -66,14 +70,18 @@ export function CharacterPromptList({ items, onPatch, onRemove, onSavePreset }: 
               onClick={() => onRemove(item.id)}><X size={13} /></button>
           </div>
           <label className="char-prompt-field">角色正面
-            <textarea rows={3} value={item.prompt || ''} spellCheck={false}
+            <TagSuggestTextarea value={item.prompt || ''} dictSuggest={dictSuggest}
+              promptField="text" minHeight={72}
+              ariaLabel={`角色 ${index + 1} 正面提示词`}
               placeholder="角色外观、服装、姿势…"
-              onChange={event => onPatch(item.id, { prompt: event.target.value })} />
+              onChange={value => onPatch(item.id, { prompt: value })} />
           </label>
           <label className="char-prompt-field">角色负面
-            <textarea rows={2} value={item.negativePrompt || ''} spellCheck={false}
+            <TagSuggestTextarea value={item.negativePrompt || ''} dictSuggest={dictSuggest}
+              promptField="negative" minHeight={56}
+              ariaLabel={`角色 ${index + 1} 负面提示词`}
               placeholder="该角色不希望出现的特征…"
-              onChange={event => onPatch(item.id, { negativePrompt: event.target.value })} />
+              onChange={value => onPatch(item.id, { negativePrompt: value })} />
           </label>
         </article>
       ))}
