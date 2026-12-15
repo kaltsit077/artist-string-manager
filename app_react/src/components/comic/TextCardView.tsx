@@ -11,6 +11,7 @@ import { TextLayerPanel, useTextLayers } from './TextLayers';
 import { BrushMarksPanel, brushWidthOf, useBrushMarks } from './MosaicBrush';
 import { PositionSliders, ScaleSlider, ScaleStepper } from './PictureControls';
 import { StageZoomControls, useStageView } from './StageView';
+import { ComicWorkbench } from './Workbench';
 import {
   useComicPeople, useComicHistory, useHistoryThumbMenu, useComicDrop,
   readImage, historyImageDataUrl, buildPreview, downloadUrl, type ComicPreview, type ImageHandoff
@@ -173,30 +174,6 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
           : '图框固定 556×372：可裁剪、自由缩放（0.2×–8×）与拖动定位；裁剪在弹窗里选范围，原图始终留住可撤销。'}</p>
       </section>
 
-      <TextLayerPanel
-        layers={textLayers.layers}
-        selectedId={textLayers.selectedId}
-        onSelect={selectText}
-        onPatch={textLayers.patch}
-        onDuplicate={textLayers.duplicate}
-        onRemove={textLayers.remove}
-        onAdd={() => textLayers.add(TEXT_CARD_IMAGE.w)}
-        addDisabled={!image}
-        emptyHint={image
-          ? '还没有文字图层，点右上角「添加文字」；文字可直接在配图上拖动 / 缩放 / 旋转。'
-          : '上传配图后可以添加图上文字（竖排、描边、旋转均可直接在画面上操作），也可以涂抹打码。'}
-        optionsHint="可直接在画面上拖动"
-      />
-
-      <BrushMarksPanel
-        marks={marksHook.marks} brush={marksHook.brush} canvasWidth={TEXT_CARD_IMAGE.w}
-        painting={marksHook.brushing} disabled={!image}
-        onBrush={marksHook.setBrush}
-        onToggle={marksHook.toggle}
-        onUndo={marksHook.undo}
-        onClear={marksHook.clear}
-      />
-
       <section className="comic-fields">
         <h2>发布者</h2>
         <div className="comic-person-block">
@@ -223,16 +200,38 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
       </section>
     </aside>
 
-    <main className={`comic-preview-area text-card-preview${historyOpen ? ' has-history' : ''}`}>
-      <div className="comic-preview-toolbar">
-        <span>实时预览</span>
-        <ScaleStepper value={scale} disabled={!image} onChange={setScale} onReset={resetView}/>
-        <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!image}/>
-        <label>导出尺寸<select value={multiplier} onChange={e => setMultiplier(Number(e.target.value) as 1 | 2 | 4)}><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select></label>
-        <button type="button" className="ghost small" onClick={() => setHistoryOpen(value => !value)} aria-label={historyOpen ? '收起生成历史' : '展开生成历史'} title={historyOpen ? '收起生成历史' : '展开生成历史'}>{historyOpen ? <PanelRightClose size={15}/> : <PanelRightOpen size={15}/>} 历史</button>
-      </div>
-
-      <article className="text-card">
+    <main className={`comic-preview-area workbench-preview text-card-preview${historyOpen ? ' has-history' : ''}`}>
+      <ComicWorkbench
+        text={<TextLayerPanel
+          layers={textLayers.layers}
+          selectedId={textLayers.selectedId}
+          onSelect={selectText}
+          onPatch={textLayers.patch}
+          onDuplicate={textLayers.duplicate}
+          onRemove={textLayers.remove}
+          onAdd={() => textLayers.add(TEXT_CARD_IMAGE.w)}
+          addDisabled={!image}
+          emptyHint={image
+            ? '还没有文字图层，点右上角「添加文字」；文字可直接在配图上拖动 / 缩放 / 旋转。'
+            : '上传配图后可以添加图上文字（竖排、描边、旋转均可直接在画面上操作），也可以涂抹打码。'}
+          optionsHint="可直接在画面上拖动"
+        />}
+        marks={<BrushMarksPanel
+          marks={marksHook.marks} brush={marksHook.brush} canvasWidth={TEXT_CARD_IMAGE.w}
+          painting={marksHook.brushing} disabled={!image}
+          onBrush={marksHook.setBrush}
+          onToggle={marksHook.toggle}
+          onUndo={marksHook.undo}
+          onClear={marksHook.clear}
+        />}
+        toolbar={<>
+          <span>实时预览</span>
+          <ScaleStepper value={scale} disabled={!image} onChange={setScale} onReset={resetView}/>
+          <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!image}/>
+          <label>导出尺寸<select value={multiplier} onChange={e => setMultiplier(Number(e.target.value) as 1 | 2 | 4)}><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select></label>
+          <button type="button" className="ghost small" onClick={() => setHistoryOpen(value => !value)} aria-label={historyOpen ? '收起生成历史' : '展开生成历史'} title={historyOpen ? '收起生成历史' : '展开生成历史'}>{historyOpen ? <PanelRightClose size={15}/> : <PanelRightOpen size={15}/>} 历史</button>
+        </>}>
+        <article className="text-card">
         <div className="text-card-head"><span>Text.</span><span className="text-card-close" aria-hidden="true"><X size={18} strokeWidth={2.4}/></span></div>
         <div className="text-card-main">
           <div className={`text-card-image${!image ? ' is-empty' : ''}${drop.target === 'preview' ? ' is-drag-over' : ''}`}
@@ -294,6 +293,7 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
           </div>
         </div>
       </article>
+      </ComicWorkbench>
 
       {historyOpen && <aside className="comic-history-rail">
         <b>生成历史</b><small>点击图片用于{historyTarget === 'main' ? '卡片配图' : '发布者头像'}</small>

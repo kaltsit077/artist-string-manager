@@ -14,6 +14,7 @@ import { createScene } from './scene';
 import { ImageCropDialog } from './ImageCropDialog';
 import { PositionSliders, ScaleSlider, ScaleStepper } from './PictureControls';
 import { StageZoomControls, useStageView } from './StageView';
+import { ComicWorkbench } from './Workbench';
 import { ContextMenu, Modal } from '../ui/Modal';
 
 /**
@@ -222,84 +223,76 @@ export function ImageWorkbench({ active = true, onSend }: {
       </section>
     </aside>
 
-    <main className={`comic-preview-area image-tool-preview${historyOpen ? ' has-history' : ''}`}>
-      {/* 文字图层与打码从左侧栏挪到画布两侧的留白区：文字在左、打码在右，画布列居中并略向左偏。 */}
-      <div className="image-tool-workspace">
-        <aside className="image-tool-dock is-text" aria-label="文字图层">
-          <TextLayerPanel
-            layers={textLayers.layers} selectedId={textLayers.selectedId}
-            onSelect={selectText}
-            onPatch={textLayers.patch}
-            onDuplicate={textLayers.duplicate}
-            onRemove={textLayers.remove}
-            onAdd={() => textLayers.add(natural.w || 840)} addDisabled={!src}
-            emptyHint={src
-              ? '还没有文字图层，点右上角「添加文字」；文字可直接在画面上拖动 / 缩放 / 旋转。'
-              : '上传图片后可以添加文字（竖排、描边、旋转均可直接在画面上操作）。'}
-            optionsHint="可直接在画面上拖动"
-          />
-        </aside>
-
-        {/* 工具栏与舞台共用一列：宽度由同一份比例算式给出，按钮不会飘到舞台之外。 */}
-        <div className="image-tool-column" style={{
-          width: `min(100%, 980px, calc(${((view?.w ?? 3) / (view?.h ?? 4)).toFixed(4)} * (100vh - 236px)))`
-        }}>
-        <div className="comic-preview-toolbar">
-          <span>{selectedImage ? '拖画框四角缩放画面，拖图片调整位置' : '拖文字定位；选中后拖四角缩放、拖上方圆点旋转；双击原位编辑'}</span>
+    <main className={`comic-preview-area workbench-preview image-tool-preview${historyOpen ? ' has-history' : ''}`}>
+      {/* 三处工具共用同一套工作台外壳：左文字图层、中工具栏 + 画板、右涂抹打码，全部收在一圈外框里。 */}
+      <ComicWorkbench
+        text={<TextLayerPanel
+          layers={textLayers.layers} selectedId={textLayers.selectedId}
+          onSelect={selectText}
+          onPatch={textLayers.patch}
+          onDuplicate={textLayers.duplicate}
+          onRemove={textLayers.remove}
+          onAdd={() => textLayers.add(natural.w || 840)} addDisabled={!src}
+          emptyHint={src
+            ? '还没有文字图层，点右上角「添加文字」；文字可直接在画面上拖动 / 缩放 / 旋转。'
+            : '上传图片后可以添加文字（竖排、描边、旋转均可直接在画面上操作）。'}
+          optionsHint="可直接在画面上拖动"
+        />}
+        marks={<BrushMarksPanel
+          marks={marksHook.marks} brush={marksHook.brush} canvasWidth={view?.w ?? 0}
+          painting={marksHook.brushing} disabled={!src}
+          onBrush={marksHook.setBrush}
+          onToggle={marksHook.toggle}
+          onUndo={marksHook.undo}
+          onClear={marksHook.clear}
+        />}
+        toolbar={<>
+          <span className="image-tool-tip">{selectedImage ? '拖画框四角缩放画面，拖图片调整位置' : '拖文字定位；选中后拖四角缩放、拖上方圆点旋转；双击原位编辑'}</span>
           <button type="button" className="ghost small" disabled={!src} onClick={() => setCropOpen(true)}><Crop size={13}/> 裁剪画面</button>
-          <span className="grow" />
           <ScaleStepper value={scale} disabled={!src} onChange={editor.setScale} onReset={editor.resetView}/>
           <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!src}/>
           <button type="button" className="ghost small" onClick={() => setHistoryOpen(value => !value)}
             aria-label={historyOpen ? '收起生成历史' : '展开生成历史'} title={historyOpen ? '收起生成历史' : '展开生成历史'}>
             {historyOpen ? <PanelRightClose size={15}/> : <PanelRightOpen size={15}/>} 历史
           </button>
+        </>}>
+        {/* 画板 = 工具栏下方整块底色区：画布按图片比例居中，外层宽度由同一份比例算式给出。 */}
+        <div className="image-tool-stage" style={{
+          width: `min(100%, 980px, calc(${((view?.w ?? 3) / (view?.h ?? 4)).toFixed(4)} * (100vh - 250px)))`
+        }}>
+          <div className={`image-stage${drop.target === 'image' ? ' is-drag-over' : ''}`}
+            style={view ? { aspectRatio: `${view.w} / ${view.h}` } : { aspectRatio: '3 / 4' }}
+            onDragOver={e => drop.over(e, 'image')}
+            onDragLeave={e => drop.leave(e, 'image')}
+            onDrop={e => drop.drop(e, 'image', files => openFile(files[0]))}>
+            {!src && <div className="comic-empty-image"><button type="button" onClick={() => uploadRef.current?.click()}><ImagePlus size={18}/><span>选择图片，或拖入图片</span></button></div>}
+            {src && !ready && <div className="image-stage-loading">正在读取图片…</div>}
+            {src && imageScene && <CanvasStage className="image-tool-scene"
+              scene={imageScene}
+              view={stageView.view}
+              onViewChange={stageView.setView}
+              selectedId={textLayers.selectedId}
+              selectedImage={selectedImage}
+              painting={marksHook.brushing}
+              brushWidth={brushWidthOf(imageScene.width, marksHook.brush)}
+              onStroke={marksHook.add}
+              onSelectText={selectText}
+              onSelectImage={selectImage}
+              onMoveText={(id, x, y) => textLayers.patch(id, { x, y })}
+              onResizeText={(id, fontSize) => textLayers.patch(id, { fontSize })}
+              onRotateText={(id, rotate) => textLayers.patch(id, { rotate })}
+              onScaleImage={next => editor.setScale(next)}
+              onMoveImage={patch => editor.setPosition({
+                ...(patch.x !== undefined ? { x: patch.x } : {}),
+                ...(patch.y !== undefined ? { y: patch.y } : {})
+              })}
+              editingId={textLayers.editingId}
+              onEditText={id => { selectText(id); textLayers.setEditingId(id); }}
+              onTextChange={(id, text) => textLayers.patch(id, { text })}
+              onEndEdit={() => textLayers.setEditingId(null)} />}
+          </div>
         </div>
-
-        <div className={`image-stage${drop.target === 'image' ? ' is-drag-over' : ''}`}
-          style={view ? { aspectRatio: `${view.w} / ${view.h}` } : { aspectRatio: '3 / 4' }}
-          onDragOver={e => drop.over(e, 'image')}
-          onDragLeave={e => drop.leave(e, 'image')}
-          onDrop={e => drop.drop(e, 'image', files => openFile(files[0]))}>
-        {!src && <div className="comic-empty-image"><button type="button" onClick={() => uploadRef.current?.click()}><ImagePlus size={18}/><span>选择图片，或拖入图片</span></button></div>}
-        {src && !ready && <div className="image-stage-loading">正在读取图片…</div>}
-        {src && imageScene && <CanvasStage className="image-tool-scene"
-          scene={imageScene}
-          view={stageView.view}
-          onViewChange={stageView.setView}
-          selectedId={textLayers.selectedId}
-          selectedImage={selectedImage}
-          painting={marksHook.brushing}
-          brushWidth={brushWidthOf(imageScene.width, marksHook.brush)}
-          onStroke={marksHook.add}
-          onSelectText={selectText}
-          onSelectImage={selectImage}
-          onMoveText={(id, x, y) => textLayers.patch(id, { x, y })}
-          onResizeText={(id, fontSize) => textLayers.patch(id, { fontSize })}
-          onRotateText={(id, rotate) => textLayers.patch(id, { rotate })}
-          onScaleImage={next => editor.setScale(next)}
-          onMoveImage={patch => editor.setPosition({
-            ...(patch.x !== undefined ? { x: patch.x } : {}),
-            ...(patch.y !== undefined ? { y: patch.y } : {})
-          })}
-          editingId={textLayers.editingId}
-          onEditText={id => { selectText(id); textLayers.setEditingId(id); }}
-          onTextChange={(id, text) => textLayers.patch(id, { text })}
-          onEndEdit={() => textLayers.setEditingId(null)} />}
-        </div>
-        </div>
-
-        <aside className="image-tool-dock is-marks" aria-label="涂抹打码">
-          <BrushMarksPanel
-            marks={marksHook.marks} brush={marksHook.brush} canvasWidth={view?.w ?? 0}
-            painting={marksHook.brushing} disabled={!src}
-            onBrush={marksHook.setBrush}
-            onToggle={marksHook.toggle}
-            onUndo={marksHook.undo}
-            onClear={marksHook.clear}
-          />
-        </aside>
-      </div>
+      </ComicWorkbench>
 
       {historyOpen && <aside className="comic-history-rail">
         <b>生成历史</b><small>点击图片用作待编辑底图</small>

@@ -241,40 +241,78 @@
 }
 .comic-comment-inline-edit button.danger:hover:not(:disabled) { color: #b23b2e; }
 
-/* ===== 图片工具（裁剪 + 文字，同一份文档） ===== */
-
-/* 舞台只有一个：裁剪时是整图，文字时是裁剪窗口，尺寸与比例由组件按原图算好后内联给出。 */
-.image-tool-preview { justify-content: flex-start; }
-/* 图片工具工作区：文字图层驻留左侧留白、涂抹打码驻留右侧留白，画布夹在中间。
-   宽窗时整行略向左偏，给右侧打码面板留出位置；窄窗折成「画布在上、两块面板在下」。 */
-.image-tool-workspace {
-  display: flex; align-items: flex-start; justify-content: center;
-  gap: var(--gap-3); width: 100%; min-width: 0; margin: auto 0;
-  box-sizing: border-box;
+/* ===== 图片创作共用工作台（Word / PS 式编辑外壳，三个工具同一套） =====
+   一整圈外框里固定三栏：左「文字图层」| 中「工具栏 + 画板」| 右「涂抹打码」。
+   面板贴边停靠、由竖线分隔，不再当悬浮卡片浮在留白里；历史栏仍停靠在右侧栏位（has-history 留出）。 */
+.comic-preview-area.workbench-preview {
+  padding: var(--gap-5);
+  align-items: stretch;
+  justify-content: flex-start;
+  overflow: hidden;
+  background: var(--bg);
 }
-.image-tool-dock {
-  align-self: flex-start; min-width: 0;
-  max-height: calc(100vh - 132px); overflow: auto;
-  padding: var(--gap-3); border: 1px solid var(--line); border-radius: var(--r-md);
+@media (min-width: 901px) {
+  .comic-preview-area.workbench-preview.has-history { padding-right: 156px; }
+}
+.comic-workbench {
+  flex: 1 1 auto; min-width: 0; min-height: 0; width: 100%;
+  display: flex; overflow: hidden;
+  border: 1px solid var(--border-strong); border-radius: var(--r-lg);
   background: var(--surface); box-shadow: var(--sh-1);
 }
-/* 面板可小幅收窄，但不抢画布的伸缩余量（画布列先按自身比例缩，面板只在窄一点时让几像素）。 */
-.image-tool-dock.is-text { flex: 0 1 244px; width: 244px; min-width: 196px; }
-.image-tool-dock.is-marks { flex: 0 1 216px; width: 216px; min-width: 180px; }
-.image-tool-dock .comic-fields { margin: 0; padding: 0; border-bottom: 0; }
-.image-tool-dock .comic-section-title { flex-wrap: wrap; row-gap: var(--gap-1); }
-.image-tool-dock .comic-inline { flex-wrap: wrap; gap: 8px; row-gap: var(--gap-1); }
-.image-tool-dock .comic-text-edit { margin: 10px 0 0; padding: 10px; }
-.image-tool-dock .comic-hint { margin: 8px 0 0; }
-/* 工具栏与舞台同宽：一列包住两者，宽度只由组件按取景比例算一次。 */
-.image-tool-column {
-  display: flex; flex-direction: column; gap: var(--gap-3);
-  flex: 0 1 auto; min-width: 220px; margin: 0;
+.comic-workbench-pane {
+  flex: 0 0 auto; min-width: 0; min-height: 0;
+  overflow: auto; padding: var(--gap-4);
+  background: var(--surface);
 }
-.image-tool-column .comic-preview-toolbar { width: 100%; margin-bottom: 0; flex-wrap: wrap; row-gap: var(--gap-2); }
+.comic-workbench-pane.is-text {
+  flex-basis: 288px; width: 288px; border-right: 1px solid var(--border);
+}
+.comic-workbench-pane.is-marks {
+  flex-basis: 236px; width: 236px; border-left: 1px solid var(--border);
+}
+.comic-workbench-main {
+  flex: 1 1 auto; min-width: 0; min-height: 0;
+  display: flex; flex-direction: column; background: var(--surface-2);
+}
+/* 中栏工具条：贴在画板上面，宽度占满中栏，和左右面板标题同一水平线。 */
+.comic-preview-toolbar.comic-workbench-toolbar {
+  width: 100%; margin: 0; padding: var(--gap-3) var(--gap-4);
+  border-bottom: 1px solid var(--border); background: var(--surface);
+  color: var(--text-2); font-size: var(--fs-sm);
+  flex: 0 0 auto; flex-wrap: wrap; align-items: center; justify-content: flex-start; row-gap: var(--gap-2);
+}
+.comic-workbench-toolbar > .image-tool-tip {
+  flex: 1 1 140px; min-width: 0; white-space: normal;
+  color: var(--muted); line-height: 1.45;
+}
+.comic-workbench-toolbar > label { margin: 0; }
+/* 画板：中栏工具栏以下的整块底色区，内容居中；内容高于画板时在画板内滚动（margin:auto 不裁顶部）。 */
+.comic-workbench-pasteboard {
+  flex: 1 1 auto; min-height: 0; overflow: auto;
+  display: flex; flex-direction: column; align-items: center;
+  padding: var(--gap-5); background: var(--surface-2);
+}
+.comic-workbench-pasteboard > * { flex: none; margin-top: auto; margin-bottom: auto; }
+/* 文字 / 打码面板放进窄停靠栏后的紧凑排版：字段可折行，提示不再被挤成竖排。 */
+.comic-workbench-pane .comic-fields { margin: 0; padding: 0; border-bottom: 0; }
+.comic-workbench-pane .comic-section-title { flex-wrap: wrap; row-gap: var(--gap-1); }
+.comic-workbench-pane .comic-inline { flex-wrap: wrap; gap: var(--gap-2) var(--gap-4); justify-content: flex-start; }
+.comic-workbench-pane .comic-inline label,
+.comic-workbench-pane .comic-fields > label { margin: 10px 0 0; min-width: 0; }
+.comic-workbench-pane .comic-text-edit { margin: 10px 0 0; padding: 10px; }
+.comic-workbench-pane .comic-hint { margin: 8px 0 0; line-height: 1.55; }
+.comic-workbench-pane .comic-text-options { flex-wrap: wrap; gap: var(--gap-2) var(--gap-4); }
+.comic-workbench-pane .comic-text-options small { flex: 1 1 100%; margin-left: 0; }
+.comic-workbench-pane .comic-brush-count { flex: 1 1 100%; margin-left: 0; text-align: right; }
+
+/* 图片工具画布：中栏画板上的画布按图片比例居中，尺寸由组件按可用高度算好后内联给出。 */
+.image-tool-stage { flex: none; max-width: 100%; }
+.image-tool-preview .comic-workbench-toolbar { row-gap: var(--gap-2); }
 .image-stage {
   position: relative; width: 100%; flex: none; min-width: 0;
-  overflow: hidden; background: #f2f0ec; box-shadow: 0 8px 28px rgba(0, 0, 0, .13);
+  overflow: hidden; background: #f2f0ec; border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--border-strong), 0 14px 36px rgba(0, 0, 0, .2);
   isolation: isolate;
 }
 .image-stage-loading {
@@ -369,22 +407,40 @@
   background: var(--accent-soft); color: var(--accent-down); font-size: 11px;
 }
 
-/* 宽窗：工作区整体向左偏 60px，右留白更宽，打码面板落得下。 */
-@media (min-width: 1440px) {
-  .image-tool-workspace { padding-right: 120px; }
+/* 中窗：两侧停靠栏略收，给中间画板留出足够宽度。 */
+@media (max-width: 1360px) {
+  .comic-workbench-pane.is-text { flex-basis: 256px; width: 256px; }
+  .comic-workbench-pane.is-marks { flex-basis: 212px; width: 212px; }
 }
-/* 中窄窗：左右留白不够放面板，折成「画布一行 + 文字 / 打码并排两列」。 */
-@media (max-width: 1220px) {
-  .image-tool-workspace { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
-  .image-tool-column { grid-column: 1 / -1; justify-self: center; min-width: 0; }
-  .image-tool-dock, .image-tool-dock.is-text, .image-tool-dock.is-marks { width: auto; max-height: none; }
+/* 较窄窗：三栏折成「画板在上 + 文字 / 打码并排在下」，仍收在同一圈外框里。 */
+@media (max-width: 1100px) {
+  .comic-preview-area.workbench-preview { overflow: auto; }
+  .comic-workbench {
+    display: grid; grid-template-columns: 1fr 1fr;
+    grid-template-rows: minmax(300px, 1fr) auto;
+    flex: 1 1 auto; min-height: 540px;
+  }
+  .comic-workbench-main { grid-column: 1 / -1; grid-row: 1; min-height: 320px; }
+  .comic-workbench-pane { max-height: 260px; }
+  .comic-workbench-pane.is-text {
+    grid-column: 1; grid-row: 2; width: auto; flex-basis: auto;
+    border-right: 1px solid var(--border); border-top: 1px solid var(--border);
+  }
+  .comic-workbench-pane.is-marks {
+    grid-column: 2; grid-row: 2; width: auto; flex-basis: auto;
+    border-left: 0; border-top: 1px solid var(--border);
+  }
+}
+/* 窄窗：历史栏回到页面底部，外框给历史栏留出下边距。 */
+@media (max-width: 900px) {
+  .comic-preview-area.workbench-preview.has-history { padding-right: 14px; padding-bottom: 200px; }
 }
 @media (max-width: 680px) {
-  .image-tool-workspace { grid-template-columns: 1fr; }
-}
-/* 窄窗：舞台与工具栏先收，左栏字段照常纵向排，不出现横向滚动。 */
-@media (max-width: 900px) {
-  .image-tool-column { width: 100%; }
+  .comic-workbench { grid-template-columns: 1fr; grid-template-rows: auto auto auto; min-height: 0; }
+  .comic-workbench-main { min-height: 280px; }
+  .comic-workbench-pane { max-height: none; }
+  .comic-workbench-pane.is-text { grid-column: 1; grid-row: 2; border-right: 0; }
+  .comic-workbench-pane.is-marks { grid-column: 1; grid-row: 3; }
 }
 
 /* 预览列 + 历史栏共用一个定位壳：滚动只发生在 .comic-preview-area 内部，

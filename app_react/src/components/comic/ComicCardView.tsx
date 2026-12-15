@@ -9,6 +9,7 @@ import { CanvasStage } from './CanvasStage';
 import { ImageCropDialog } from './ImageCropDialog';
 import { PositionSliders, ScaleSlider, ScaleStepper } from './PictureControls';
 import { StageZoomControls, useStageView } from './StageView';
+import { ComicWorkbench } from './Workbench';
 import type { CropRect } from '../../lib/image-edit';
 import { SCALE_DEFAULT } from '../../lib/image-edit';
 import type { ImagePanPatch } from './scene';
@@ -356,30 +357,6 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
       </div>}
       <button type="button" className="ghost small" onClick={() => openHistory({ kind: 'main' })}>从生成历史追加漫画图片</button>
 
-      <TextLayerPanel
-        layers={textLayers.layers}
-        selectedId={textLayers.selectedId}
-        onSelect={selectText}
-        onPatch={patchText}
-        onDuplicate={duplicateText}
-        onRemove={textLayers.remove}
-        onAdd={addText}
-        emptyHint="添加文字后，可直接在图片预览上拖动定位，拖四角缩放、拖上方圆点旋转。"
-        optionsHint="可直接在画面上拖动"
-      />
-
-      <BrushMarksPanel
-        marks={marksHook.marks}
-        brush={marksHook.brush}
-        canvasWidth={CARD_WIDTH}
-        painting={marksHook.brushing}
-        disabled={!card.images.length}
-        onBrush={marksHook.setBrush}
-        onToggle={marksHook.toggle}
-        onUndo={marksHook.undo}
-        onClear={marksHook.clear}
-      />
-
       <section className="comic-fields">
         <h2>动态内容</h2>
         <label>动态标题<input value={card.title} onChange={e => patch({ title: e.target.value })}/></label>
@@ -455,21 +432,43 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
     </aside>
 
     <div className="comic-preview-wrap">
-      <main className={`comic-preview-area${historyOpen ? ' has-history' : ''}`}>
-        <div className="comic-preview-toolbar">
-          <span>实时预览</span>
-          <ScaleStepper value={card.scale} disabled={!card.images.length}
-            onChange={next => patch({ scale: next })}
-            onReset={() => patch({
-              scale: SCALE_DEFAULT, x: 50, y: 50,
-              images: card.images.map(item => ({ ...item, offsetX: 50 }))
-            })}/>
-          <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!card.images.length}/>
-          <label>导出尺寸<select value={scale} onChange={e => setScale(Number(e.target.value) as 1 | 2 | 4)}><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select></label>
-          <button type="button" className="ghost small" onClick={() => setHistoryOpen(value => !value)} aria-label={historyOpen ? '收起生成历史' : '展开生成历史'} title={historyOpen ? '收起生成历史' : '展开生成历史'}>{historyOpen ? <PanelRightClose size={15}/> : <PanelRightOpen size={15}/>} 历史</button>
-        </div>
-
-        <article className="comic-card" style={{ ['--comic-avatar-size' as any]: `${comicAvatarSize(card.avatarSize)}px`, ['--comic-frame-h' as any]: comicFrameHeight(card.frameH) }}>
+      <main className={`comic-preview-area workbench-preview${historyOpen ? ' has-history' : ''}`}>
+        <ComicWorkbench
+          text={<TextLayerPanel
+            layers={textLayers.layers}
+            selectedId={textLayers.selectedId}
+            onSelect={selectText}
+            onPatch={patchText}
+            onDuplicate={duplicateText}
+            onRemove={textLayers.remove}
+            onAdd={addText}
+            emptyHint="添加文字后，可直接在卡片上拖动定位，拖四角缩放、拖上方圆点旋转。"
+            optionsHint="可直接在卡片上拖动"
+          />}
+          marks={<BrushMarksPanel
+            marks={marksHook.marks}
+            brush={marksHook.brush}
+            canvasWidth={CARD_WIDTH}
+            painting={marksHook.brushing}
+            disabled={!card.images.length}
+            onBrush={marksHook.setBrush}
+            onToggle={marksHook.toggle}
+            onUndo={marksHook.undo}
+            onClear={marksHook.clear}
+          />}
+          toolbar={<>
+            <span>实时预览</span>
+            <ScaleStepper value={card.scale} disabled={!card.images.length}
+              onChange={next => patch({ scale: next })}
+              onReset={() => patch({
+                scale: SCALE_DEFAULT, x: 50, y: 50,
+                images: card.images.map(item => ({ ...item, offsetX: 50 }))
+              })}/>
+            <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!card.images.length}/>
+            <label>导出尺寸<select value={scale} onChange={e => setScale(Number(e.target.value) as 1 | 2 | 4)}><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select></label>
+            <button type="button" className="ghost small" onClick={() => setHistoryOpen(value => !value)} aria-label={historyOpen ? '收起生成历史' : '展开生成历史'} title={historyOpen ? '收起生成历史' : '展开生成历史'}>{historyOpen ? <PanelRightClose size={15}/> : <PanelRightOpen size={15}/>} 历史</button>
+          </>}>
+          <article className="comic-card" style={{ ['--comic-avatar-size' as any]: `${comicAvatarSize(card.avatarSize)}px`, ['--comic-frame-h' as any]: comicFrameHeight(card.frameH) }}>
           <div className="comic-card-top">Pic.</div>
           <div className={`comic-image-wrap${drop.target === 'preview-main' ? ' is-drag-over' : ''}${marksHook.brushing ? ' is-painting' : ''}`}
             onDragOver={e => drop.over(e, 'preview-main')} onDragLeave={e => drop.leave(e, 'preview-main')}
@@ -635,6 +634,7 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
             </div>
           </div>
         </article>
+        </ComicWorkbench>
       </main>
 
       {historyOpen && <aside className="comic-history-rail">
