@@ -350,7 +350,9 @@ export function dissolveGroup(groups: Groups, name: string): DissolvePlan | null
 
 export function matchesTag(tag: Tag, query: string): boolean {
   const q = query.toLocaleLowerCase();
-  return [tag.text, tag.display_name, tag.link, tag.note, ...(tag.labels || [])]
+  // negative 也参与检索：整串卡把选中负面词存这里，漏掉它就会出现
+  // 「右键存进去了，但按那段词搜不到」的情况。
+  return [tag.text, tag.display_name, tag.negative, tag.link, tag.note, ...(tag.labels || [])]
     .some(value => String(value || '').toLocaleLowerCase().includes(q));
 }
 

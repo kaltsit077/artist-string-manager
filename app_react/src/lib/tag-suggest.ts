@@ -22,11 +22,35 @@ export type TagSuggestion = {
 
 const lower = (value: unknown) => String(value ?? '').toLocaleLowerCase();
 
-/** 词库里命中的词条：前缀命中排在包含命中前面，输入的越完整越靠前。 */
+/** 把「1.2::tag::」「artist: name」还原成裸词条，用于判断这条是不是真正按词条命中。
+ *  整串卡是一整段逗号分隔的正文，只有逐条比才能让它按其中某个词被搜到。 */
+function bareToken(raw: string): string {
+  return String(raw || '').trim()
+    .replace(/^\s*-?\d+(?:\.\d+)?\s*::\s*/, '')
+    .replace(/::\s*$/, '')
+    .replace(/^\s*artist\s*[:：]\s*/i, '')
+    .trim();
+}
+
+function relevance(tag: { text?: string; negative?: string; display_name?: string; note?: string; labels?: string[] }, q: string): number {
+  const words = (value: unknown) => String(value || '').split(/[\n,，]+/).map(part => lower(bareToken(part))).filter(Boolean);
+  const name = lower(tag.display_name || '').trim();
+  const note = lower(tag.note || '');
+  const labels = (tag.labels || []).map(lower);
+  const tokens = [...words(tag.text), ...words(tag.negative)];
+  // 0 精准按词条 / 显示名；1 词条前缀；2 整段开头；3 说明或标签；4 其它包含命中。
+  if (name === q || tokens.includes(q)) return 0;
+  if (name.startsWith(q) || tokens.some(item => item.startsWith(q))) return 1;
+  if (lower(tag.text || '').startsWith(q)) return 2;
+  if (name.includes(q) || note.includes(q) || labels.some(item => item.includes(q))) return 3;
+  return 4;
+}
+
+/** 词库里命中的词条：按词条/显示名命中优先，整串卡也能按串内某个词被搜到。 */
 export function librarySuggestions(groups: Groups, sections: Section[], query: string, limit = 6): TagSuggestion[] {
   const q = lower(query).trim();
   if (!q) return [];
-  const hits: Array<TagSuggestion & { prefix: number }> = [];
+  const hits: Array<TagSuggestion & { score: number; length: number }> = [];
   const seen = new Set<string>();
   for (const [group, data] of Object.entries(groups)) {
     if (group === MERGE_GROUP) continue;
@@ -40,11 +64,11 @@ export function librarySuggestions(groups: Groups, sections: Section[], query: s
         key, text: formatTag(groups, group, tag), title: String(tag.display_name || '').trim(),
         note: String(tag.note || ''), from: groupFullPath(groups, sections, group),
         kind: 'library', tone: catClass(group),
-        prefix: lower(text).startsWith(q) ? 0 : 1
+        score: relevance(tag, q), length: text.length
       });
     }
   }
-  return hits.sort((a, b) => a.prefix - b.prefix).slice(0, limit);
+  return hits.sort((a, b) => a.score - b.score || a.length - b.length).slice(0, limit);
 }
 
 /** 词典命中：主进程已经排好序，这里只做形状转换。 */
