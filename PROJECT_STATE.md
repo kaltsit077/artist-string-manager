@@ -62,6 +62,7 @@
 
 ## 7. 最近重要变更
 
+- 2026-12-15：**修左栏生成历史缩略图看不清**。原来 3:4 竖瓦片 + `cover` 把 1024×1024 生成图压成细条、底部渐变标签再挡一层，1330 多张一次全渲染还拖慢左栏。新增 `components/comic/HistoryGrid.tsx`：三个工具共用同一份网格——正方形 `1:1` 瓦片（`object-fit: cover`，横竖图只裁一点）、去掉图上的标签（名称只留 `title`）、一次先铺 24 张 +「显示更多（还有 N 张）」按批展开；漫画卡保留 `draggable` 拖到头像、三处保留右键菜单。`comic.css` 同步：左栏宽度 272 / 244 / 216（原 256 / 232 / 208），缩略图样式改用 `.comic-history-tile` / `.comic-history-more`，不再命中基础 `.comic-history-list button`。同步 `docs/ARCHITECTURE.md`。
 - 2026-12-15：**图片创作整页重排为三栏工作台（左素材 · 中画布 · 右属性与导出）**。前两版是「左侧设置栏 + 中间外框内嵌文字/打码双栏 + 右侧历史竖栏」，五列把画布压成豆腐块，字段散落。`Workbench.tsx#ComicWorkbench` 重写为 `assets / toolbar + children / tabs + footer` 四个插槽：① 左栏 `.comic-bench-assets`：上传入口、漫画卡「已选图片」列表（拖拽排序 / 裁剪 / 上下移 / 删除 / 左右位移）、生成历史两列缩略图（原右侧 `.comic-history-rail` 撤掉；点击用途用 `historyTarget` 标明，选完头像自动回到主图）；② 中栏 `.comic-bench-main`：顶部工具条（`ScaleStepper` + `StageZoomControls`）+ 棋盘格画板 `.comic-bench-pasteboard`；③ 右栏 `.comic-bench-inspector`：页签（三个工具都有「画面 / 文字 / 打码」，两个卡片另有「内容」）+ 滚动面板 + 底部固定导出区（导出尺寸 + 导出 PNG；图片工具另有「用作漫画主图 / 用作文字卡片配图」）。三个工具（漫画动态卡片 / 图片工具 / 文字卡片）全部换装，原各工具左侧 `.comic-editor` 撤掉；图片工具空态改为虚线描边占位画框；删除 `.comic-workbench*` / `.comic-preview-wrap` / `.comic-history-rail` 旧样式。≤1360 / ≤1120 两侧栏逐级收窄，≤980 折成单列（画布 → 素材 → 属性与导出）。同步 `docs/ARCHITECTURE.md`、`REQUIREMENTS.md`（REQ-014 验收）、本页。
 - 2026-12-15：**图片创作三工具统一为带外框的停靠工作台（Word / PS 式）**。新增 `components/comic/Workbench.tsx#ComicWorkbench`：漫画动态卡片、图片工具、文字卡片三处共用同一套 `.comic-workbench` 外壳——一整圈边框里左「文字图层」停靠栏、中「工具条 + 画板」、右「涂抹打码」停靠栏；`TextLayerPanel` / `BrushMarksPanel` 从三处左侧设置栏移进停靠栏，历史栏仍在右侧栏位（窄窗回到底部）。删除旧 `.image-tool-workspace / .image-tool-dock / .image-tool-column` 留白悬浮版式；画板底色取 `var(--surface-2)`（深色主题不再出现浅灰底），图片工具的 `.image-stage` 加 1px 外圈描边 + 投影像纸页；停靠栏内文字选项提示另起一行、不再被挤成竖排。≤1100px 折成「画板在上 + 两面板并排」，≤680px 单列。同步 `docs/ARCHITECTURE.md`、`REQUIREMENTS.md`（REQ-014 验收）。
 - 2026-12-15：**翻译浮层「应用」改为写回你改好的最新文本，词条之间加逗号**。① `lib/translate.ts#rowsToPrompt` 的拼接从 `\n` 改成 `, `（新增 `PROMPT_TAG_SEPARATOR`，复制英文同一分隔符）；② `TranslateCard` 用 `rowsRef` 同步镜像 + `touchedRef`/`seqRef`/`pendingRef`：手改过的一侧不被自动重翻覆盖，同一格只认最后一次重翻，点「应用」时先让聚焦格子失焦并等所有在飞的重翻落地，再按最新对照表写英文行；③ `InputContextMenu` 触发翻译时定死写回范围：有选区是选区，没选区是整框 `0..长度`（原来没选区时会按光标位置插入而不是整框替换）。同步 `docs/ARCHITECTURE.md`、`REQUIREMENTS.md`（REQ-006 / REQ-011）、`CONTRIBUTING.md`；浮层底部提示改为可换行（`.xlate-foot`）。
@@ -79,7 +80,7 @@
 
 ## 8. 当前验证状态
 
-- 构建：**通过** — `cd app_react && npm run build`（2026-12-15，三栏工作台重排后重跑；2326 模块，产物 648kB JS，有既有的 chunk 体积告警 R-003）
+- 构建：**通过** — `cd app_react && npm run build`（2026-12-15，历史缩略图网格修正后重跑；2327 模块，产物 648kB JS，有既有的 chunk 体积告警 R-003）
 - 静态检查：**通过** — `cd app_react && npm run typecheck`（渲染层 + 主进程两套，2026-12-15 重跑）
 - 推送：**本地提交** — 已完成提交：图片创作三工具统一（`57981a1`）、原位编辑框与图片工具留白（`4c9214f`）、角色提示词联想 / 分辨率按钮 / 整串卡搜索（`8138990`、`b522922`、`8a7eac8`）、翻译应用（`bcd742d`）、工作台外壳（`fadec59`）及本轮三栏重排；由 11:00 自动化统一推
 - 测试：**未执行** — 本轮未跑 `smoke:data` / `verify:canvas` / `verify:segments` 等回归；按 ADR-0004 由用户按需执行（`scene.ts` 新增了纯函数，可跑 `node app_react/scripts/verify-segments.cjs` 看一下）

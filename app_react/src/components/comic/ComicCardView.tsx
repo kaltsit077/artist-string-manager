@@ -10,6 +10,7 @@ import { ImageCropDialog } from './ImageCropDialog';
 import { PositionSliders, ScaleSlider, ScaleStepper } from './PictureControls';
 import { StageZoomControls, useStageView } from './StageView';
 import { ComicWorkbench } from './Workbench';
+import { HistoryGrid } from './HistoryGrid';
 import type { CropRect } from '../../lib/image-edit';
 import { SCALE_DEFAULT } from '../../lib/image-edit';
 import type { ImagePanPatch } from './scene';
@@ -22,7 +23,7 @@ import { applyCrop as sharedApplyCrop, undoCrop, isCropped } from './usePictureE
 import { ContextMenu, Modal } from '../ui/Modal';
 import {
   useComicPeople, useComicHistory, useHistoryThumbMenu, useComicDrop,
-  readImage, blobToDataUrl, downloadUrl, historyImageDataUrl, buildPreview, COMIC_HISTORY_MIME,
+  readImage, blobToDataUrl, downloadUrl, historyImageDataUrl, buildPreview,
   type ComicPreview, type ImageHandoff
 } from './useComicShared';
 import './comic.css';
@@ -365,12 +366,10 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
             点击图片用于{historyTargetLabel}
             {historyTarget.kind !== 'main' && <button type="button" className="quiet small" onClick={() => setHistoryTarget({ kind: 'main' })}>改为用于主图</button>}
           </p>
-          <div className="comic-history-list">{historyImages.map((item: any) => <button type="button" key={item.key} title={`${item.label}（点击用于${historyTargetLabel}，也可拖到头像上）`} onClick={() => void chooseHistoryImage(item.file)}
-            draggable onDragStart={event => {
-              event.dataTransfer.setData(COMIC_HISTORY_MIME, item.file);
-              event.dataTransfer.effectAllowed = 'copy';
-            }}
-            onContextMenu={event => thumbMenu.open(event, item.file)}><img src={item.url} alt="生成历史" loading="lazy" draggable={false}/><span>{item.label}</span></button>)}{!historyImages.length && <p className="comic-hint">暂无生成历史图片</p>}</div>
+          <HistoryGrid items={historyImages} draggable
+            title={item => `${item.label}（点击用于${historyTargetLabel}，也可拖到头像上）`}
+            onPick={file => void chooseHistoryImage(file)}
+            onMenu={(event, file) => thumbMenu.open(event, file)}/>
         </div>
       </>}
       toolbar={<>

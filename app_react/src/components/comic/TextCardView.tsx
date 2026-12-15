@@ -12,6 +12,7 @@ import { BrushMarksPanel, brushWidthOf, useBrushMarks } from './MosaicBrush';
 import { PositionSliders, ScaleSlider, ScaleStepper } from './PictureControls';
 import { StageZoomControls, useStageView } from './StageView';
 import { ComicWorkbench } from './Workbench';
+import { HistoryGrid } from './HistoryGrid';
 import {
   useComicPeople, useComicHistory, useHistoryThumbMenu, useComicDrop,
   readImage, historyImageDataUrl, buildPreview, downloadUrl, type ComicPreview, type ImageHandoff
@@ -153,8 +154,9 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
             点击图片用作{historyTarget === 'main' ? '卡片配图' : '发布者头像'}
             {historyTarget === 'publisher' && <button type="button" className="quiet small" onClick={() => setHistoryTarget('main')}>改为用于配图</button>}
           </p>
-          <div className="comic-history-list">{historyImages.map((item: any) => <button type="button" key={item.key} title={item.label} onClick={() => void chooseHistoryImage(item.file)}
-            onContextMenu={event => thumbMenu.open(event, item.file)}><img src={item.url} alt="生成历史" loading="lazy"/><span>{item.label}</span></button>)}{!historyImages.length && <p className="comic-hint">暂无生成历史图片</p>}</div>
+          <HistoryGrid items={historyImages}
+            onPick={file => void chooseHistoryImage(file)}
+            onMenu={(event, file) => thumbMenu.open(event, file)}/>
         </div>
       </>}
       toolbar={<>
