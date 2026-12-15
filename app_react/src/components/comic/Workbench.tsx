@@ -1,26 +1,64 @@
-import type { ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 
 /**
- * 图片创作三个工具共用的编辑工作台外壳（Word / PS 式）：
- * 一整圈外框里固定三栏——左「文字图层」| 中「工具栏 + 画板（画布 / 预览）」| 右「涂抹打码」。
- * 面板贴边停靠、竖线分隔，不再作为悬浮卡片散落在留白里；三处工具只换栏内内容，版式只有这一份。
+ * 图片创作三个工具共用的三栏工作台外壳（左素材 · 中画布 · 右属性与导出）：
+ * - 左栏 `.comic-bench-assets`：上传入口、工具自己的素材列表、生成历史；
+ * - 中栏 `.comic-bench-main`：顶部工具条 + 画板（卡片预览 / 图片画布）；
+ * - 右栏 `.comic-bench-inspector`：页签（画面 / 文字 / 打码 / 内容）+ 滚动面板 + 底部固定导出区。
+ * 三个工具只换栏内内容，版式与栏宽只有这一份。
  */
-export function ComicWorkbench({ toolbar, text, marks, children }: {
-  /** 中栏顶部工具条（缩放 / 视图缩放 / 历史开关等），三处工具各自传入，版式与颜色由外壳统一定。 */
+export type WorkbenchTab = {
+  key: string;
+  label: string;
+  content: ReactNode;
+};
+
+export function ComicWorkbench({ assets, toolbar, tabs, footer, children }: {
+  /** 左栏：素材与生成历史。 */
+  assets: ReactNode;
+  /** 中栏顶部工具条（画面缩放 / 视图缩放）。 */
   toolbar: ReactNode;
-  /** 左侧停靠栏：文字图层面板。 */
-  text: ReactNode;
-  /** 右侧停靠栏：涂抹打码面板。 */
-  marks: ReactNode;
-  /** 画板上的内容：漫画卡预览 / 图片工具画布 / 文字卡片预览。 */
+  /** 右栏页签面板：第一个页签默认选中；面板保留挂载、只切显隐。 */
+  tabs: WorkbenchTab[];
+  /** 右栏底部固定导出区：导出尺寸 + 导出按钮（+ 图片工具的「用到卡片」）。 */
+  footer?: ReactNode;
+  /** 中栏画板上的内容：漫画卡预览 / 图片工具画布 / 文字卡片预览。 */
   children: ReactNode;
 }) {
-  return <div className="comic-workbench">
-    <aside className="comic-workbench-pane is-text" aria-label="文字图层">{text}</aside>
-    <section className="comic-workbench-main">
-      <div className="comic-preview-toolbar comic-workbench-toolbar">{toolbar}</div>
-      <div className="comic-workbench-pasteboard">{children}</div>
+  const id = useId();
+  const [active, setActive] = useState(tabs[0]?.key ?? '');
+  // 页签集合变化时（不会发生在常驻工具里）回退到第一个，避免出现空白面板。
+  const current = tabs.some(tab => tab.key === active) ? active : tabs[0]?.key ?? '';
+
+  return <div className="comic-bench">
+    <aside className="comic-bench-assets" aria-label="素材与生成历史">{assets}</aside>
+
+    <section className="comic-bench-main" aria-label="画布">
+      <div className="comic-bench-toolbar">{toolbar}</div>
+      <div className="comic-bench-pasteboard">{children}</div>
     </section>
-    <aside className="comic-workbench-pane is-marks" aria-label="涂抹打码">{marks}</aside>
+
+    <aside className="comic-bench-inspector" aria-label="属性与导出">
+      <div className="comic-bench-tabs" role="tablist" aria-label="编辑工具">
+        {tabs.map(tab => {
+          const selected = tab.key === current;
+          return <button key={tab.key} type="button" role="tab"
+            id={`${id}-tab-${tab.key}`}
+            className="comic-bench-tab"
+            aria-selected={selected}
+            aria-controls={`${id}-pane-${tab.key}`}
+            tabIndex={selected ? 0 : -1}
+            onClick={() => setActive(tab.key)}>{tab.label}</button>;
+        })}
+      </div>
+      <div className="comic-bench-body">
+        {tabs.map(tab => <div key={tab.key} role="tabpanel"
+          id={`${id}-pane-${tab.key}`}
+          aria-labelledby={`${id}-tab-${tab.key}`}
+          className="comic-bench-pane"
+          hidden={tab.key !== current}>{tab.content}</div>)}
+      </div>
+      {footer && <div className="comic-bench-footer">{footer}</div>}
+    </aside>
   </div>;
 }

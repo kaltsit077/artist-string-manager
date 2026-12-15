@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Crop, Download, ImagePlus, PanelRightClose, PanelRightOpen, RotateCcw } from 'lucide-react';
+import { Crop, Download, ImagePlus, RotateCcw } from 'lucide-react';
 import { remapPercent, type CropRect } from '../../lib/image-edit';
 import {
   blobToDataUrl, downloadUrl, historyImageDataUrl, readImage, useComicDrop, useComicHistory,
@@ -39,7 +39,6 @@ export function ImageWorkbench({ active = true, onSend }: {
   const [cropOpen, setCropOpen] = useState(false);
   const [multiplier, setMultiplier] = useState<1 | 2 | 4>(2);
   const [preview, setPreview] = useState<ComicPreview | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(true);
   /** 发送到卡片要现成成像，大图解码需要几百毫秒：按钮上给出进度，避免连点与「没反应」。 */
   const [sending, setSending] = useState<'comic' | 'textcard' | ''>('');
   const { images: historyImages } = useComicHistory(active);
@@ -165,144 +164,137 @@ export function ImageWorkbench({ active = true, onSend }: {
   };
 
   return <div className="comic-page image-tool-page" style={active ? undefined : { display: 'none' }}>
-    <aside className="comic-editor">
-      <div className="comic-heading">
-        <div><small>图片创作 / 图片工具</small><h1>图片工具</h1></div>
-        <button className="primary" disabled={!src || !view} onClick={() => void openPreview()}><Download size={15}/> 导出 PNG</button>
-      </div>
-      <label className="comic-upload">
-        <input ref={uploadRef} type="file" accept="image/*" onChange={e => openFile(e.target.files?.[0])}/>
-        <ImagePlus size={20}/>
-        <span><b>{src ? '更换图片' : '上传图片'}</b><small>点击选择，或直接拖到右侧画布</small></span>
-      </label>
-      <button type="button" className="ghost small comic-history-trigger" onClick={() => setHistoryOpen(true)}>从生成历史选图片</button>
-
-      <section className="comic-fields">
-        <div className="comic-section-title"><h2>裁剪</h2></div>
-        <div className="image-crop-actions">
-          <button type="button" className="primary" disabled={!src} onClick={() => setCropOpen(true)}><Crop size={15}/> 裁剪画面</button>
-          {editor.cropped && <button type="button" className="ghost" onClick={() => void undoCropNow()}><RotateCcw size={14}/> 撤销裁剪</button>}
-        </div>
-        <p className="comic-hint">裁剪在弹窗里选范围（自由比例或预设比例）；确认后画布变为框内画面，原图始终留住可随时撤销，已有的文字 / 打码按画面比例跟着裁。</p>
-      </section>
-
-      <section className="comic-fields">
-        <div className="comic-section-title"><h2>图片调整</h2></div>
-        <div className="comic-inline">
-          <ScaleSlider value={scale} onChange={editor.setScale} disabled={!src}/>
-        </div>
-        <div className="comic-inline">
-          <PositionSliders x={position.x} y={position.y}
-            onChangeX={x => editor.setPosition({ x })} onChangeY={y => editor.setPosition({ y })} disabled={!src}/>
-        </div>
-        <p className="comic-hint">缩放不锁档位（0.2×–8×）：滑杆、滚轮或拖画面四角连续缩放；拖动图片调整位置；导出与预览用同一份缩放和位置。</p>
-      </section>
-
-      {onSend && <section className="comic-fields">
-        <h2>用到卡片</h2>
-        <div className="image-send-row">
-          <button type="button" className="ghost" disabled={!src || !view || Boolean(sending)} onClick={() => void sendTo('comic')}>
-            {sending === 'comic' ? '正在生成…' : '用作漫画主图'}
-          </button>
-          <button type="button" className="ghost" disabled={!src || !view || Boolean(sending)} onClick={() => void sendTo('textcard')}>
-            {sending === 'textcard' ? '正在生成…' : '用作文字卡片配图'}
-          </button>
-        </div>
-        <p className="comic-hint">传当前画面（含裁剪与缩放）；文字图层不烘焙，进卡片后仍可用同一套编辑器继续加。</p>
-      </section>}
-
-      <section className="comic-fields">
-        <h2>导出</h2>
-        <div className="comic-inline">
-          <label>尺寸档位<select value={multiplier} onChange={e => setMultiplier(Number(e.target.value) as 1 | 2 | 4)}>
-            <option value={1}>1× 原尺寸</option><option value={2}>2×</option><option value={4}>4×</option>
-          </select></label>
-          <label>输出像素<input readOnly value={view ? `${Math.round(view.w) * multiplier} × ${Math.round(view.h) * multiplier}` : '—'}/></label>
-        </div>
-        <p className="comic-hint">{editor.cropped ? '导出裁剪后的画面（含缩放与位置）；撤销裁剪可回到整张原图。' : '导出当前画面（未裁剪时就是整张图）。'}</p>
-      </section>
-    </aside>
-
-    <main className={`comic-preview-area workbench-preview image-tool-preview${historyOpen ? ' has-history' : ''}`}>
-      {/* 三处工具共用同一套工作台外壳：左文字图层、中工具栏 + 画板、右涂抹打码，全部收在一圈外框里。 */}
-      <ComicWorkbench
-        text={<TextLayerPanel
-          layers={textLayers.layers} selectedId={textLayers.selectedId}
-          onSelect={selectText}
-          onPatch={textLayers.patch}
-          onDuplicate={textLayers.duplicate}
-          onRemove={textLayers.remove}
-          onAdd={() => textLayers.add(natural.w || 840)} addDisabled={!src}
-          emptyHint={src
-            ? '还没有文字图层，点右上角「添加文字」；文字可直接在画面上拖动 / 缩放 / 旋转。'
-            : '上传图片后可以添加文字（竖排、描边、旋转均可直接在画面上操作）。'}
-          optionsHint="可直接在画面上拖动"
-        />}
-        marks={<BrushMarksPanel
-          marks={marksHook.marks} brush={marksHook.brush} canvasWidth={view?.w ?? 0}
-          painting={marksHook.brushing} disabled={!src}
-          onBrush={marksHook.setBrush}
-          onToggle={marksHook.toggle}
-          onUndo={marksHook.undo}
-          onClear={marksHook.clear}
-        />}
-        toolbar={<>
-          <span className="image-tool-tip">{selectedImage ? '拖画框四角缩放画面，拖图片调整位置' : '拖文字定位；选中后拖四角缩放、拖上方圆点旋转；双击原位编辑'}</span>
-          <button type="button" className="ghost small" disabled={!src} onClick={() => setCropOpen(true)}><Crop size={13}/> 裁剪画面</button>
-          <ScaleStepper value={scale} disabled={!src} onChange={editor.setScale} onReset={editor.resetView}/>
-          <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!src}/>
-          <button type="button" className="ghost small" onClick={() => setHistoryOpen(value => !value)}
-            aria-label={historyOpen ? '收起生成历史' : '展开生成历史'} title={historyOpen ? '收起生成历史' : '展开生成历史'}>
-            {historyOpen ? <PanelRightClose size={15}/> : <PanelRightOpen size={15}/>} 历史
-          </button>
-        </>}>
-        {/* 画板 = 工具栏下方整块底色区：画布按图片比例居中，外层宽度由同一份比例算式给出。 */}
-        <div className="image-tool-stage" style={{
-          width: `min(100%, 980px, calc(${((view?.w ?? 3) / (view?.h ?? 4)).toFixed(4)} * (100vh - 250px)))`
-        }}>
-          <div className={`image-stage${drop.target === 'image' ? ' is-drag-over' : ''}`}
-            style={view ? { aspectRatio: `${view.w} / ${view.h}` } : { aspectRatio: '3 / 4' }}
-            onDragOver={e => drop.over(e, 'image')}
-            onDragLeave={e => drop.leave(e, 'image')}
-            onDrop={e => drop.drop(e, 'image', files => openFile(files[0]))}>
-            {!src && <div className="comic-empty-image"><button type="button" onClick={() => uploadRef.current?.click()}><ImagePlus size={18}/><span>选择图片，或拖入图片</span></button></div>}
-            {src && !ready && <div className="image-stage-loading">正在读取图片…</div>}
-            {src && imageScene && <CanvasStage className="image-tool-scene"
-              scene={imageScene}
-              view={stageView.view}
-              onViewChange={stageView.setView}
-              selectedId={textLayers.selectedId}
-              selectedImage={selectedImage}
-              painting={marksHook.brushing}
-              brushWidth={brushWidthOf(imageScene.width, marksHook.brush)}
-              onStroke={marksHook.add}
-              onSelectText={selectText}
-              onSelectImage={selectImage}
-              onMoveText={(id, x, y) => textLayers.patch(id, { x, y })}
-              onResizeText={(id, fontSize) => textLayers.patch(id, { fontSize })}
-              onRotateText={(id, rotate) => textLayers.patch(id, { rotate })}
-              onScaleImage={next => editor.setScale(next)}
-              onMoveImage={patch => editor.setPosition({
-                ...(patch.x !== undefined ? { x: patch.x } : {}),
-                ...(patch.y !== undefined ? { y: patch.y } : {})
-              })}
-              editingId={textLayers.editingId}
-              onEditText={id => { selectText(id); textLayers.setEditingId(id); }}
-              onTextChange={(id, text) => textLayers.patch(id, { text })}
-              onEndEdit={() => textLayers.setEditingId(null)} />}
+    <ComicWorkbench
+      assets={<>
+        <label className="comic-upload">
+          <input ref={uploadRef} type="file" accept="image/*" onChange={e => openFile(e.target.files?.[0])}/>
+          <ImagePlus size={20}/>
+          <span><b>{src ? '更换图片' : '上传图片'}</b><small>点击选择，或直接拖入画布</small></span>
+        </label>
+        <div className="comic-assets-section">
+          <div className="comic-assets-head">
+            <span>生成历史</span><small>{historyImages.length ? `${historyImages.length} 张` : ''}</small>
+          </div>
+          <p className="comic-assets-note">点击图片用作待编辑底图</p>
+          <div className="comic-history-list">
+            {historyImages.map(item => <button type="button" key={item.key} title={item.label}
+              onClick={() => void chooseHistoryImage(item.file)}
+              onContextMenu={event => thumbMenu.open(event, item.file)}>
+              <img src={item.url} alt="生成历史" loading="lazy"/><span>{item.label}</span>
+            </button>)}
+            {!historyImages.length && <p className="comic-hint">暂无生成历史图片</p>}
           </div>
         </div>
-      </ComicWorkbench>
-
-      {historyOpen && <aside className="comic-history-rail">
-        <b>生成历史</b><small>点击图片用作待编辑底图</small>
-        <div className="comic-history-list">{historyImages.map(item => <button type="button" key={item.key} title={item.label}
-          onClick={() => void chooseHistoryImage(item.file)}
-          onContextMenu={event => thumbMenu.open(event, item.file)}>
-          <img src={item.url} alt="生成历史" loading="lazy"/><span>{item.label}</span>
-        </button>)}{!historyImages.length && <p className="comic-hint">暂无生成历史图片</p>}</div>
-      </aside>}
-    </main>
+      </>}
+      toolbar={<>
+        <ScaleStepper value={scale} disabled={!src} onChange={editor.setScale} onReset={editor.resetView}/>
+        <span className="comic-bench-spacer"/>
+        <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!src}/>
+      </>}
+      tabs={[
+        {
+          key: 'picture', label: '画面', content: <>
+            <section className="comic-fields">
+              <div className="comic-section-title"><h2>裁剪</h2></div>
+              <div className="image-crop-actions">
+                <button type="button" className="primary" disabled={!src} onClick={() => setCropOpen(true)}><Crop size={15}/> 裁剪画面</button>
+                {editor.cropped && <button type="button" className="ghost" onClick={() => void undoCropNow()}><RotateCcw size={14}/> 撤销裁剪</button>}
+              </div>
+              <p className="comic-hint">裁剪在弹窗里选范围（自由比例或预设比例）；确认后画布变为框内画面，原图始终留住可随时撤销，已有的文字 / 打码按画面比例跟着裁。</p>
+            </section>
+            <section className="comic-fields">
+              <div className="comic-section-title"><h2>图片调整</h2></div>
+              <div className="comic-inline">
+                <ScaleSlider value={scale} onChange={editor.setScale} disabled={!src}/>
+              </div>
+              <div className="comic-inline">
+                <PositionSliders x={position.x} y={position.y}
+                  onChangeX={x => editor.setPosition({ x })} onChangeY={y => editor.setPosition({ y })} disabled={!src}/>
+              </div>
+              <p className="comic-hint">缩放不锁档位（0.2×–8×）：滑杆、滚轮或拖画面四角连续缩放；拖动图片调整位置；导出与预览用同一份缩放和位置。</p>
+            </section>
+          </>
+        },
+        {
+          key: 'text', label: '文字', content: <TextLayerPanel
+            layers={textLayers.layers} selectedId={textLayers.selectedId}
+            onSelect={selectText}
+            onPatch={textLayers.patch}
+            onDuplicate={textLayers.duplicate}
+            onRemove={textLayers.remove}
+            onAdd={() => textLayers.add(natural.w || 840)} addDisabled={!src}
+            emptyHint={src
+              ? '还没有文字图层，点右上角「添加文字」；文字可直接在画面上拖动 / 缩放 / 旋转。'
+              : '上传图片后可以添加文字（竖排、描边、旋转均可直接在画面上操作）。'}
+            optionsHint="可直接在画面上拖动"
+          />
+        },
+        {
+          key: 'marks', label: '打码', content: <BrushMarksPanel
+            marks={marksHook.marks} brush={marksHook.brush} canvasWidth={view?.w ?? 0}
+            painting={marksHook.brushing} disabled={!src}
+            onBrush={marksHook.setBrush}
+            onToggle={marksHook.toggle}
+            onUndo={marksHook.undo}
+            onClear={marksHook.clear}
+          />
+        }
+      ]}
+      footer={<>
+        <label className="comic-bench-export">导出尺寸
+          <select value={multiplier} onChange={e => setMultiplier(Number(e.target.value) as 1 | 2 | 4)}>
+            <option value={1}>1× 原尺寸</option><option value={2}>2×</option><option value={4}>4×</option>
+          </select>
+          <span className="comic-bench-export-size">{view ? `${Math.round(view.w) * multiplier} × ${Math.round(view.h) * multiplier} px` : '尚未载入图片'}</span>
+        </label>
+        <button type="button" className="primary" disabled={!src || !view} onClick={() => void openPreview()}><Download size={15}/> 导出 PNG</button>
+        {onSend && <div className="comic-bench-footer-row">
+          <button type="button" className="ghost" disabled={!src || !view || Boolean(sending)} title="传当前画面（含裁剪与缩放）；文字图层不烘焙，进卡片后仍可继续编辑"
+            onClick={() => void sendTo('comic')}>{sending === 'comic' ? '正在生成…' : '用作漫画主图'}</button>
+          <button type="button" className="ghost" disabled={!src || !view || Boolean(sending)} title="传当前画面（含裁剪与缩放）；文字图层不烘焙，进卡片后仍可继续编辑"
+            onClick={() => void sendTo('textcard')}>{sending === 'textcard' ? '正在生成…' : '用作文字卡片配图'}</button>
+        </div>}
+      </>}
+    >
+      {/* 画板 = 工具条下方整块底色区：画布按图片比例居中，外层宽度按可用高度与图片比例算。 */}
+      <div className="image-tool-stage" style={{
+        width: view
+          ? `min(100%, 980px, calc(${(view.w / view.h).toFixed(4)} * (100vh - 220px)))`
+          : 'min(100%, 360px)'
+      }}>
+        <div className={`image-stage${!src ? ' is-empty' : ''}${drop.target === 'image' ? ' is-drag-over' : ''}`}
+          style={view ? { aspectRatio: `${view.w} / ${view.h}` } : { aspectRatio: '3 / 4' }}
+          onDragOver={e => drop.over(e, 'image')}
+          onDragLeave={e => drop.leave(e, 'image')}
+          onDrop={e => drop.drop(e, 'image', files => openFile(files[0]))}>
+          {!src && <div className="comic-empty-image"><button type="button" onClick={() => uploadRef.current?.click()}><ImagePlus size={18}/><span>选择图片，或拖入图片</span></button></div>}
+          {src && !ready && <div className="image-stage-loading">正在读取图片…</div>}
+          {src && imageScene && <CanvasStage className="image-tool-scene"
+            scene={imageScene}
+            view={stageView.view}
+            onViewChange={stageView.setView}
+            selectedId={textLayers.selectedId}
+            selectedImage={selectedImage}
+            painting={marksHook.brushing}
+            brushWidth={brushWidthOf(imageScene.width, marksHook.brush)}
+            onStroke={marksHook.add}
+            onSelectText={selectText}
+            onSelectImage={selectImage}
+            onMoveText={(id, x, y) => textLayers.patch(id, { x, y })}
+            onResizeText={(id, fontSize) => textLayers.patch(id, { fontSize })}
+            onRotateText={(id, rotate) => textLayers.patch(id, { rotate })}
+            onScaleImage={next => editor.setScale(next)}
+            onMoveImage={patch => editor.setPosition({
+              ...(patch.x !== undefined ? { x: patch.x } : {}),
+              ...(patch.y !== undefined ? { y: patch.y } : {})
+            })}
+            editingId={textLayers.editingId}
+            onEditText={id => { selectText(id); textLayers.setEditingId(id); }}
+            onTextChange={(id, text) => textLayers.patch(id, { text })}
+            onEndEdit={() => textLayers.setEditingId(null)} />}
+        </div>
+      </div>
+    </ComicWorkbench>
 
     <Modal open={Boolean(preview)} title="导出预览" subtitle={`${editor.cropped ? '裁剪后成像' : '完整画面'} · ${preview?.width ?? 0} × ${preview?.height ?? 0} px`}
       onClose={() => setPreview(null)} size="md"

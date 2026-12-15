@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Crop, Download, ImagePlus, PanelRightClose, PanelRightOpen, Pencil, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Crop, Download, ImagePlus, Pencil, RotateCcw, Trash2 } from 'lucide-react';
 import { CARD_WIDTH, FRAME_FADE_H, FRAME_H_MAX, FRAME_H_MIN, cardScene, comicAvatarSize, comicFrameHeight, comicGap, likerNames, loadImage, renderComicCard, type ComicCardData, type ComicPicture } from './render';
 import { moveItem, RowDragHandle, useRowDrag } from '../ui/useRowDrag';
 import { TextLayerPanel, useTextLayers } from './TextLayers';
@@ -87,7 +87,6 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
   const { characters, upsertPerson, renamePerson: renameSavedPerson, removePerson } = useComicPeople();
   const { images: historyImages } = useComicHistory(active);
   const [batch, setBatch] = useState<string[]>([]);
-  const [historyOpen, setHistoryOpen] = useState(true);
   const [historyTarget, setHistoryTarget] = useState<{ kind: 'main' | 'publisher' | 'comment'; index?: number }>({ kind: 'main' });
   const thumbMenu = useHistoryThumbMenu();
   const drop = useComicDrop();
@@ -212,15 +211,17 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
     const data = await historyImageDataUrl(file);
     if (!data) return;
     if (historyTarget.kind === 'main') setCard(value => ({ ...value, images: [...value.images, { src: data }] }));
-    else if (historyTarget.kind === 'publisher') setPublisherAvatar(data);
-    else if (historyTarget.index != null) setCommentAvatar(historyTarget.index, data);
+    else if (historyTarget.kind === 'publisher') { setPublisherAvatar(data); setHistoryTarget({ kind: 'main' }); }
+    else if (historyTarget.index != null) { setCommentAvatar(historyTarget.index, data); setHistoryTarget({ kind: 'main' }); }
   };
   /** 从历史栏把缩略图直接拖到某个头像：落点由投放处指定，不看 historyTarget。 */
   const dropHistoryAvatar = async (file: string, apply: (avatar: string) => void) => {
     const data = await historyImageDataUrl(file);
     if (data) apply(data);
   };
-  const openHistory = (target: typeof historyTarget) => { setHistoryTarget(target); setHistoryOpen(true); };
+  /** 历史常驻左栏：这里只记「点下一张图给谁用」，用完主图 / 头像后回到默认的主图。 */
+  const openHistory = (target: typeof historyTarget) => setHistoryTarget(target);
+  const historyTargetLabel = historyTarget.kind === 'main' ? '漫画主图' : historyTarget.kind === 'publisher' ? '发布者头像' : '评论者头像';
 
   /** 导出内容就是卡片本身：圆角外透明，不带预览页的灰底。 */
   const buildCard = async (images = card.images) => renderComicCard({
@@ -330,111 +331,97 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
   const likers = likerNames(card.likedBy);
 
   return <div className="comic-page" style={active ? undefined : { display: 'none' }}>
-    <aside className="comic-editor">
-      <div className="comic-heading"><div><small>创作工具</small><h1>漫画动态卡片</h1></div><button className="primary" onClick={() => void openPreview()} disabled={!card.images.length}><Download size={15}/> 导出 PNG</button></div>
-      <label className={`comic-upload${drop.target === 'main' ? ' is-drag-over' : ''}`} onDragOver={e => drop.over(e, 'main')} onDragLeave={e => drop.leave(e, 'main')} onDrop={e => void drop.drop(e, 'main', files => upload(files))}><input ref={input} type="file" accept="image/*" multiple onChange={e => void upload(Array.from(e.target.files || []))}/><ImagePlus size={20}/><span><b>{card.images.length ? `已选 ${card.images.length} 张 · 点击追加` : '上传漫画图片'}</b><small>可多选，按顺序拼接；也可直接拖入预览</small></span></label>
-      {card.images.length > 0 && <div className="comic-image-list" ref={imageDrag.listRef}>
-        {card.images.map((picture, i) => <div className="comic-image-item" {...imageDrag.rowProps(i)}
-          key={picture.src}>
-          <img src={picture.src} alt={`第 ${i + 1} 张`}/>
-          <span>第 {i + 1} 张{picture.original && <small className="comic-image-tag">已裁剪</small>}</span>
-          <div className="comic-image-actions">
-            <RowDragHandle drag={imageDrag} index={i} label={`拖动第 ${i + 1} 张调整顺序`} />
-            <button type="button" className="ghost small" aria-label={`裁剪第 ${i + 1} 张`} title="裁剪这张画面" onClick={() => setCropTarget(i)}><Crop size={13}/></button>
-            <button type="button" className="ghost small" aria-label={`上移第 ${i + 1} 张`} title="上移" disabled={i === 0} onClick={() => moveImage(i, -1)}><ArrowUp size={13}/></button>
-            <button type="button" className="ghost small" aria-label={`下移第 ${i + 1} 张`} title="下移" disabled={i === card.images.length - 1} onClick={() => moveImage(i, 1)}><ArrowDown size={13}/></button>
-            <button type="button" className="ghost small" aria-label={`删除第 ${i + 1} 张`} title="删除" onClick={() => removeImage(i)}><Trash2 size={13}/></button>
+    <ComicWorkbench
+      assets={<>
+        <label className={`comic-upload${drop.target === 'main' ? ' is-drag-over' : ''}`} onDragOver={e => drop.over(e, 'main')} onDragLeave={e => drop.leave(e, 'main')} onDrop={e => void drop.drop(e, 'main', files => upload(files))}><input ref={input} type="file" accept="image/*" multiple onChange={e => void upload(Array.from(e.target.files || []))}/><ImagePlus size={20}/><span><b>{card.images.length ? `已选 ${card.images.length} 张 · 点击追加` : '上传漫画图片'}</b><small>可多选，按顺序拼接；也可直接拖入预览</small></span></label>
+        {card.images.length > 0 && <div className="comic-assets-section">
+          <div className="comic-assets-head"><span>已选图片</span><small>{card.images.length} 张</small></div>
+          <div className="comic-image-list" ref={imageDrag.listRef}>
+            {card.images.map((picture, i) => <div className="comic-image-item" {...imageDrag.rowProps(i)}
+              key={picture.src}>
+              <img src={picture.src} alt={`第 ${i + 1} 张`}/>
+              <span>第 {i + 1} 张{picture.original && <small className="comic-image-tag">已裁剪</small>}</span>
+              <div className="comic-image-actions">
+                <RowDragHandle drag={imageDrag} index={i} label={`拖动第 ${i + 1} 张调整顺序`} />
+                <button type="button" className="ghost small" aria-label={`裁剪第 ${i + 1} 张`} title="裁剪这张画面" onClick={() => setCropTarget(i)}><Crop size={13}/></button>
+                <button type="button" className="ghost small" aria-label={`上移第 ${i + 1} 张`} title="上移" disabled={i === 0} onClick={() => moveImage(i, -1)}><ArrowUp size={13}/></button>
+                <button type="button" className="ghost small" aria-label={`下移第 ${i + 1} 张`} title="下移" disabled={i === card.images.length - 1} onClick={() => moveImage(i, 1)}><ArrowDown size={13}/></button>
+                <button type="button" className="ghost small" aria-label={`删除第 ${i + 1} 张`} title="删除" onClick={() => removeImage(i)}><Trash2 size={13}/></button>
+              </div>
+              {/* 拼接时每张图各自左右挪：只改这一张的 offsetX，不影响别的图。 */}
+              {card.images.length > 1 && <label className="comic-image-offset">左右 {Math.round(picture.offsetX ?? 50)}%
+                <input type="range" min="0" max="100" step="1" value={picture.offsetX ?? 50}
+                  onChange={e => setCard(value => ({
+                    ...value,
+                    images: value.images.map((item, n) => (n === i ? { ...item, offsetX: Number(e.target.value) } : item))
+                  }))}/>
+              </label>}
+            </div>)}
           </div>
-          {/* 拼接时每张图各自左右挪：只改这一张的 offsetX，不影响别的图。 */}
-          {card.images.length > 1 && <label className="comic-image-offset">左右 {Math.round(picture.offsetX ?? 50)}%
-            <input type="range" min="0" max="100" step="1" value={picture.offsetX ?? 50}
-              onChange={e => setCard(value => ({
-                ...value,
-                images: value.images.map((item, n) => (n === i ? { ...item, offsetX: Number(e.target.value) } : item))
-              }))}/>
-          </label>}
-        </div>)}
-      </div>}
-      <button type="button" className="ghost small" onClick={() => openHistory({ kind: 'main' })}>从生成历史追加漫画图片</button>
-
-      <section className="comic-fields">
-        <h2>动态内容</h2>
-        <label>动态标题<input value={card.title} onChange={e => patch({ title: e.target.value })}/></label>
-        <label>正文<textarea rows={3} value={card.body} onChange={e => patch({ body: e.target.value })}/></label>
-        <p className="comic-hint">正文里用 ||文字|| 包住的内容会盖上一块马赛克，预览与导出同一套图样；图片上的打码用上方「涂抹打码」直接画。</p>
-        <div className="comic-person-block">
-          <h3>发布者</h3>
-          <PersonField label="发布者" name={card.username} avatar={card.avatar} presets={characters}
-            avatarSize={comicAvatarSize(card.avatarSize)}
-            onApply={applyPublisher} onAvatar={setPublisherAvatar}
-            onAvatarSize={size => patch({ avatarSize: size })}
-            onRename={renamePerson} onRemove={removePerson}
-            onPickHistory={() => openHistory({ kind: 'publisher' })} />
-        </div>
-      </section>
-
-      <section className="comic-fields">
-        <div className="comic-section-title">
-          <h2>图片调整</h2>
-          {card.images.length === 1 && <button type="button" className="ghost small" onClick={() => setCropTarget(0)}><Crop size={14}/> 裁剪画面</button>}
-          {croppedCount > 0 && <button type="button" className="ghost small" onClick={undoAllCrop}><RotateCcw size={14}/> 撤销裁剪</button>}
-        </div>
-        <div className="comic-inline">
-          {card.images.length <= 1 && <label>适配方式<select value={card.fit} onChange={e => patch({ fit: e.target.value as ComicCardData['fit'] })}><option value="cover">填满裁切</option><option value="contain">完整显示</option></select></label>}
-          <ScaleSlider value={card.scale} onChange={next => patch({ scale: next })} disabled={!card.images.length}/>
-        </div>
-        <div className="comic-inline">
-          <label>图片显示高度 {comicFrameHeight(card.frameH)} px<input type="range" min={FRAME_H_MIN} max={FRAME_H_MAX} step="10" value={comicFrameHeight(card.frameH)} onChange={e => patch({ frameH: Number(e.target.value) })}/></label>
-          {card.images.length > 1 && <button type="button" className="ghost small" onClick={fitFrame}>按内容定高</button>}
-        </div>
-        {card.images.length > 1 && <label>拼接间距 {comicGap(card.gap)} px<input type="range" min="0" max="24" step="1" value={comicGap(card.gap)} onChange={e => patch({ gap: Number(e.target.value) })}/></label>}
-        <p className="comic-hint">{card.images.length > 1
-          ? `按第 1 → 第 ${card.images.length} 张的顺序自上而下拼接；每张的左右位置在图片列表里单独调，也可直接在预览上左右拖那张图。框高决定露出多少，垂直位置决定从哪一段看起。要裁单张，用列表里那张的裁剪按钮。`
-          : croppedCount
-            ? '这张图已裁剪：填满裁切/完整显示、缩放与位置都作用在裁剪后的画面上，「撤销裁剪」回到整张原图。'
-            : '图片框就是卡片上的显示窗口：长图调高框（最高 6000 px）、再用垂直位置挑要露出的那一段；「裁剪画面」可直接框出只保留的那一块。'}</p>
-        {card.images.length <= 1 && <div className="comic-inline">
-          <PositionSliders x={card.x} y={card.y}
-            onChangeX={x => patch({ x })} onChangeY={y => patch({ y })} disabled={!card.images.length}/>
         </div>}
-        {card.images.length > 1 && <label>垂直位置<input type="range" min="0" max="100" step="0.1" value={card.y} onChange={e => patch({ y: Number(e.target.value) })}/></label>}
-      </section>
-
-      <section className="comic-fields">
-        <div className="comic-section-title"><h2>互动</h2></div>
-        <label>点赞者（可多选）</label>
-        <LikerField value={likers} presets={characters} onChange={names => patch({ likedBy: names })} />
-        <p className="comic-hint">{likers.length
-          ? `卡片显示「${likers.join('，')} 点赞了此帖」：名字青色在前，末尾「点赞了此帖」加粗。`
-          : '没选人时是灰色描边圆 +「点赞」；选中谁，卡片就写出谁。'}</p>
-        <div className="comic-inline">
-          <label>收藏数量<input type="number" min="0" max="9999999" value={card.favoriteCount ?? 0} onChange={e => patch({ favoriteCount: Number(e.target.value) })}/></label>
-          <label>点赞数量<input type="number" min="0" max="9999999" value={card.likeCount ?? 0} onChange={e => patch({ likeCount: Number(e.target.value) })}/></label>
+        <div className="comic-assets-section">
+          <div className="comic-assets-head"><span>生成历史</span><small>{historyImages.length ? `${historyImages.length} 张` : ''}</small></div>
+          <p className="comic-assets-note">
+            点击图片用于{historyTargetLabel}
+            {historyTarget.kind !== 'main' && <button type="button" className="quiet small" onClick={() => setHistoryTarget({ kind: 'main' })}>改为用于主图</button>}
+          </p>
+          <div className="comic-history-list">{historyImages.map((item: any) => <button type="button" key={item.key} title={`${item.label}（点击用于${historyTargetLabel}，也可拖到头像上）`} onClick={() => void chooseHistoryImage(item.file)}
+            draggable onDragStart={event => {
+              event.dataTransfer.setData(COMIC_HISTORY_MIME, item.file);
+              event.dataTransfer.effectAllowed = 'copy';
+            }}
+            onContextMenu={event => thumbMenu.open(event, item.file)}><img src={item.url} alt="生成历史" loading="lazy" draggable={false}/><span>{item.label}</span></button>)}{!historyImages.length && <p className="comic-hint">暂无生成历史图片</p>}</div>
         </div>
-        <p className="comic-hint">数量只作记录，不会画到卡片上。</p>
-        <p className="comic-hint">评论在卡片里的评论区直接改：点某条评论右侧的铅笔（或它的头像），会在它下面展开一条紧凑编辑条，选人物、换头像、回复、删除都在这里；双击文字或名字仍是原位修改，底部「＋ 添加评论」写新评论。</p>
-      </section>
-
-      <section className="comic-fields">
-        <h2>批量合成</h2>
-        <label className={`comic-file-dropzone${drop.target === 'batch' ? ' is-drag-over' : ''}`} onDragOver={e => drop.over(e, 'batch')} onDragLeave={e => drop.leave(e, 'batch')} onDrop={e => void drop.drop(e, 'batch', async files => setBatch(await Promise.all(files.map(readImage))))}><span>{batch.length ? `已选择 ${batch.length} 张 · 点击更换或拖入图片` : '点击选择多张图片，或直接拖入多张'}</span><input type="file" accept="image/*" multiple onChange={async e => setBatch(await Promise.all(Array.from(e.target.files || []).map(readImage)))}/></label>
-        <p className="comic-hint">{batch.length ? `已选择 ${batch.length} 张。批量导出会逐张下载 PNG。` : '使用同一套文字和评论，为多张漫画分别导出。'}</p>
-        <button className="ghost" disabled={!batch.length} onClick={async () => {
-          for (let i = 0; i < batch.length; i++) {
-            const { blob } = await buildCard([{ src: batch[i] }]);
-            const url = URL.createObjectURL(blob);
-            downloadUrl(url, `comic-card-${i + 1}.png`);
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
-            await new Promise(r => setTimeout(r, 180));
-          }
-        }}><Download size={15}/> 导出全部</button>
-      </section>
-    </aside>
-
-    <div className="comic-preview-wrap">
-      <main className={`comic-preview-area workbench-preview${historyOpen ? ' has-history' : ''}`}>
-        <ComicWorkbench
-          text={<TextLayerPanel
+      </>}
+      toolbar={<>
+        <ScaleStepper value={card.scale} disabled={!card.images.length}
+          onChange={next => patch({ scale: next })}
+          onReset={() => patch({
+            scale: SCALE_DEFAULT, x: 50, y: 50,
+            images: card.images.map(item => ({ ...item, offsetX: 50 }))
+          })}/>
+        <span className="comic-bench-spacer"/>
+        <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!card.images.length}/>
+      </>}
+      tabs={[
+        {
+          key: 'picture', label: '画面', content: <>
+            <section className="comic-fields">
+              <div className="comic-section-title">
+                <h2>裁剪</h2>
+                {card.images.length === 1 && <button type="button" className="ghost small" onClick={() => setCropTarget(0)}><Crop size={14}/> 裁剪画面</button>}
+                {croppedCount > 0 && <button type="button" className="ghost small" onClick={undoAllCrop}><RotateCcw size={14}/> 撤销裁剪</button>}
+              </div>
+              <p className="comic-hint">{card.images.length > 1
+                ? '多图拼接时每张图在左栏「已选图片」里单独裁剪；「撤销裁剪」会把所有裁过的图恢复成原图。'
+                : '裁剪在弹窗里选范围；确认后卡片只保留框内画面，原图留住可随时撤销。'}</p>
+            </section>
+            <section className="comic-fields">
+              <div className="comic-section-title"><h2>图片调整</h2></div>
+              <div className="comic-inline">
+                {card.images.length <= 1 && <label>适配方式<select value={card.fit} onChange={e => patch({ fit: e.target.value as ComicCardData['fit'] })}><option value="cover">填满裁切</option><option value="contain">完整显示</option></select></label>}
+                <ScaleSlider value={card.scale} onChange={next => patch({ scale: next })} disabled={!card.images.length}/>
+              </div>
+              <div className="comic-inline">
+                <label>图片显示高度 {comicFrameHeight(card.frameH)} px<input type="range" min={FRAME_H_MIN} max={FRAME_H_MAX} step="10" value={comicFrameHeight(card.frameH)} onChange={e => patch({ frameH: Number(e.target.value) })}/></label>
+                {card.images.length > 1 && <button type="button" className="ghost small" onClick={fitFrame}>按内容定高</button>}
+              </div>
+              {card.images.length > 1 && <label>拼接间距 {comicGap(card.gap)} px<input type="range" min="0" max="24" step="1" value={comicGap(card.gap)} onChange={e => patch({ gap: Number(e.target.value) })}/></label>}
+              <p className="comic-hint">{card.images.length > 1
+                ? `按第 1 → 第 ${card.images.length} 张的顺序自上而下拼接；每张的左右位置在左栏图片列表里单独调，也可直接在预览上左右拖那张图。框高决定露出多少，垂直位置决定从哪一段看起。要裁单张，用列表里那张的裁剪按钮。`
+                : croppedCount
+                  ? '这张图已裁剪：填满裁切/完整显示、缩放与位置都作用在裁剪后的画面上，「撤销裁剪」回到整张原图。'
+                  : '图片框就是卡片上的显示窗口：长图调高框（最高 6000 px）、再用垂直位置挑要露出的那一段；「裁剪画面」可直接框出只保留的那一块。'}</p>
+              {card.images.length <= 1 && <div className="comic-inline">
+                <PositionSliders x={card.x} y={card.y}
+                  onChangeX={x => patch({ x })} onChangeY={y => patch({ y })} disabled={!card.images.length}/>
+              </div>}
+              {card.images.length > 1 && <label>垂直位置<input type="range" min="0" max="100" step="0.1" value={card.y} onChange={e => patch({ y: Number(e.target.value) })}/></label>}
+            </section>
+          </>
+        },
+        {
+          key: 'text', label: '文字', content: <TextLayerPanel
             layers={textLayers.layers}
             selectedId={textLayers.selectedId}
             onSelect={selectText}
@@ -444,8 +431,10 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
             onAdd={addText}
             emptyHint="添加文字后，可直接在卡片上拖动定位，拖四角缩放、拖上方圆点旋转。"
             optionsHint="可直接在卡片上拖动"
-          />}
-          marks={<BrushMarksPanel
+          />
+        },
+        {
+          key: 'marks', label: '打码', content: <BrushMarksPanel
             marks={marksHook.marks}
             brush={marksHook.brush}
             canvasWidth={CARD_WIDTH}
@@ -455,20 +444,66 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
             onToggle={marksHook.toggle}
             onUndo={marksHook.undo}
             onClear={marksHook.clear}
-          />}
-          toolbar={<>
-            <span>实时预览</span>
-            <ScaleStepper value={card.scale} disabled={!card.images.length}
-              onChange={next => patch({ scale: next })}
-              onReset={() => patch({
-                scale: SCALE_DEFAULT, x: 50, y: 50,
-                images: card.images.map(item => ({ ...item, offsetX: 50 }))
-              })}/>
-            <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!card.images.length}/>
-            <label>导出尺寸<select value={scale} onChange={e => setScale(Number(e.target.value) as 1 | 2 | 4)}><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select></label>
-            <button type="button" className="ghost small" onClick={() => setHistoryOpen(value => !value)} aria-label={historyOpen ? '收起生成历史' : '展开生成历史'} title={historyOpen ? '收起生成历史' : '展开生成历史'}>{historyOpen ? <PanelRightClose size={15}/> : <PanelRightOpen size={15}/>} 历史</button>
-          </>}>
-          <article className="comic-card" style={{ ['--comic-avatar-size' as any]: `${comicAvatarSize(card.avatarSize)}px`, ['--comic-frame-h' as any]: comicFrameHeight(card.frameH) }}>
+          />
+        },
+        {
+          key: 'content', label: '内容', content: <>
+            <section className="comic-fields">
+              <h2>动态内容</h2>
+              <label>动态标题<input value={card.title} onChange={e => patch({ title: e.target.value })}/></label>
+              <label>正文<textarea rows={3} value={card.body} onChange={e => patch({ body: e.target.value })}/></label>
+              <p className="comic-hint">正文里用 ||文字|| 包住的内容会盖上一块马赛克，预览与导出同一套图样；图片上的打码用「打码」页签直接画。</p>
+              <div className="comic-person-block">
+                <h3>发布者</h3>
+                <PersonField label="发布者" name={card.username} avatar={card.avatar} presets={characters}
+                  avatarSize={comicAvatarSize(card.avatarSize)}
+                  onApply={applyPublisher} onAvatar={setPublisherAvatar}
+                  onAvatarSize={size => patch({ avatarSize: size })}
+                  onRename={renamePerson} onRemove={removePerson}
+                  onPickHistory={() => openHistory({ kind: 'publisher' })} />
+              </div>
+            </section>
+            <section className="comic-fields">
+              <div className="comic-section-title"><h2>互动</h2></div>
+              <label>点赞者（可多选）</label>
+              <LikerField value={likers} presets={characters} onChange={names => patch({ likedBy: names })} />
+              <p className="comic-hint">{likers.length
+                ? `卡片显示「${likers.join('，')} 点赞了此帖」：名字青色在前，末尾「点赞了此帖」加粗。`
+                : '没选人时是灰色描边圆 +「点赞」；选中谁，卡片就写出谁。'}</p>
+              <div className="comic-inline">
+                <label>收藏数量<input type="number" min="0" max="9999999" value={card.favoriteCount ?? 0} onChange={e => patch({ favoriteCount: Number(e.target.value) })}/></label>
+                <label>点赞数量<input type="number" min="0" max="9999999" value={card.likeCount ?? 0} onChange={e => patch({ likeCount: Number(e.target.value) })}/></label>
+              </div>
+              <p className="comic-hint">数量只作记录，不会画到卡片上。</p>
+              <p className="comic-hint">评论在卡片里的评论区直接改：点某条评论右侧的铅笔（或它的头像），会在它下面展开一条紧凑编辑条，选人物、换头像、回复、删除都在这里；双击文字或名字仍是原位修改，底部「＋ 添加评论」写新评论。</p>
+            </section>
+            <section className="comic-fields">
+              <h2>批量合成</h2>
+              <label className={`comic-file-dropzone${drop.target === 'batch' ? ' is-drag-over' : ''}`} onDragOver={e => drop.over(e, 'batch')} onDragLeave={e => drop.leave(e, 'batch')} onDrop={e => void drop.drop(e, 'batch', async files => setBatch(await Promise.all(files.map(readImage))))}><span>{batch.length ? `已选择 ${batch.length} 张 · 点击更换或拖入图片` : '点击选择多张图片，或直接拖入多张'}</span><input type="file" accept="image/*" multiple onChange={async e => setBatch(await Promise.all(Array.from(e.target.files || []).map(readImage)))}/></label>
+              <p className="comic-hint">{batch.length ? `已选择 ${batch.length} 张。批量导出会逐张下载 PNG。` : '使用同一套文字和评论，为多张漫画分别导出。'}</p>
+              <button className="ghost" disabled={!batch.length} onClick={async () => {
+                for (let i = 0; i < batch.length; i++) {
+                  const { blob } = await buildCard([{ src: batch[i] }]);
+                  const url = URL.createObjectURL(blob);
+                  downloadUrl(url, `comic-card-${i + 1}.png`);
+                  setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  await new Promise(r => setTimeout(r, 180));
+                }
+              }}><Download size={15}/> 导出全部</button>
+            </section>
+          </>
+        }
+      ]}
+      footer={<>
+        <label className="comic-bench-export">导出尺寸
+          <select value={scale} onChange={e => setScale(Number(e.target.value) as 1 | 2 | 4)}>
+            <option value={1}>1× 原尺寸</option><option value={2}>2×</option><option value={4}>4×</option>
+          </select>
+        </label>
+        <button type="button" className="primary" disabled={!card.images.length} onClick={() => void openPreview()}><Download size={15}/> 导出 PNG</button>
+      </>}
+    >
+      <article className="comic-card" style={{ ['--comic-avatar-size' as any]: `${comicAvatarSize(card.avatarSize)}px`, ['--comic-frame-h' as any]: comicFrameHeight(card.frameH) }}>
           <div className="comic-card-top">Pic.</div>
           <div className={`comic-image-wrap${drop.target === 'preview-main' ? ' is-drag-over' : ''}${marksHook.brushing ? ' is-painting' : ''}`}
             onDragOver={e => drop.over(e, 'preview-main')} onDragLeave={e => drop.leave(e, 'preview-main')}
@@ -633,20 +668,8 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
               {commentDraft === null && <button type="button" className="comic-add-comment" onClick={() => setCommentDraft('')}>＋ 添加评论</button>}
             </div>
           </div>
-        </article>
-        </ComicWorkbench>
-      </main>
-
-      {historyOpen && <aside className="comic-history-rail">
-        <b>生成历史</b><small>点击图片用于{historyTarget.kind === 'main' ? '漫画主图' : historyTarget.kind === 'publisher' ? '发布者头像' : '评论者头像'}</small>
-        <div className="comic-history-list">{historyImages.map((item: any) => <button type="button" key={item.key} title={`${item.label}（点击用于${historyTarget.kind === 'main' ? '漫画主图' : historyTarget.kind === 'publisher' ? '发布者头像' : '评论者头像'}，也可拖到头像上）`} onClick={() => void chooseHistoryImage(item.file)}
-          draggable onDragStart={event => {
-            event.dataTransfer.setData(COMIC_HISTORY_MIME, item.file);
-            event.dataTransfer.effectAllowed = 'copy';
-          }}
-          onContextMenu={event => thumbMenu.open(event, item.file)}><img src={item.url} alt="生成历史" loading="lazy" draggable={false}/><span>{item.label}</span></button>)}{!historyImages.length && <p className="comic-hint">暂无生成历史图片</p>}</div>
-      </aside>}
-    </div>
+      </article>
+    </ComicWorkbench>
 
     <Modal open={Boolean(preview)} title="导出预览" subtitle={`只导出卡片本身 · ${preview?.width ?? 0} × ${preview?.height ?? 0} px`}
       onClose={() => setPreview(null)} size="md"

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Crop, Download, ImagePlus, PanelRightClose, PanelRightOpen, RotateCcw, X } from 'lucide-react';
+import { Crop, Download, ImagePlus, RotateCcw, X } from 'lucide-react';
 import { likerNames, renderTextCard, TEXT_CARD_IMAGE, textCardScene, type ComicPicture } from './render';
 import { ImageCropDialog } from './ImageCropDialog';
 import { CensoredText } from './CensoredText';
@@ -49,7 +49,6 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
   const [preview, setPreview] = useState<ComicPreview | null>(null);
   const { characters, upsertPerson, renamePerson: renameSavedPerson, removePerson } = useComicPeople();
   const { images: historyImages } = useComicHistory(active);
-  const [historyOpen, setHistoryOpen] = useState(true);
   const [historyTarget, setHistoryTarget] = useState<'main' | 'publisher'>('main');
   const thumbMenu = useHistoryThumbMenu();
   const drop = useComicDrop();
@@ -91,7 +90,7 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
     const data = await historyImageDataUrl(file);
     if (!data) return;
     if (historyTarget === 'main') resetForImage(data);
-    else setAvatar(data);
+    else { setAvatar(data); setHistoryTarget('main'); }
   };
   const applyPerson = (person: ComicPerson) => {
     setUsername(person.name); setAvatar(person.avatar);
@@ -139,99 +138,123 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
   };
 
   return <div className="comic-page text-card-page" style={active ? undefined : { display: 'none' }}>
-    <aside className="comic-editor">
-      <div className="comic-heading"><div><small>创作工具</small><h1>文字卡片</h1></div>
-        <button className="primary" disabled={!image} onClick={() => void openPreview()}><Download size={15}/> 导出 PNG</button>
-      </div>
-      <label className={`comic-upload${drop.target === 'upload' ? ' is-drag-over' : ''}`}
-        onDragOver={event => drop.over(event, 'upload')}
-        onDragLeave={event => drop.leave(event, 'upload')}
-        onDrop={event => drop.drop(event, 'upload', files => void applyFiles(files))}>
-        <input ref={fileRef} type="file" accept="image/*" onChange={async e => { await applyFiles(Array.from(e.target.files || [])); e.target.value = ''; }}/>
-        <ImagePlus size={20}/><span><b>{image ? '更换图片' : '上传图片'}</b><small>左图右文，图片按封面裁切；可拖入</small></span>
-      </label>
-      <button type="button" className="ghost small comic-history-trigger" onClick={() => { setHistoryTarget('main'); setHistoryOpen(true); }}>从生成历史选图片</button>
-
-      <section className="comic-fields">
-        <div className="comic-section-title"><h2>图片调整</h2></div>
-        <div className="image-crop-actions">
-          <button type="button" className="primary" disabled={!image} onClick={() => setCropOpen(true)}><Crop size={15}/> 裁剪配图</button>
-          {picture.original && <button type="button" className="ghost" onClick={undoCropNow}><RotateCcw size={14}/> 撤销裁剪</button>}
+    <ComicWorkbench
+      assets={<>
+        <label className={`comic-upload${drop.target === 'upload' ? ' is-drag-over' : ''}`}
+          onDragOver={event => drop.over(event, 'upload')}
+          onDragLeave={event => drop.leave(event, 'upload')}
+          onDrop={event => drop.drop(event, 'upload', files => void applyFiles(files))}>
+          <input ref={fileRef} type="file" accept="image/*" onChange={async e => { await applyFiles(Array.from(e.target.files || [])); e.target.value = ''; }}/>
+          <ImagePlus size={20}/><span><b>{image ? '更换图片' : '上传图片'}</b><small>左图右文，图片按封面裁切；可拖入</small></span>
+        </label>
+        <div className="comic-assets-section">
+          <div className="comic-assets-head"><span>生成历史</span><small>{historyImages.length ? `${historyImages.length} 张` : ''}</small></div>
+          <p className="comic-assets-note">
+            点击图片用作{historyTarget === 'main' ? '卡片配图' : '发布者头像'}
+            {historyTarget === 'publisher' && <button type="button" className="quiet small" onClick={() => setHistoryTarget('main')}>改为用于配图</button>}
+          </p>
+          <div className="comic-history-list">{historyImages.map((item: any) => <button type="button" key={item.key} title={item.label} onClick={() => void chooseHistoryImage(item.file)}
+            onContextMenu={event => thumbMenu.open(event, item.file)}><img src={item.url} alt="生成历史" loading="lazy"/><span>{item.label}</span></button>)}{!historyImages.length && <p className="comic-hint">暂无生成历史图片</p>}</div>
         </div>
-        <div className="comic-inline">
-          <label>适配方式<select value={fit} onChange={e => setFit(e.target.value as 'cover' | 'contain')} disabled={!image}>
-            <option value="cover">填满裁切</option><option value="contain">完整显示</option>
-          </select></label>
-          <ScaleSlider value={scale} onChange={setScale} disabled={!image}/>
-        </div>
-        <div className="comic-inline">
-          <PositionSliders x={position.x} y={position.y}
-            onChangeX={x => setPosition(value => ({ ...value, x }))}
-            onChangeY={y => setPosition(value => ({ ...value, y }))} disabled={!image}/>
-        </div>
-        <p className="comic-hint">{picture.original
-          ? '已裁剪：图框只显示裁剪后的画面，适配 / 缩放 / 位置作用在裁剪后的画面上；撤销裁剪回到整张原图。'
-          : '图框固定 556×372：可裁剪、自由缩放（0.2×–8×）与拖动定位；裁剪在弹窗里选范围，原图始终留住可撤销。'}</p>
-      </section>
-
-      <section className="comic-fields">
-        <h2>发布者</h2>
-        <div className="comic-person-block">
-          <PersonField label="发布者" name={username} avatar={avatar} presets={characters}
-            onApply={applyPerson} onAvatar={setAvatar}
-            onRename={renamePerson} onRemove={removePerson}
-            onPickHistory={() => { setHistoryTarget('publisher'); setHistoryOpen(true); }} />
-        </div>
-      </section>
-
-      <section className="comic-fields">
-        <h2>正文</h2>
-        <label>文字内容<textarea rows={7} value={body} onChange={e => setBody(e.target.value)}/></label>
-        <p className="comic-hint">正文按右栏宽度折行，文字多时卡片会跟着变高；也可直接在右侧预览里双击正文修改（Ctrl/⌘+Enter 保存）。用 ||文字|| 包住的内容会盖上一块马赛克。</p>
-      </section>
-
-      <section className="comic-fields">
-        <h2>互动</h2>
-        <label>点赞者（可多选）</label>
-        <LikerField value={likers} presets={characters} onChange={setLikedBy} />
-        <p className="comic-hint">{likers.length
-          ? `卡片显示「${likers.join('，')} 点赞了此帖」：名字青色在前，末尾「点赞了此帖」加粗。`
-          : '没选人时是灰色描边圆 +「点赞」；选中谁，卡片就写出谁。'}</p>
-      </section>
-    </aside>
-
-    <main className={`comic-preview-area workbench-preview text-card-preview${historyOpen ? ' has-history' : ''}`}>
-      <ComicWorkbench
-        text={<TextLayerPanel
-          layers={textLayers.layers}
-          selectedId={textLayers.selectedId}
-          onSelect={selectText}
-          onPatch={textLayers.patch}
-          onDuplicate={textLayers.duplicate}
-          onRemove={textLayers.remove}
-          onAdd={() => textLayers.add(TEXT_CARD_IMAGE.w)}
-          addDisabled={!image}
-          emptyHint={image
-            ? '还没有文字图层，点右上角「添加文字」；文字可直接在配图上拖动 / 缩放 / 旋转。'
-            : '上传配图后可以添加图上文字（竖排、描边、旋转均可直接在画面上操作），也可以涂抹打码。'}
-          optionsHint="可直接在画面上拖动"
-        />}
-        marks={<BrushMarksPanel
-          marks={marksHook.marks} brush={marksHook.brush} canvasWidth={TEXT_CARD_IMAGE.w}
-          painting={marksHook.brushing} disabled={!image}
-          onBrush={marksHook.setBrush}
-          onToggle={marksHook.toggle}
-          onUndo={marksHook.undo}
-          onClear={marksHook.clear}
-        />}
-        toolbar={<>
-          <span>实时预览</span>
-          <ScaleStepper value={scale} disabled={!image} onChange={setScale} onReset={resetView}/>
-          <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!image}/>
-          <label>导出尺寸<select value={multiplier} onChange={e => setMultiplier(Number(e.target.value) as 1 | 2 | 4)}><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select></label>
-          <button type="button" className="ghost small" onClick={() => setHistoryOpen(value => !value)} aria-label={historyOpen ? '收起生成历史' : '展开生成历史'} title={historyOpen ? '收起生成历史' : '展开生成历史'}>{historyOpen ? <PanelRightClose size={15}/> : <PanelRightOpen size={15}/>} 历史</button>
-        </>}>
-        <article className="text-card">
+      </>}
+      toolbar={<>
+        <ScaleStepper value={scale} disabled={!image} onChange={setScale} onReset={resetView}/>
+        <span className="comic-bench-spacer"/>
+        <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!image}/>
+      </>}
+      tabs={[
+        {
+          key: 'picture', label: '画面', content: <>
+            <section className="comic-fields">
+              <div className="comic-section-title"><h2>裁剪</h2></div>
+              <div className="image-crop-actions">
+                <button type="button" className="primary" disabled={!image} onClick={() => setCropOpen(true)}><Crop size={15}/> 裁剪配图</button>
+                {picture.original && <button type="button" className="ghost" onClick={undoCropNow}><RotateCcw size={14}/> 撤销裁剪</button>}
+              </div>
+              <p className="comic-hint">裁剪在弹窗里选范围；应用后图框只显示框内画面，原图会被记住以支持撤销。</p>
+            </section>
+            <section className="comic-fields">
+              <div className="comic-section-title"><h2>图片调整</h2></div>
+              <div className="comic-inline">
+                <label>适配方式<select value={fit} onChange={e => setFit(e.target.value as 'cover' | 'contain')} disabled={!image}>
+                  <option value="cover">填满裁切</option><option value="contain">完整显示</option>
+                </select></label>
+                <ScaleSlider value={scale} onChange={setScale} disabled={!image}/>
+              </div>
+              <div className="comic-inline">
+                <PositionSliders x={position.x} y={position.y}
+                  onChangeX={x => setPosition(value => ({ ...value, x }))}
+                  onChangeY={y => setPosition(value => ({ ...value, y }))} disabled={!image}/>
+              </div>
+              <p className="comic-hint">{picture.original
+                ? '已裁剪：图框只显示裁剪后的画面，适配 / 缩放 / 位置作用在裁剪后的画面上；撤销裁剪回到整张原图。'
+                : '图框固定 556×372：可裁剪、自由缩放（0.2×–8×）与拖动定位；裁剪在弹窗里选范围，原图始终留住可撤销。'}</p>
+            </section>
+          </>
+        },
+        {
+          key: 'text', label: '文字', content: <TextLayerPanel
+            layers={textLayers.layers}
+            selectedId={textLayers.selectedId}
+            onSelect={selectText}
+            onPatch={textLayers.patch}
+            onDuplicate={textLayers.duplicate}
+            onRemove={textLayers.remove}
+            onAdd={() => textLayers.add(TEXT_CARD_IMAGE.w)}
+            addDisabled={!image}
+            emptyHint={image
+              ? '还没有文字图层，点右上角「添加文字」；文字可直接在配图上拖动 / 缩放 / 旋转。'
+              : '上传配图后可以添加图上文字（竖排、描边、旋转均可直接在画面上操作）。'}
+            optionsHint="可直接在画面上拖动"
+          />
+        },
+        {
+          key: 'marks', label: '打码', content: <BrushMarksPanel
+            marks={marksHook.marks} brush={marksHook.brush} canvasWidth={TEXT_CARD_IMAGE.w}
+            painting={marksHook.brushing} disabled={!image}
+            onBrush={marksHook.setBrush}
+            onToggle={marksHook.toggle}
+            onUndo={marksHook.undo}
+            onClear={marksHook.clear}
+          />
+        },
+        {
+          key: 'content', label: '内容', content: <>
+            <section className="comic-fields">
+              <h2>发布者</h2>
+              <div className="comic-person-block">
+                <PersonField label="发布者" name={username} avatar={avatar} presets={characters}
+                  onApply={applyPerson} onAvatar={setAvatar}
+                  onRename={renamePerson} onRemove={removePerson}
+                  onPickHistory={() => setHistoryTarget('publisher')} />
+              </div>
+            </section>
+            <section className="comic-fields">
+              <h2>正文</h2>
+              <label>文字内容<textarea rows={7} value={body} onChange={e => setBody(e.target.value)}/></label>
+              <p className="comic-hint">正文按右栏宽度折行，文字多时卡片会跟着变高；也可直接在右侧预览里双击正文修改（Ctrl/⌘+Enter 保存）。用 ||文字|| 包住的内容会盖上一块马赛克。</p>
+            </section>
+            <section className="comic-fields">
+              <h2>互动</h2>
+              <label>点赞者（可多选）</label>
+              <LikerField value={likers} presets={characters} onChange={setLikedBy} />
+              <p className="comic-hint">{likers.length
+                ? `卡片显示「${likers.join('，')} 点赞了此帖」：名字青色在前，末尾「点赞了此帖」加粗。`
+                : '没选人时是灰色描边圆 +「点赞」；选中谁，卡片就写出谁。'}</p>
+            </section>
+          </>
+        }
+      ]}
+      footer={<>
+        <label className="comic-bench-export">导出尺寸
+          <select value={multiplier} onChange={e => setMultiplier(Number(e.target.value) as 1 | 2 | 4)}>
+            <option value={1}>1× 原尺寸</option><option value={2}>2×</option><option value={4}>4×</option>
+          </select>
+        </label>
+        <button type="button" className="primary" disabled={!image} onClick={() => void openPreview()}><Download size={15}/> 导出 PNG</button>
+      </>}
+    >
+      <article className="text-card">
         <div className="text-card-head"><span>Text.</span><span className="text-card-close" aria-hidden="true"><X size={18} strokeWidth={2.4}/></span></div>
         <div className="text-card-main">
           <div className={`text-card-image${!image ? ' is-empty' : ''}${drop.target === 'preview' ? ' is-drag-over' : ''}`}
@@ -293,14 +316,7 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
           </div>
         </div>
       </article>
-      </ComicWorkbench>
-
-      {historyOpen && <aside className="comic-history-rail">
-        <b>生成历史</b><small>点击图片用于{historyTarget === 'main' ? '卡片配图' : '发布者头像'}</small>
-        <div className="comic-history-list">{historyImages.map((item: any) => <button type="button" key={item.key} title={item.label} onClick={() => void chooseHistoryImage(item.file)}
-          onContextMenu={event => thumbMenu.open(event, item.file)}><img src={item.url} alt="生成历史" loading="lazy"/><span>{item.label}</span></button>)}{!historyImages.length && <p className="comic-hint">暂无生成历史图片</p>}</div>
-      </aside>}
-    </main>
+    </ComicWorkbench>
 
     <Modal open={Boolean(preview)} title="导出预览" subtitle={`只导出卡片本身 · ${preview?.width ?? 0} × ${preview?.height ?? 0} px`}
       onClose={() => setPreview(null)} size="md"

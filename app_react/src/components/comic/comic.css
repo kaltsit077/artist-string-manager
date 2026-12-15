@@ -241,74 +241,147 @@
 }
 .comic-comment-inline-edit button.danger:hover:not(:disabled) { color: #b23b2e; }
 
-/* ===== 图片创作共用工作台（Word / PS 式编辑外壳，三个工具同一套） =====
-   一整圈外框里固定三栏：左「文字图层」| 中「工具栏 + 画板」| 右「涂抹打码」。
-   面板贴边停靠、由竖线分隔，不再当悬浮卡片浮在留白里；历史栏仍停靠在右侧栏位（has-history 留出）。 */
-.comic-preview-area.workbench-preview {
-  padding: var(--gap-5);
-  align-items: stretch;
-  justify-content: flex-start;
-  overflow: hidden;
-  background: var(--bg);
+/* ===== 图片创作三栏工作台（左素材 · 中画布 · 右属性与导出） =====
+   三个工具（漫画动态卡片 / 图片工具 / 文字卡片）共用这一套外壳：
+   左栏放上传与生成历史，中栏是工具条 + 画板，右栏是页签面板 + 固定导出底栏。 */
+.comic-page {
+  display: flex; flex-direction: column; overflow: hidden;
+  min-width: 0; min-height: 0; padding: 0; background: var(--bg);
 }
-@media (min-width: 901px) {
-  .comic-preview-area.workbench-preview.has-history { padding-right: 156px; }
-}
-.comic-workbench {
-  flex: 1 1 auto; min-width: 0; min-height: 0; width: 100%;
-  display: flex; overflow: hidden;
-  border: 1px solid var(--border-strong); border-radius: var(--r-lg);
-  background: var(--surface); box-shadow: var(--sh-1);
-}
-.comic-workbench-pane {
-  flex: 0 0 auto; min-width: 0; min-height: 0;
-  overflow: auto; padding: var(--gap-4);
-  background: var(--surface);
-}
-.comic-workbench-pane.is-text {
-  flex-basis: 288px; width: 288px; border-right: 1px solid var(--border);
-}
-.comic-workbench-pane.is-marks {
-  flex-basis: 236px; width: 236px; border-left: 1px solid var(--border);
-}
-.comic-workbench-main {
+.comic-bench {
   flex: 1 1 auto; min-width: 0; min-height: 0;
-  display: flex; flex-direction: column; background: var(--surface-2);
+  display: grid; grid-template-columns: 256px minmax(0, 1fr) 312px;
 }
-/* 中栏工具条：贴在画板上面，宽度占满中栏，和左右面板标题同一水平线。 */
-.comic-preview-toolbar.comic-workbench-toolbar {
-  width: 100%; margin: 0; padding: var(--gap-3) var(--gap-4);
+.comic-bench-assets {
+  min-width: 0; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: var(--gap-4);
+  padding: var(--gap-4);
+  border-right: 1px solid var(--border); background: var(--surface);
+}
+.comic-bench-assets .comic-upload {
+  flex-direction: column; align-items: center; text-align: center; gap: 6px;
+  padding: 16px 12px; border: 1px dashed var(--border-strong); border-radius: var(--r-md);
+  background: var(--surface-2); color: var(--text-2);
+}
+.comic-bench-assets .comic-upload:hover { border-color: var(--accent); background: var(--accent-softer); color: var(--accent); }
+.comic-bench-assets .comic-upload b { font-size: var(--fs-base); font-weight: 600; }
+.comic-bench-assets .comic-upload small { color: var(--muted); font-size: var(--fs-xs); line-height: 1.45; }
+.comic-assets-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: var(--gap-2);
+  margin: 0 0 var(--gap-2);
+}
+.comic-assets-head > span { font-size: var(--fs-sm); font-weight: 600; color: var(--text-2); }
+.comic-assets-head > small { font-size: var(--fs-xs); color: var(--faint); font-variant-numeric: tabular-nums; }
+.comic-assets-section { display: flex; flex-direction: column; min-height: 0; }
+.comic-assets-note { margin: 0 0 var(--gap-2); font-size: var(--fs-xs); color: var(--muted); line-height: 1.5; }
+.comic-assets-note button { margin-left: 6px; height: 22px; padding: 0 6px; font-size: var(--fs-xs); }
+/* 素材栏里的多图列表：两行排布——上面缩略图与标题，下面操作按钮与左右位移。 */
+.comic-bench-assets .comic-image-list { margin: 0; }
+.comic-bench-assets .comic-image-item {
+  display: grid; grid-template-columns: 48px minmax(0, 1fr);
+  gap: 6px 8px; align-items: center; padding: 8px;
+}
+.comic-bench-assets .comic-image-item img { width: 48px; height: 40px; grid-row: 1; }
+.comic-bench-assets .comic-image-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comic-bench-assets .comic-image-actions { grid-column: 1 / -1; margin-left: 0; gap: 4px; justify-content: flex-end; }
+.comic-bench-assets .comic-image-actions button { height: 26px; min-width: 26px; padding: 0 5px; }
+.comic-bench-assets .comic-image-offset { grid-column: 1 / -1; flex: none; }
+/* 生成历史：左栏两列缩略图，标签压在缩略图底部。 */
+.comic-bench-assets .comic-history-list {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap-2);
+  overflow: visible; padding: 0;
+}
+.comic-bench-assets .comic-history-list > .comic-hint { grid-column: 1 / -1; margin: 0; }
+.comic-bench-assets .comic-history-list button {
+  position: relative; display: block; aspect-ratio: 3 / 4; min-width: 0; padding: 0;
+  border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden;
+  background: var(--surface-2); cursor: pointer; text-align: left;
+}
+.comic-bench-assets .comic-history-list button:hover { border-color: var(--accent); background: var(--surface-2); }
+.comic-bench-assets .comic-history-list img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 0; }
+.comic-bench-assets .comic-history-list span {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 16px 6px 4px;
+  background: linear-gradient(transparent, rgba(20, 16, 12, .78));
+  color: #f7f2e9; font-size: var(--fs-xs); line-height: 1.3; text-align: left;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.comic-bench-main {
+  min-width: 0; min-height: 0; display: flex; flex-direction: column;
+  background: var(--surface-2);
+}
+.comic-bench-toolbar {
+  flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--gap-2); row-gap: var(--gap-2);
+  min-height: 46px; padding: var(--gap-2) var(--gap-4);
   border-bottom: 1px solid var(--border); background: var(--surface);
-  color: var(--text-2); font-size: var(--fs-sm);
-  flex: 0 0 auto; flex-wrap: wrap; align-items: center; justify-content: flex-start; row-gap: var(--gap-2);
 }
-.comic-workbench-toolbar > .image-tool-tip {
-  flex: 1 1 140px; min-width: 0; white-space: normal;
-  color: var(--muted); line-height: 1.45;
-}
-.comic-workbench-toolbar > label { margin: 0; }
-/* 画板：中栏工具栏以下的整块底色区，内容居中；内容高于画板时在画板内滚动（margin:auto 不裁顶部）。 */
-.comic-workbench-pasteboard {
+.comic-bench-spacer { flex: 1 1 auto; }
+.comic-bench-pasteboard {
   flex: 1 1 auto; min-height: 0; overflow: auto;
   display: flex; flex-direction: column; align-items: center;
-  padding: var(--gap-5); background: var(--surface-2);
+  padding: var(--gap-5);
+  background-color: var(--surface-2);
+  background-image:
+    linear-gradient(45deg, color-mix(in srgb, var(--surface-3) 45%, transparent) 25%, transparent 25%),
+    linear-gradient(-45deg, color-mix(in srgb, var(--surface-3) 45%, transparent) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, color-mix(in srgb, var(--surface-3) 45%, transparent) 75%),
+    linear-gradient(-45deg, transparent 75%, color-mix(in srgb, var(--surface-3) 45%, transparent) 75%);
+  background-size: 22px 22px;
+  background-position: 0 0, 0 11px, 11px -11px, -11px 0;
 }
-.comic-workbench-pasteboard > * { flex: none; margin-top: auto; margin-bottom: auto; }
-/* 文字 / 打码面板放进窄停靠栏后的紧凑排版：字段可折行，提示不再被挤成竖排。 */
-.comic-workbench-pane .comic-fields { margin: 0; padding: 0; border-bottom: 0; }
-.comic-workbench-pane .comic-section-title { flex-wrap: wrap; row-gap: var(--gap-1); }
-.comic-workbench-pane .comic-inline { flex-wrap: wrap; gap: var(--gap-2) var(--gap-4); justify-content: flex-start; }
-.comic-workbench-pane .comic-inline label,
-.comic-workbench-pane .comic-fields > label { margin: 10px 0 0; min-width: 0; }
-.comic-workbench-pane .comic-text-edit { margin: 10px 0 0; padding: 10px; }
-.comic-workbench-pane .comic-hint { margin: 8px 0 0; line-height: 1.55; }
-.comic-workbench-pane .comic-text-options { flex-wrap: wrap; gap: var(--gap-2) var(--gap-4); }
-.comic-workbench-pane .comic-text-options small { flex: 1 1 100%; margin-left: 0; }
-.comic-workbench-pane .comic-brush-count { flex: 1 1 100%; margin-left: 0; text-align: right; }
+.comic-bench-pasteboard > * { flex: none; margin: auto; }
+.comic-bench-inspector {
+  min-width: 0; min-height: 0; display: flex; flex-direction: column;
+  border-left: 1px solid var(--border); background: var(--surface);
+}
+.comic-bench-tabs {
+  flex: 0 0 auto; display: flex; align-items: stretch; gap: 2px;
+  padding: 0 var(--gap-3); border-bottom: 1px solid var(--border); background: var(--surface);
+}
+.comic-bench-tab {
+  flex: 1 1 0; min-width: 0; height: 44px; margin-bottom: -1px;
+  display: inline-flex; align-items: center; justify-content: center; padding: 0 4px;
+  border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+  background: transparent; color: var(--text-2);
+  font: inherit; font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: color .14s ease, border-color .14s ease;
+}
+.comic-bench-tab:hover { color: var(--text); }
+.comic-bench-tab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); font-weight: 650; }
+.comic-bench-body {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  padding: 0 var(--gap-4) var(--gap-4);
+}
+.comic-bench-pane { display: block; }
+.comic-bench-pane[hidden] { display: none; }
+.comic-bench-pane > .comic-fields { margin: 0; padding: var(--gap-4) 0; border-bottom: 1px solid var(--line); }
+.comic-bench-pane > .comic-fields:last-child { border-bottom: 0; padding-bottom: 0; }
+.comic-bench-pane .comic-inline { flex-wrap: wrap; gap: var(--gap-2) var(--gap-4); justify-content: flex-start; }
+.comic-bench-pane .comic-inline label { margin: 0; min-width: 0; }
+.comic-bench-pane .comic-fields > label { margin: var(--gap-3) 0 0; min-width: 0; }
+.comic-bench-pane .comic-hint { margin: var(--gap-3) 0 0; line-height: 1.6; }
+.comic-bench-pane .comic-section-title { flex-wrap: wrap; row-gap: var(--gap-1); }
+.comic-bench-pane .comic-text-edit { margin: var(--gap-3) 0 0; padding: 10px; }
+.comic-bench-pane .comic-text-options { flex-wrap: wrap; gap: var(--gap-2) var(--gap-4); }
+.comic-bench-pane .comic-text-options small { flex: 1 1 100%; margin-left: 0; }
+.comic-bench-pane .comic-brush-count { flex: 1 1 100%; margin-left: 0; text-align: right; }
+.comic-bench-footer {
+  flex: 0 0 auto; display: grid; gap: var(--gap-3);
+  padding: var(--gap-4); border-top: 1px solid var(--border); background: var(--surface);
+  box-shadow: 0 -4px 12px color-mix(in srgb, var(--bg) 55%, transparent);
+}
+.comic-bench-export { display: grid; gap: 5px; font-size: var(--fs-sm); color: var(--text-2); }
+.comic-bench-export select { width: 100%; }
+.comic-bench-export-size { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.comic-bench-footer > .primary, .comic-bench-footer > .ghost { width: 100%; }
+.comic-bench-footer-row { display: flex; flex-wrap: wrap; gap: var(--gap-2); }
+.comic-bench-footer-row > button { flex: 1 1 110px; height: var(--h-sm); padding: 0 10px; font-size: var(--fs-sm); }
 
 /* 图片工具画布：中栏画板上的画布按图片比例居中，尺寸由组件按可用高度算好后内联给出。 */
 .image-tool-stage { flex: none; max-width: 100%; }
-.image-tool-preview .comic-workbench-toolbar { row-gap: var(--gap-2); }
+.image-stage.is-empty { background: var(--surface); box-shadow: none; border: 1px dashed var(--border-strong); }
+.image-stage.is-empty .comic-empty-image { background: transparent; }
+.image-stage.is-empty .comic-empty-image button { border-color: var(--border-strong); color: var(--text-2); }
 .image-stage {
   position: relative; width: 100%; flex: none; min-width: 0;
   overflow: hidden; background: #f2f0ec; border-radius: 2px;
@@ -407,47 +480,23 @@
   background: var(--accent-soft); color: var(--accent-down); font-size: 11px;
 }
 
-/* 中窗：两侧停靠栏略收，给中间画板留出足够宽度。 */
+/* 中窗：两侧栏略收，给中间画板留出足够宽度。 */
 @media (max-width: 1360px) {
-  .comic-workbench-pane.is-text { flex-basis: 256px; width: 256px; }
-  .comic-workbench-pane.is-marks { flex-basis: 212px; width: 212px; }
+  .comic-bench { grid-template-columns: 232px minmax(0, 1fr) 288px; }
 }
-/* 较窄窗：三栏折成「画板在上 + 文字 / 打码并排在下」，仍收在同一圈外框里。 */
-@media (max-width: 1100px) {
-  .comic-preview-area.workbench-preview { overflow: auto; }
-  .comic-workbench {
-    display: grid; grid-template-columns: 1fr 1fr;
-    grid-template-rows: minmax(300px, 1fr) auto;
-    flex: 1 1 auto; min-height: 540px;
-  }
-  .comic-workbench-main { grid-column: 1 / -1; grid-row: 1; min-height: 320px; }
-  .comic-workbench-pane { max-height: 260px; }
-  .comic-workbench-pane.is-text {
-    grid-column: 1; grid-row: 2; width: auto; flex-basis: auto;
-    border-right: 1px solid var(--border); border-top: 1px solid var(--border);
-  }
-  .comic-workbench-pane.is-marks {
-    grid-column: 2; grid-row: 2; width: auto; flex-basis: auto;
-    border-left: 0; border-top: 1px solid var(--border);
-  }
+@media (max-width: 1120px) {
+  .comic-bench { grid-template-columns: 208px minmax(0, 1fr) 268px; }
 }
-/* 窄窗：历史栏回到页面底部，外框给历史栏留出下边距。 */
-@media (max-width: 900px) {
-  .comic-preview-area.workbench-preview.has-history { padding-right: 14px; padding-bottom: 200px; }
+/* 窄窗：三栏折成一列——画布在上、素材居中、属性与导出在下，整页滚动。 */
+@media (max-width: 980px) {
+  .comic-page { overflow: auto; }
+  .comic-bench { display: flex; flex-direction: column; flex: none; min-height: 0; }
+  .comic-bench-main { order: 1; min-height: 440px; }
+  .comic-bench-assets { order: 2; overflow: visible; border-right: 0; border-top: 1px solid var(--border); }
+  .comic-bench-inspector { order: 3; border-left: 0; border-top: 1px solid var(--border); }
+  .comic-bench-body { overflow: visible; }
+  .comic-bench-assets .comic-history-list { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
 }
-@media (max-width: 680px) {
-  .comic-workbench { grid-template-columns: 1fr; grid-template-rows: auto auto auto; min-height: 0; }
-  .comic-workbench-main { min-height: 280px; }
-  .comic-workbench-pane { max-height: none; }
-  .comic-workbench-pane.is-text { grid-column: 1; grid-row: 2; border-right: 0; }
-  .comic-workbench-pane.is-marks { grid-column: 1; grid-row: 3; }
-}
-
-/* 预览列 + 历史栏共用一个定位壳：滚动只发生在 .comic-preview-area 内部，
-   历史栏挂在壳上（壳高 = 窗口高），不再跟着卡片一起向上滑走。
-   壳只给漫画卡这一页用；图片工具与文字卡片仍把历史栏放在各自的预览区里。 */
-.comic-preview-wrap { position: relative; display: flex; min-width: 0; min-height: 0; }
-.comic-preview-wrap > .comic-preview-area { flex: 1 1 auto; min-width: 0; min-height: 0; }
 
 /* ===== 统一后的图片编辑：视图缩放 / 画面缩放 / 文字变换 ===== */
 /* 工具条里控件变多：允许折行，窄窗口不横向溢出（三处工具同一规则）。 */
