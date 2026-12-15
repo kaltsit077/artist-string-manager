@@ -836,7 +836,8 @@ function genSettingsView() {
     promptSegments: Array.isArray(genSettings.promptSegments) ? genSettings.promptSegments : [],
     negativeSegments: Array.isArray(genSettings.negativeSegments) ? genSettings.negativeSegments : [],
     promptSegmentPresets: Array.isArray(genSettings.promptSegmentPresets) ? genSettings.promptSegmentPresets : [],
-    charCaptions: Array.isArray(genSettings.charCaptions) ? genSettings.charCaptions : []
+    charCaptions: Array.isArray(genSettings.charCaptions) ? genSettings.charCaptions : [],
+    charPromptPresets: Array.isArray(genSettings.charPromptPresets) ? genSettings.charPromptPresets : []
   };
 }
 
@@ -862,6 +863,18 @@ function normalizeCharCaptions(value: any[]) {
   if (!Array.isArray(value)) return [];
   return value.slice(0, 22).map((item: any, index: number) => ({
     id: String(item?.id || `char-${index + 1}`).slice(0, 60),
+    name: String(item?.name || `角色 ${index + 1}`).slice(0, 80),
+    enabled: item?.enabled !== false,
+    prompt: String(item?.prompt || '').slice(0, 20000),
+    negativePrompt: String(item?.negativePrompt || '').slice(0, 20000)
+  }));
+}
+// 角色预设与运行时的 charCaptions 同形，但只是一份快照清单，不受模型 22 角色上限约束。
+// 上限 100 与渲染层 saveCharPreset 的 slice(0, 100) 对齐；字段校验沿用同一套规则。
+function normalizeCharPresets(value: any[]) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 100).map((item: any, index: number) => ({
+    id: String(item?.id || `charpreset-${index + 1}`).slice(0, 60),
     name: String(item?.name || `角色 ${index + 1}`).slice(0, 80),
     enabled: item?.enabled !== false,
     prompt: String(item?.prompt || '').slice(0, 20000),
@@ -967,6 +980,7 @@ ipcMain.handle('gen:save', (_e, payload = {}) => {
     }).filter(Boolean);
   }
   if (Array.isArray(payload.charCaptions)) genSettings.charCaptions = normalizeCharCaptions(payload.charCaptions);
+  if (Array.isArray(payload.charPromptPresets)) genSettings.charPromptPresets = normalizeCharPresets(payload.charPromptPresets);
   if (payload.canvasLayout && typeof payload.canvasLayout === 'object') {
     const c = payload.canvasLayout;
     const seen = new Set<string>();
