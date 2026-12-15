@@ -274,8 +274,9 @@
 .comic-assets-head > span { font-size: var(--fs-sm); font-weight: 600; color: var(--text-2); }
 .comic-assets-head > small { font-size: var(--fs-xs); color: var(--faint); font-variant-numeric: tabular-nums; }
 .comic-assets-section { display: flex; flex-direction: column; min-height: 0; }
-/* 左栏里除生成历史外的素材区（如漫画卡「已选图片」）：多时自己滚，给下面历史留高度。 */
-.comic-bench-assets > .comic-assets-section:not(.is-history) { flex: 0 1 auto; max-height: 45%; overflow-y: auto; }
+/* 左栏里除生成历史外的素材区（如漫画卡「已选图片」）：永远不参与收缩（历史列表内容几千项，
+   flex-shrink 会把这块按比例压成 0 高），高度随内容，超过 45% 自己在区块内滚动。 */
+.comic-bench-assets > .comic-assets-section:not(.is-history) { flex: 0 0 auto; max-height: 45%; overflow-y: auto; }
 /* 生成历史占满左栏剩余高度，标题与用途说明固定，下面列表自己滚。 */
 .comic-bench-assets .comic-assets-section.is-history { flex: 1 1 auto; min-height: 160px; }
 .comic-assets-note { margin: 0 0 var(--gap-2); font-size: var(--fs-xs); color: var(--muted); line-height: 1.5; }
