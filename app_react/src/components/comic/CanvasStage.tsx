@@ -2,10 +2,20 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { DEFAULT_STAGE_VIEW, clampScale, clampViewZoom, type StageView } from '../../lib/image-edit';
 import { paintScene } from './paint';
 import {
-  clampFontSize, hitTest, imageHandles, normalizeDegrees, panPicture, textHandles, textLocalToWorld,
-  textRotateGrip, toTextLocal,
-  type Box, type ImagePanPatch, type Point, type Scene, type SceneMark, type TextFrame
+  clampFontSize, hitTest, imageHandles, measureTextRect, normalizeDegrees, panPicture, textHandles,
+  textLocalToWorld, textRotateGrip, toTextLocal,
+  type Box, type ImagePanPatch, type Point, type Scene, type SceneMark, type SceneText, type TextFrame
 } from './scene';
+
+/** 原位编辑框的量字上下文：与画布绘制同一套 measureTextRect，只用来给 textarea 定尺寸。 */
+let editorMeasureCtx: CanvasRenderingContext2D | null = null;
+function measureEditorBox(text: SceneText, canvasWidth: number): Box {
+  if (!editorMeasureCtx) {
+    editorMeasureCtx = document.createElement('canvas').getContext('2d');
+  }
+  if (!editorMeasureCtx) return { x: 0, y: 0, w: 10, h: 16 };
+  return measureTextRect(editorMeasureCtx, text, canvasWidth);
+}
 
 /** 图片 src 可能是几 MB 的 data URL；直接 join 会在每次渲染复制整串，只取短签名做依赖。 */
 function sourceSignature(src: string): string {
@@ -435,11 +445,18 @@ export function CanvasStage(props: {
   const editing = editingId ? scene.texts.find(item => item.id === editingId) : null;
   const base = size.w && size.h ? Math.min(size.w / Math.max(1, scene.width), size.h / Math.max(1, scene.height)) : 1;
   const displayScale = Math.max(0.0001, base * view.zoom);
+  // 编辑框与画布文字框同尺寸：宽度按真实文字内容量出来（textarea 默认只有 cols=20 宽，
+  // 长句会被裁掉，看起来「文字长度和编辑框长度不匹配」）。px/y 与选中框一样含描边留白。
+  const editingBox = editing ? measureEditorBox(editing, scene.width) : null;
+  const editorPad = editingBox ? -editingBox.x : 0;
   const editorStyle: CSSProperties | undefined = editing ? {
-    left: `${size.w / 2 + view.panX + (editing.x / 100 * scene.width - scene.width / 2) * displayScale}px`,
-    top: `${size.h / 2 + view.panY + (editing.y / 100 * scene.height - scene.height / 2) * displayScale}px`,
+    left: `${size.w / 2 + view.panX + (editing.x / 100 * scene.width - scene.width / 2 + (editingBox?.x ?? 0)) * displayScale}px`,
+    top: `${size.h / 2 + view.panY + (editing.y / 100 * scene.height - scene.height / 2 + (editingBox?.y ?? 0)) * displayScale}px`,
+    width: editingBox ? `${Math.max(1, editingBox.w) * displayScale}px` : undefined,
+    height: editingBox ? `${Math.max(1, editingBox.h) * displayScale}px` : undefined,
+    padding: `${editorPad * displayScale}px`,
     color: editing.color,
-    fontSize: `${Math.max(8, editing.fontSize) * displayScale}px`,
+    fontSize: `${clampFontSize(editing.fontSize, scene.width) * displayScale}px`,
     fontWeight: editing.bold ? 700 : 500,
     lineHeight: editing.vertical ? 1.12 : 1.2,
     writingMode: editing.vertical ? 'vertical-rl' : 'horizontal-tb',

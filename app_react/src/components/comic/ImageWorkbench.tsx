@@ -197,28 +197,6 @@ export function ImageWorkbench({ active = true, onSend }: {
         <p className="comic-hint">缩放不锁档位（0.2×–8×）：滑杆、滚轮或拖画面四角连续缩放；拖动图片调整位置；导出与预览用同一份缩放和位置。</p>
       </section>
 
-      <TextLayerPanel
-        layers={textLayers.layers} selectedId={textLayers.selectedId}
-        onSelect={selectText}
-        onPatch={textLayers.patch}
-        onDuplicate={textLayers.duplicate}
-        onRemove={textLayers.remove}
-        onAdd={() => textLayers.add(natural.w || 840)} addDisabled={!src}
-        emptyHint={src
-          ? '还没有文字图层，点右上角「添加文字」；文字可直接在画面上拖动 / 缩放 / 旋转。'
-          : '上传图片后可以添加文字（竖排、描边、旋转均可直接在画面上操作），也可以直接用画笔涂抹打码。'}
-        optionsHint="可直接在画面上拖动"
-      />
-
-      <BrushMarksPanel
-        marks={marksHook.marks} brush={marksHook.brush} canvasWidth={view?.w ?? 0}
-        painting={marksHook.brushing} disabled={!src}
-        onBrush={marksHook.setBrush}
-        onToggle={marksHook.toggle}
-        onUndo={marksHook.undo}
-        onClear={marksHook.clear}
-      />
-
       {onSend && <section className="comic-fields">
         <h2>用到卡片</h2>
         <div className="image-send-row">
@@ -245,10 +223,27 @@ export function ImageWorkbench({ active = true, onSend }: {
     </aside>
 
     <main className={`comic-preview-area image-tool-preview${historyOpen ? ' has-history' : ''}`}>
-      {/* 工具栏与舞台共用一列：宽度由同一份比例算式给出，按钮不会飘到舞台之外。 */}
-      <div className="image-tool-column" style={{
-        width: `min(100%, 980px, calc(${((view?.w ?? 3) / (view?.h ?? 4)).toFixed(4)} * (100vh - 236px)))`
-      }}>
+      {/* 文字图层与打码从左侧栏挪到画布两侧的留白区：文字在左、打码在右，画布列居中并略向左偏。 */}
+      <div className="image-tool-workspace">
+        <aside className="image-tool-dock is-text" aria-label="文字图层">
+          <TextLayerPanel
+            layers={textLayers.layers} selectedId={textLayers.selectedId}
+            onSelect={selectText}
+            onPatch={textLayers.patch}
+            onDuplicate={textLayers.duplicate}
+            onRemove={textLayers.remove}
+            onAdd={() => textLayers.add(natural.w || 840)} addDisabled={!src}
+            emptyHint={src
+              ? '还没有文字图层，点右上角「添加文字」；文字可直接在画面上拖动 / 缩放 / 旋转。'
+              : '上传图片后可以添加文字（竖排、描边、旋转均可直接在画面上操作）。'}
+            optionsHint="可直接在画面上拖动"
+          />
+        </aside>
+
+        {/* 工具栏与舞台共用一列：宽度由同一份比例算式给出，按钮不会飘到舞台之外。 */}
+        <div className="image-tool-column" style={{
+          width: `min(100%, 980px, calc(${((view?.w ?? 3) / (view?.h ?? 4)).toFixed(4)} * (100vh - 236px)))`
+        }}>
         <div className="comic-preview-toolbar">
           <span>{selectedImage ? '拖画框四角缩放画面，拖图片调整位置' : '拖文字定位；选中后拖四角缩放、拖上方圆点旋转；双击原位编辑'}</span>
           <button type="button" className="ghost small" disabled={!src} onClick={() => setCropOpen(true)}><Crop size={13}/> 裁剪画面</button>
@@ -292,6 +287,18 @@ export function ImageWorkbench({ active = true, onSend }: {
           onTextChange={(id, text) => textLayers.patch(id, { text })}
           onEndEdit={() => textLayers.setEditingId(null)} />}
         </div>
+        </div>
+
+        <aside className="image-tool-dock is-marks" aria-label="涂抹打码">
+          <BrushMarksPanel
+            marks={marksHook.marks} brush={marksHook.brush} canvasWidth={view?.w ?? 0}
+            painting={marksHook.brushing} disabled={!src}
+            onBrush={marksHook.setBrush}
+            onToggle={marksHook.toggle}
+            onUndo={marksHook.undo}
+            onClear={marksHook.clear}
+          />
+        </aside>
       </div>
 
       {historyOpen && <aside className="comic-history-rail">
