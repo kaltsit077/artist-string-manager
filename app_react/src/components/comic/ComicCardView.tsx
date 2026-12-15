@@ -10,7 +10,7 @@ import { ImageCropDialog } from './ImageCropDialog';
 import { PositionSliders, ScaleSlider, ScaleStepper } from './PictureControls';
 import { StageZoomControls, useStageView } from './StageView';
 import { ComicWorkbench } from './Workbench';
-import { HistoryGrid } from './HistoryGrid';
+import { HistoryList } from './HistoryList';
 import type { CropRect } from '../../lib/image-edit';
 import { SCALE_DEFAULT } from '../../lib/image-edit';
 import type { ImagePanPatch } from './scene';
@@ -360,13 +360,13 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
             </div>)}
           </div>
         </div>}
-        <div className="comic-assets-section">
+        <div className="comic-assets-section is-history">
           <div className="comic-assets-head"><span>生成历史</span><small>{historyImages.length ? `${historyImages.length} 张` : ''}</small></div>
           <p className="comic-assets-note">
             点击图片用于{historyTargetLabel}
             {historyTarget.kind !== 'main' && <button type="button" className="quiet small" onClick={() => setHistoryTarget({ kind: 'main' })}>改为用于主图</button>}
           </p>
-          <HistoryGrid items={historyImages} draggable
+          <HistoryList items={historyImages} draggable
             title={item => `${item.label}（点击用于${historyTargetLabel}，也可拖到头像上）`}
             onPick={file => void chooseHistoryImage(file)}
             onMenu={(event, file) => thumbMenu.open(event, file)}/>

@@ -12,7 +12,7 @@ import { BrushMarksPanel, brushWidthOf, useBrushMarks } from './MosaicBrush';
 import { PositionSliders, ScaleSlider, ScaleStepper } from './PictureControls';
 import { StageZoomControls, useStageView } from './StageView';
 import { ComicWorkbench } from './Workbench';
-import { HistoryGrid } from './HistoryGrid';
+import { HistoryList } from './HistoryList';
 import {
   useComicPeople, useComicHistory, useHistoryThumbMenu, useComicDrop,
   readImage, historyImageDataUrl, buildPreview, downloadUrl, type ComicPreview, type ImageHandoff
@@ -148,13 +148,13 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
           <input ref={fileRef} type="file" accept="image/*" onChange={async e => { await applyFiles(Array.from(e.target.files || [])); e.target.value = ''; }}/>
           <ImagePlus size={20}/><span><b>{image ? '更换图片' : '上传图片'}</b><small>左图右文，图片按封面裁切；可拖入</small></span>
         </label>
-        <div className="comic-assets-section">
+        <div className="comic-assets-section is-history">
           <div className="comic-assets-head"><span>生成历史</span><small>{historyImages.length ? `${historyImages.length} 张` : ''}</small></div>
           <p className="comic-assets-note">
             点击图片用作{historyTarget === 'main' ? '卡片配图' : '发布者头像'}
             {historyTarget === 'publisher' && <button type="button" className="quiet small" onClick={() => setHistoryTarget('main')}>改为用于配图</button>}
           </p>
-          <HistoryGrid items={historyImages}
+          <HistoryList items={historyImages}
             onPick={file => void chooseHistoryImage(file)}
             onMenu={(event, file) => thumbMenu.open(event, file)}/>
         </div>
