@@ -39,6 +39,9 @@ contextBridge.exposeInMainWorld('artistApp', {
   dictImport: () => ipcRenderer.invoke('dict:import'),
   dictDownload: () => ipcRenderer.invoke('dict:download'),
   dictUrls: () => ipcRenderer.invoke('dict:urls'),
+  // 法典（nai4.top 三套）：首次进入无缓存时由主进程联网拉取，之后读写 data/.cache 快照。
+  codexLoad: () => ipcRenderer.invoke('codex:load'),
+  codexUpdate: () => ipcRenderer.invoke('codex:update'),
   danbooruSearch: (q: any, l: any, p: any) => ipcRenderer.invoke('danbooru:search', q, l, p),
   danbooruCount: (q: any) => ipcRenderer.invoke('danbooru:count', q),
   danbooruImage: (u: any) => ipcRenderer.invoke('danbooru:image', u),

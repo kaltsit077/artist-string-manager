@@ -1,0 +1,106 @@
+/* ===== 法典页（所长 NovelAI 个人法典 · nai4.top） =====
+   顶部页签「法典」；首次进入联网拉取三套页面并缓存，之后离线读缓存。
+   版式与「历史」页一致：头部一条 + 自己的滚动区；颜色/间距只用 tokens。 */
+.codex-view { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.codex-head {
+  display: flex; align-items: center; gap: var(--gap-3); flex-wrap: wrap;
+  padding: 9px 14px; border-bottom: 1px solid var(--border); background: var(--panel);
+}
+.codex-title { display: flex; align-items: baseline; gap: var(--gap-2); min-width: 0; flex-wrap: wrap; }
+.codex-title h2 { margin: 0; font-size: 13.5px; font-weight: 600; }
+.codex-actions { margin-left: auto; display: flex; align-items: center; gap: var(--gap-2); flex-wrap: wrap; }
+.codex-date { color: var(--muted); font-size: var(--fs-xs); }
+.codex-spin { animation: codex-spin 1s linear infinite; }
+@keyframes codex-spin { to { transform: rotate(360deg); } }
+
+.codex-state {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--gap-2);
+  color: var(--muted); font-size: var(--fs-sm); padding: 40px 16px; text-align: center;
+}
+.codex-state.is-error { color: var(--accent); }
+
+.codex-scroll {
+  flex: 1; min-height: 0; overflow: auto; padding: 12px 14px 18px;
+  display: flex; flex-direction: column; gap: var(--gap-3);
+}
+
+/* 法典说明：默认折叠，不进搜索与复制结果 */
+.codex-intro {
+  flex: none; border: 1px solid var(--border); border-radius: var(--r-lg);
+  background: var(--surface); overflow: hidden;
+}
+.codex-intro > summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 12px; cursor: pointer; list-style: none;
+}
+.codex-intro > summary::-webkit-details-marker { display: none; }
+.codex-intro-title { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; font-size: var(--fs-sm); color: var(--text-2); }
+.codex-intro-title small { color: var(--muted); font-size: var(--fs-xs); }
+.codex-intro-body {
+  border-top: 1px solid var(--border); padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow: auto;
+}
+.codex-intro-body h3 { margin: 0 0 2px; font-size: var(--fs-sm); color: var(--text); }
+.codex-intro-body p { margin: 0; font-size: var(--fs-xs); line-height: 1.65; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
+.codex-intro-body .codex-permission { color: var(--muted); border-top: 1px dashed var(--border); padding-top: 6px; }
+
+/* 筛选：搜索 + 三套书切换 + 统一分类 / 原始章节 */
+.codex-filters { flex: none; display: flex; flex-direction: column; gap: 8px; }
+.codex-search { display: flex; align-items: center; gap: 8px; color: var(--faint); }
+.codex-search .search-input { width: min(460px, 100%); }
+.codex-books { display: flex; flex-wrap: wrap; gap: 6px; }
+.codex-books button {
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px;
+  border: 1px solid var(--border); border-radius: var(--r-pill);
+  background: var(--surface); color: var(--text-2); font-size: var(--fs-sm); cursor: pointer;
+}
+.codex-books button:hover { border-color: var(--accent-line); color: var(--text); }
+.codex-books button.is-active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.codex-books button small {
+  font-size: var(--fs-xs); opacity: .86; padding-left: 5px; line-height: 1.1;
+  border-left: 1px solid currentColor;
+}
+.codex-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-3); }
+.codex-filter-row label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-xs); }
+.codex-select { height: 28px; max-width: 220px; font-size: var(--fs-sm); }
+.codex-count { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.codex-filter-row .ghost { margin-left: auto; }
+
+.codex-notice {
+  flex: none; padding: 6px 10px; border-radius: var(--r-sm); border: 1px solid var(--border);
+  background: var(--surface); color: var(--text-2); font-size: var(--fs-sm);
+}
+.codex-notice.is-error { color: var(--accent); border-color: var(--accent-line); background: var(--accent-softer); }
+
+/* 结果卡：章节 + 标题 + 复制；提示词正文；脚注（分类 / 成人标注 / 来源） */
+.codex-list { display: flex; flex-direction: column; gap: 10px; }
+.codex-entry {
+  border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface);
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+}
+.codex-entry:hover { border-color: var(--accent-line); }
+.codex-entry > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.codex-entry-title { min-width: 0; }
+.codex-entry-title small { display: block; margin-bottom: 2px; color: var(--muted); font-size: var(--fs-xs); }
+.codex-entry-title h3 { margin: 0; font-size: var(--fs-base); font-weight: 600; color: var(--text); word-break: break-word; }
+.codex-entry > header .ghost { flex: none; }
+.codex-entry pre {
+  margin: 0; padding: 8px 10px; border-radius: var(--r-sm);
+  border: 1px solid var(--border); background: var(--surface-2);
+  font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.6; color: var(--text-2);
+  white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto;
+}
+.codex-entry > footer { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.codex-chip {
+  display: inline-flex; align-items: center; padding: 1px 8px; border-radius: var(--r-pill);
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-xs);
+}
+.codex-chip.is-adult { color: var(--accent); border-color: var(--accent-line); background: var(--accent-softer); }
+.codex-entry > footer .quiet { margin-left: auto; color: var(--muted); }
+.codex-empty { color: var(--muted); font-size: var(--fs-sm); text-align: center; padding: 32px 0; }
+
+@media (max-width: 720px) {
+  .codex-head { align-items: flex-start; }
+  .codex-actions { margin-left: 0; }
+  .codex-filter-row .ghost { margin-left: 0; }
+}

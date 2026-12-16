@@ -18,6 +18,7 @@ import * as zipWriter from './lib/zip-writer';
 import * as translationService from './lib/translation-service';
 import * as lineage from './lib/lineage';
 import { registerAiIpc } from './ipc/ai';
+import { registerCodexIpc } from './ipc/codex';
 
 // 编译后 __dirname = app_react/dist-electron；APP_DIR = app_react；PROJECT_ROOT = 项目根
 const APP_DIR = path.resolve(__dirname, '..');
@@ -1909,4 +1910,10 @@ function aiGenApply(patch: any) {
 registerAiIpc({
   getRootDir: () => rootDir,
   gen: { snapshot: aiGenSnapshot, apply: aiGenApply }
+});
+// 所长 NovelAI 个人法典（nai4.top）：不内置数据，首次进入联网拉取三套页面并缓存到 rootDir/.cache；
+// 走 Electron 网络栈（继承系统代理 / VPN）；无 net.fetch 时（冒烟桩）退回全局 fetch。
+registerCodexIpc({
+  getRootDir: () => rootDir,
+  fetch: (url, init) => (net && typeof net.fetch === 'function' ? net.fetch(url, init) : fetch(url, init))
 });

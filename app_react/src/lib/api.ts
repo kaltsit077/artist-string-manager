@@ -9,6 +9,8 @@ import type {
   AiActionReceipt, AiCaps, AiContextState, AiErrorCode, AiGenerateArgs, AiMessage, AiModel, AiPreset,
   AiProposalRecord, AiProviderInput, AiProviderView, AiRef, AiRoutes, AiSession, AiSessionMeta, AiTask, AiUsage
 } from '../../electron/lib/ai/types';
+// 法典数据模型与回执类型也在主进程纯模块里（type-only，跨引不增加运行时依赖）。
+import type { CodexResult } from '../../electron/lib/prompt-codex';
 
 type Unwrap<T> = T extends (...args: any[]) => Promise<infer R> ? R : never;
 
@@ -178,6 +180,10 @@ export type ArtistApi = {
   dictImport: () => Promise<DictStatus & { filled?: number } | null>;
   dictDownload: () => Promise<DictStatus & { filled?: number; sourceUrl?: string }>;
   dictUrls: () => Promise<string[]>;
+  /** 法典：有缓存直接回缓存（离线可用）；没有有效缓存时由主进程联网拉取三套页面并写 data/.cache。 */
+  codexLoad: () => Promise<CodexResult>;
+  /** 法典：强制从 nai4.top 重新拉取；失败返回 ok:false，旧缓存保留。 */
+  codexUpdate: () => Promise<CodexResult>;
 
   danbooruSearch: (query: string, limit?: number, page?: number) => Promise<any>;
   danbooruCount: (query: string) => Promise<number>;

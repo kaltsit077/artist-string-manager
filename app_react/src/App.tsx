@@ -7,6 +7,7 @@ import { LibraryView } from './components/library/LibraryView';
 import { ComboDrawer } from './components/combo/ComboDrawer';
 import { ImportDialog } from './components/imports/ImportDialog';
 import { DictView, type DictIntent } from './components/dict/DictView';
+import { CodexView } from './components/codex/CodexView';
 import { Toast } from './components/ui/Modal';
 import { ConfirmHost } from './components/ui/Confirm';
 import { SettingsDialog } from './components/ui/SettingsDialog';
@@ -16,13 +17,14 @@ import { HistoryView } from './components/history/HistoryView';
 import { AiStoreProvider } from './store/ai';
 import { AiView } from './components/ai/AiView';
 
-type TabKey = 'gen' | 'history' | 'library' | 'dict' | 'comic' | 'ai';
+type TabKey = 'gen' | 'history' | 'library' | 'dict' | 'codex' | 'comic' | 'ai';
 
 const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'gen', label: '生图' },
   { key: 'history', label: '历史' },
   { key: 'library', label: '词库' },
   { key: 'dict', label: '词典' },
+  { key: 'codex', label: '法典' },
   { key: 'comic', label: '图片创作' },
   { key: 'ai', label: 'AI 创作' }
 ];
@@ -212,6 +214,12 @@ function Shell() {
         {visited.current.has('dict') && (
           <div className="tab-host" hidden={tab !== 'dict'}>
             <DictView intent={dictIntent} onIntentDone={() => setDictIntent(null)} />
+          </div>
+        )}
+        {/* 法典页同样是首次访问才挂载：不打开就不联网、不读缓存；首次进入由主进程拉取三套并缓存。 */}
+        {visited.current.has('codex') && (
+          <div className="tab-host" hidden={tab !== 'codex'}>
+            <CodexView />
           </div>
         )}
         {/* 图片创作同样是首次访问才挂载：不打开就不挂三个常驻工具、不订阅/校验历史，启动成本为零。

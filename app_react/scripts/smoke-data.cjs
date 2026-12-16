@@ -99,10 +99,11 @@ finally { Module._load = origLoad; }
   // + 5 个 AI 阶段 3 通道（ai:proposal-apply / proposal-reject / action-issue / action-claim / action-result，P3 提案与授权票据）
   // + 8 个性能通道（data:stamp / images:first-many / gen:history-stamp / gen:record / gen:history-patch /
   //   gen:history-patch-many / gen:history-remove-images / gen:convert-commit，懒加载与乐观更新）
-  // 实测口径（隔离副本探测）：主进程 74 + AI 26 = 100；此前注释按 90 计漏了 2 个主进程通道，一并校正。
+  // + 2 个法典通道（codex:load / codex:update，所长 NovelAI 个人法典：不内置数据，首次拉取并缓存）
+  // 实测口径（隔离副本探测）：主进程 76 + AI 26 = 102；此前注释按 90 计漏了 2 个主进程通道，一并校正。
   // − 2 个小窗通道（quick:groups-save / window:quick-topmost）：小窗并入词库本体后，
   //   两个窗口共用 groups:save 与 window:topmost，不再有独立写盘与置顶通道。
-  check('注册 IPC 通道 = 100（主进程 74 + AI 26；含本轮 8 个性能通道）', () => assert.equal(handlers.size, 100));
+  check('注册 IPC 通道 = 102（主进程 76 + AI 26；含法典 2 个）', () => assert.equal(handlers.size, 102));
   check('store:root 指向副本目录', () => {
     const root = handlers.get('store:root')();
     assert.equal(path.resolve(root), path.resolve(COPY_DIR));
@@ -216,6 +217,54 @@ finally { Module._load = origLoad; }
     const full = handlers.get('gen:record')({}, 'lin-2');
     assert.deepEqual(full.files, ['generate/images/lin-2-b.png']);
   });
+
+  // 法典：用 fetch 桩喂三页夹具（每页 120 条），验证解析、写缓存、缓存命中、失败保留旧缓存；全程不联网。
+  const codexPage = (prefix, count) => {
+    let body = '<h2>' + prefix + '章节</h2>';
+    for (let i = 1; i <= count; i++) body += '<h3>' + prefix + '条目 ' + i + '</h3><p>tag_' + prefix + '_' + i + ', detail line</p>';
+    return '<html><body><div class="sl-markdown-content">' + body + '</div></body></html>';
+  };
+  const realFetch = globalThis.fetch;
+  try {
+    const pages = { regular: codexPage('a', 120), 'adult-upper': codexPage('b', 120), 'adult-lower': codexPage('c', 120) };
+    globalThis.fetch = async (url) => {
+      const text = String(url);
+      const key = text.includes('%E4%B8%8A') ? 'adult-upper' : text.includes('%E4%B8%8B') ? 'adult-lower' : 'regular';
+      return { ok: true, status: 200, text: async () => pages[key] };
+    };
+    const updated = await handlers.get('codex:update')({});
+    check('codex:update 解析三套页面并写缓存（fetch 桩，不联网）', () => {
+      assert.equal(updated.ok, true);
+      assert.equal(updated.source, 'network');
+      assert.equal(updated.snapshot.books.length, 3);
+      assert.equal(updated.snapshot.entries.length, 360);
+      const cacheFile = path.join(COPY_DIR, '.cache', 'prompt-codex-v1.json');
+      assert.ok(fs.existsSync(cacheFile), '缺少法典缓存文件');
+      const stored = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+      assert.equal(stored.entries.length, 360);
+      const left = fs.readdirSync(path.join(COPY_DIR, '.cache')).filter(n => n.endsWith('.tmp'));
+      assert.equal(left.length, 0, `缓存目录残留临时文件：${left.join(', ')}`);
+    });
+    const cached = await handlers.get('codex:load')({});
+    check('codex:load 有缓存直接命中（source=cache，不触网）', () => {
+      assert.equal(cached.ok, true);
+      assert.equal(cached.source, 'cache');
+      assert.equal(cached.snapshot.generatedAt, updated.snapshot.generatedAt);
+      assert.equal(cached.snapshot.entries.length, 360);
+    });
+    globalThis.fetch = async () => ({ ok: false, status: 500, text: async () => '' });
+    const failed = await handlers.get('codex:update')({});
+    const again = await handlers.get('codex:load')({});
+    check('codex:update 失败返回 ok:false 且保留旧缓存', () => {
+      assert.equal(failed.ok, false);
+      assert.match(failed.message, /法典拉取失败/);
+      assert.equal(again.ok, true);
+      assert.equal(again.source, 'cache');
+      assert.equal(again.snapshot.generatedAt, updated.snapshot.generatedAt);
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 
   check('真实 data 三个核心 JSON 哈希不变', () => {
     for (const f of guards) assert.equal(sha(f), before.get(f), `${path.relative(PROJECT_ROOT, f)} 被改动`);

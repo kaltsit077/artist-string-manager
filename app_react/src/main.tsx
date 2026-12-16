@@ -12,6 +12,7 @@ import './styles/library.css';
 import './styles/ui.css';
 import './styles/combo.css';
 import './styles/dict.css';
+import './styles/codex.css';
 import './styles/gen-extra.css';
 import './styles/version.css';
 import './styles/refinements.css';
