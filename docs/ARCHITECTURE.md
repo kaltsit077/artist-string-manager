@@ -599,3 +599,17 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 **启动自检的时机**：`sessions` 的 `repair()`（`streaming`→`aborted`、`running`→`idle`）必须挂在 `app.whenReady()` 之后执行。`rootDir` 是在 `whenReady` 里才赋值的，注册通道那一刻 `getRootDir()` 还是空串——直接调用会让整段 self-check 被 `catch` 吞掉，日志里报一句「自检失败」，实际一次没修（实际踩过）。同理，新增任何在注册期就要读 `data/` 的逻辑，都得等 ready。
 
 **上下文口径**：预算 = `contextWindow × 0.6`，发送前按「从最旧丢起、至少留最后一条」裁剪，被丢的条数通过 `trimmed` 事件回给界面提示——本地历史永不删改。右栏显示的 `used` 是把全部本地消息按字符估算的结果（含上一条出错的回答），会略大于实际请求，方向偏保守（宁可早裁，不会超窗）。
+
+### AI 助手阶段 2（P1 / REQ-015）：预设、任务模式与单图视觉
+
+**唯一拼装点**：system prompt 只由 `electron/lib/ai/presets.ts#composeSystemPrompt` 拼装，顺序写死——程序硬约束 → 预设主体（`override` 非空则整段替换 `sections`，不反向拆解）→ 输出约束 → 变量区（分段原文一字不改）→ 临时指令。全仓只有 `runTurn` 一个调用点；`src/` 内出现 `role:'system'` 即违规（`verify:ai` 静态扫描）。它与 `src/lib/format.ts#buildPrompt` 的区别：后者拼发给 NovelAI 的出图提示词，前者拼发给 LLM 的角色设定，不合并、不互调。
+
+**预设数据**：系统预设写在 `presets.ts#SYSTEM_PRESETS`（只读、可克隆、随包发布，不进文件）；用户预设存 `data/ai/presets.json`（阶段 1 的空结构直接填内容，版本仍为 1）。保存自动推进 `currentVersion` 并把旧内容压入 `versions`（留最近 10 份）；回滚=用旧快照生成新版本，版本号不倒流。输出结构挂在预设上，**不设 `session.output`**，避免「预设说 A、会话说 B」两处真相。
+
+**任务与路由**：`AiTask` 扩为 6 个（chat/reverse/optimize 可用，其余只留枚举与 UI 标注），仍在一条会话里用 `task` 字段切换、切任务不清空消息。`routes` 从 `{chat}` 扩成多任务键，`normalizeRoutes` 保留旧键、新键缺省空串回落 chat；`reverse` 指向的模型必须 `caps.vision===true`，保存路由时拒绝。`ai:session-model` 由白名单 `ai:session-patch` 取代（task/preset/instruction/modelId）。
+
+**视觉通路（单图）**：读图只有两个时机——`ai:ref-add`（拖放路径或主进程弹框，校验扩展名/大小、`nativeImage` 解码取尺寸、算 sha1，登记进 `session.refs`）与 `ai:send`（按本会话已登记的 refId 由 `vision.ts` 缩放长边≤1536、转 JPEG data URL）。**没有** `ai:image` 这类「给 id 吐 base64」的入口（方案 §8.1 把它吸收掉了）；不改有绝对路径分支的 `image:base64`（img2img/参考图仍在用，改了要连带重跑生图链路）。`vision:false` 的模型在加图时就禁用，`ai:send` 再校验一次。图片不复制进 `data/ai/`，只存 `absPath+sha1`；sha1 相同命中内存缓存（最多 3 张）。
+
+**图片裁剪**：`trimToBudget` 超限先按最旧消息的 image part 丢弃（记 `omittedImageIds`），仍超再丢整条消息；被丢的图只影响本次请求，本地消息与文件不动，`trimmed` 事件带 `omittedImages` 数回界面提示。图片 token 粗估 `clamp(w*h/900,200,2000)`，一律标 estimated。
+
+**与 P2/P3 的边界**：本阶段**不实现**中文→结构化 Prompt 的编译器（P2/REQ-016）、不实现写回与工具调用（P3/REQ-017），也不触碰 `gen:run`、`history.json`、`promptSegments`、`image:base64`、NAI Token 存放。当前分段/参数的项目上下文读取属于 P2，`composeSystemPrompt` 的 `vars` 已预留 `segments`/`params` 入口。

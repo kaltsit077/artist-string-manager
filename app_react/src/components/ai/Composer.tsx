@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Send, Square } from 'lucide-react';
 import { useAi } from '../../store/ai';
+import { RefBar } from './RefBar';
 
 // 输入区：Enter 发送、Shift+Enter 换行；生成中显示「停止」，发送按钮禁用。
-// 提示词内容在阶段 1 只是普通文本——不预置任何「引用提示词 / 引用图片」的按钮。
+// 阶段 2 加引用条：反推任务没有图时发送按钮置灰并说清原因，不静默失败。
 
 export function Composer() {
   const { current, sending, send, stop, error } = useAi();
@@ -13,13 +14,15 @@ export function Composer() {
   // 切会话时清空草稿：草稿属于这一次输入，不跟着会话串到别处。
   useEffect(() => { setText(''); }, [current?.id]);
 
-  const canSend = Boolean(text.trim()) && !sending;
+  const refs = current?.refs || [];
+  const needImage = current?.task === 'reverse' && !refs.length;
+  const canSend = Boolean(text.trim()) && !sending && !needImage;
 
   const submit = async () => {
     if (!canSend) return;
     const value = text;
     setText('');
-    await send(value);
+    await send(value, refs.map(item => item.id));
     ref.current?.focus();
   };
 
@@ -28,6 +31,8 @@ export function Composer() {
       {(error || current?.status === 'error') && (
         <p className="ai-composer-error">{error || '上一次请求失败了，可以直接重发。'}</p>
       )}
+      <RefBar />
+      {needImage && <p className="muted small-text ai-composer-hint">图片反推需要先加一张图，发送按钮暂时不可用。</p>}
       <div className="ai-composer-box">
         <textarea
           ref={ref}
@@ -44,7 +49,7 @@ export function Composer() {
           }}
         />
         <div className="ai-composer-foot">
-          <span className="muted small-text">阶段 1：纯文本对话</span>
+          <span className="muted small-text">{refs.length ? '将上传 1 张图' : '纯文本 / 可附图对话'}</span>
           <span className="grow" />
           {sending ? (
             <button type="button" className="ghost small" onClick={() => { void stop(); }} title="停止这次回答">

@@ -76,12 +76,20 @@ contextBridge.exposeInMainWorld('artistApp', {
   aiModelSave: (m: any) => ipcRenderer.invoke('ai:model-save', m),
   aiModelDelete: (id: any) => ipcRenderer.invoke('ai:model-delete', id),
   aiRouteSave: (r: any) => ipcRenderer.invoke('ai:route-save', r),
-  // 会话与对话（S1.6）。流式增量走 ai:event，渲染层按 seq 去重；返回取消订阅函数。
+  // 预设（S2.2）：系统预设随包只读，用户预设可增删改克隆回滚。
+  aiPresets: () => ipcRenderer.invoke('ai:presets'),
+  aiPresetSave: (p: any) => ipcRenderer.invoke('ai:preset-save', p),
+  aiPresetDelete: (id: any) => ipcRenderer.invoke('ai:preset-delete', id),
+  aiPresetClone: (p: any) => ipcRenderer.invoke('ai:preset-clone', p),
+  aiPresetRestore: (p: any) => ipcRenderer.invoke('ai:preset-restore', p),
+  // 会话与对话（S1.6 + S2.3/S2.5）。流式增量走 ai:event，渲染层按 seq 去重。
   aiSessions: () => ipcRenderer.invoke('ai:sessions'),
   aiSession: (id: any) => ipcRenderer.invoke('ai:session', id),
   aiSessionNew: (p: any) => ipcRenderer.invoke('ai:session-new', p),
-  aiSessionModel: (p: any) => ipcRenderer.invoke('ai:session-model', p),
+  aiSessionPatch: (p: any) => ipcRenderer.invoke('ai:session-patch', p),
   aiSessionDelete: (id: any) => ipcRenderer.invoke('ai:session-delete', id),
+  aiRefAdd: (p: any) => ipcRenderer.invoke('ai:ref-add', p),
+  aiRefRemove: (p: any) => ipcRenderer.invoke('ai:ref-remove', p),
   aiSend: (p: any) => ipcRenderer.invoke('ai:send', p),
   aiCancel: (p: any) => ipcRenderer.invoke('ai:cancel', p),
   onAiEvent: (cb: (evt: any) => void) => {

@@ -5,13 +5,16 @@
 // 不新写第二条聊天链路。
 
 import type { AiErrorCode } from './types';
+import type { ChatContent } from './context';
 import { apiUrl, classifyFailure } from './providers';
 import { createSseParser, parseChatChunk } from './sse';
-import { estimateMessages, estimateTokens } from './tokens';
+import { requestTokens } from './context';
+import { estimateTokens } from './tokens';
 import type { AiFetcher, AiResponseLike } from './http';
 
 export type ChatRole = 'system' | 'user' | 'assistant';
-export type ChatMessage = { role: ChatRole; content: string };
+/** 阶段 1 content 只能是字符串；阶段 2 支持 text/image_url 数组（单图视觉）。 */
+export type ChatMessage = { role: ChatRole; content: ChatContent };
 
 export type TurnUsage = {
   input: number;
@@ -124,7 +127,7 @@ export async function streamChat(options: StreamOptions): Promise<StreamResult> 
     disarm();
     if (options.signal) options.signal.removeEventListener('abort', onAbort);
     const finalUsage: TurnUsage = usage || {
-      input: estimateMessages(options.messages),
+      input: requestTokens(options.messages.map(message => ({ content: message.content }))),
       output: estimateTokens(text),
       estimated: true
     };

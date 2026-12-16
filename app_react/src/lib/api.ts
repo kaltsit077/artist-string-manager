@@ -6,8 +6,8 @@ import type {
 } from '../types';
 // AI 模块的类型定义在主进程侧（electron/lib/ai/types.ts），只有 type、不含运行时代码，可以安全跨引。
 import type {
-  AiCaps, AiContextState, AiErrorCode, AiMessage, AiModel, AiProviderInput, AiProviderView,
-  AiRoutes, AiSession, AiSessionMeta, AiUsage
+  AiCaps, AiContextState, AiErrorCode, AiMessage, AiModel, AiPreset, AiProviderInput, AiProviderView,
+  AiRef, AiRoutes, AiSession, AiSessionMeta, AiTask, AiUsage
 } from '../../electron/lib/ai/types';
 
 type Unwrap<T> = T extends (...args: any[]) => Promise<infer R> ? R : never;
@@ -65,6 +65,8 @@ export type AiEvent = {
   context?: AiContextState;
   /** trimmed：本次丢弃的历史条数与实际发送用量。 */
   dropped?: number;
+  /** trimmed：本轮因超出预算未发送的引用图数量。 */
+  omittedImages?: number;
   used?: number;
   limit?: number;
   modelId?: string;
@@ -77,6 +79,13 @@ export type AiTestResponse = {
   /** /models 探测到的模型 id（只回本次，不落盘）。 */
   models?: string[];
   provider?: AiProviderView;
+};
+
+export type AiPresetsPayload = {
+  ok: true;
+  presets: AiPreset[];
+  system: AiPreset[];
+  routes: AiRoutes;
 };
 
 export type ArtistApi = {
@@ -174,15 +183,26 @@ export type ArtistApi = {
   aiProviderDelete: (id: string) => Promise<{ ok: true; providers: AiProviderView[]; models: AiModel[]; routes: AiRoutes } | AiFail>;
   aiModelSave: (payload: AiModelInput) => Promise<{ ok: true; model: AiModel; routes: AiRoutes } | AiFail>;
   aiModelDelete: (id: string) => Promise<{ ok: true; models: AiModel[]; routes: AiRoutes } | AiFail>;
-  aiRouteSave: (payload: { chat: string }) => Promise<{ ok: true; routes: AiRoutes } | AiFail>;
+  aiRouteSave: (payload: Partial<AiRoutes>) => Promise<{ ok: true; routes: AiRoutes } | AiFail>;
+
+  /** 预设（P1）：系统随包只读，用户预设可增删改克隆回滚。 */
+  aiPresets: () => Promise<AiPresetsPayload>;
+  aiPresetSave: (payload: any) => Promise<{ ok: true; preset: AiPreset } | AiFail>;
+  aiPresetDelete: (id: string) => Promise<{ ok: true; presets: AiPreset[] } | AiFail>;
+  aiPresetClone: (payload: { fromId: string; name?: string }) => Promise<{ ok: true; preset: AiPreset } | AiFail>;
+  aiPresetRestore: (payload: { id: string; version: number }) => Promise<{ ok: true; preset: AiPreset } | AiFail>;
 
   aiSessions: () => Promise<{ ok: true; sessions: AiSessionMeta[] }>;
   aiSession: (id: string) => Promise<{ ok: true; session: AiSession } | AiFail>;
-  aiSessionNew: (payload: { modelId?: string }) => Promise<{ ok: true; session: AiSession } | AiFail>;
-  /** 只改这个会话用的模型，不动当次对话内容。 */
-  aiSessionModel: (payload: { id: string; modelId: string }) => Promise<{ ok: true; session: AiSession } | AiFail>;
+  aiSessionNew: (payload: { modelId?: string; task?: AiTask; presetId?: string }) => Promise<{ ok: true; session: AiSession } | AiFail>;
+  /** 白名单字段 patch（任务/预设/模型/临时指令），取代 aiSessionModel；切任务不清空消息。 */
+  aiSessionPatch: (payload: { id: string; task?: AiTask; presetId?: string; modelId?: string; instruction?: string }) => Promise<{ ok: true; session: AiSession } | AiFail>;
   aiSessionDelete: (id: string) => Promise<{ ok: boolean }>;
-  aiSend: (payload: { sessionId: string; text: string; modelId?: string }) =>
+  /** 单图引用（P1）：拖入路径或主进程弹框两种入口，阶段 2 只支持一张。 */
+  aiRefAdd: (payload: { sessionId: string; kind: 'drop' | 'dialog'; path?: string; name?: string }) =>
+    Promise<{ ok: true; ref: AiRef; session: AiSession } | AiFail>;
+  aiRefRemove: (payload: { sessionId: string; refId: string }) => Promise<{ ok: true; session: AiSession } | AiFail>;
+  aiSend: (payload: { sessionId: string; text: string; modelId?: string; refIds?: string[] }) =>
     Promise<{ ok: true; session: AiSession; messageId: string } | AiFail>;
   aiCancel: (payload: { sessionId: string }) => Promise<{ ok: true; cancelled: boolean } | AiFail>;
   onAiEvent: (cb: (event: AiEvent) => void) => () => void;

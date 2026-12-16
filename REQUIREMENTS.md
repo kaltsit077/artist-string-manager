@@ -28,7 +28,7 @@
 ### 暂缓事项
 
 - 文生图三栏工作台：`GenView#BENCH_ENABLED = false` 暂停，恢复时改回 `true`，不要另写一套三栏。
-- AI 创作助手 P1（阶段 2，REQ-015）：2026-12-16 已批准开工，按 `docs/AI-PHASE2-PLAN.md` 实施。
+- AI 创作助手 P1（阶段 2，REQ-015）：2026-12-16 已按 `docs/AI-PHASE2-PLAN.md` 完成实施（`implemented`，待用户目检与回归）。
 - AI 创作助手 P2/P3/P4 及以后（REQ-016/017/018）：尚未开工；总纲见 `docs/NOVELAI-AGENT-MANGA-PLAN.md`，差距速查见 `docs/VIBE-MANGA-AGENT-BRIEF.md`。P0 审查成果见 `docs/P0-ARCHITECTURE-REVIEW.md`（原则上通过），漫画数据结构见 `docs/decisions/ADR-0007-comic-project-data.md`（方案 B 原则批准，字段草案）。P4 开工前置为 NAI V5 API 实测（当前「待验证」）。
 - macOS / Linux 发布形态：`[UNKNOWN]` 是否需要，当前只按 Windows 开发。
 
@@ -72,7 +72,7 @@ And：必须保持的约束
 | REQ-008 | 图片编辑走向「在画面上直接操作」：文字双击原位编辑、可复制图层、自由变换，逐步趋近 Compositor / PhotoCraft 的自由度 | in_progress | `components/comic/CanvasStage.tsx`、`paint.ts#hiddenTextId`、`TextLayers.tsx#onDuplicate`、`scene.ts#textFrames/hitTest`；方向详见 `docs/ARCHITECTURE.md`「图片编辑的长期方向」 |
 | REQ-009 | 降低大图场景的内存抖动与主线程卡顿：参考图/base64 不重复过 IPC，画面绘制按帧合并，草稿画布复用 | implemented | `components/gen/GenView.tsx#doQuote`、`electron/main.ts`（流帧节流）、`components/comic/CanvasStage.tsx`、`mosaic.ts#paintStrokes`、`useComicShared.ts#saveComicPeople` |
 | REQ-014 | 图片创作三工具（漫画动态卡片 / 图片工具 / 文字卡片）统一为同一套图片编辑：裁剪、文字、打码、自由缩放（画面倍率 + 画布视图 + 图层手柄） | implemented | `lib/image-edit.ts`、`components/comic/scene.ts`、`paint.ts#paintScene`、`CanvasStage.tsx`、`TextLayers.tsx#useTextLayers`、`PictureControls.tsx`、`StageView.tsx`、`usePictureEditor.ts`、`render.ts#textCardScene` |
-| REQ-015 | AI 助手基础完善（P1）：系统预设与唯一拼装点 `composeSystemPrompt`、`chat/reverse/optimize` 三任务、单图视觉输入；不实现提示词编译、不自动写回 | in_progress | `docs/AI-PHASE2-PLAN.md`（详细实施）、`electron/lib/ai/presets.ts`、`vision.ts`（实施中） |
+| REQ-015 | AI 助手基础完善（P1）：系统预设与唯一拼装点 `composeSystemPrompt`、`chat/reverse/optimize` 三任务、单图视觉输入；不实现提示词编译、不自动写回 | implemented | `docs/AI-PHASE2-PLAN.md`、`electron/lib/ai/presets.ts`、`vision.ts`、`electron/ipc/ai.ts`（8 通道）、`src/components/ai/{TaskPanel,RefBar,PresetDialog}.tsx`；见 `docs/ARCHITECTURE.md`「AI 助手阶段 2」 |
 | REQ-016 | Prompt Compiler（P2）：中文创作意图按 P1 预设规则编译为结构化 NAI V5 Prompt，独立需求、依赖 REQ-015 | approved | `docs/NOVELAI-AGENT-MANGA-PLAN.md` P2；尚未开工 |
 | REQ-017 | AI 工具调用与授权（P3）：只读/提案/写回/执行四级工具，写回按 `segmentId`+`expectedRevision`，生图走一次性票据复用 `gen:run`；归属阶段 3 | approved | `docs/AI-ASSISTANT-PLAN.md`；尚未开工 |
 | REQ-018 | 漫画创作项目（P4/P5/P6）：独立漫画项目数据层，原生整页与独立分镜两种模式，保留 `ComicCardData` 作成品卡片；P4 开工前置 NAI V5 API 实测 | approved | `docs/decisions/ADR-0007-comic-project-data.md`（字段草案）；尚未开工 |

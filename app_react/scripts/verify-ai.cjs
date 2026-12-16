@@ -49,6 +49,8 @@ const turn = loadModule('electron/lib/ai/turn.ts');
 const tokens = loadModule('electron/lib/ai/tokens.ts');
 const sessions = loadModule('electron/lib/ai/sessions.ts');
 const context = loadModule('electron/lib/ai/context.ts');
+const presets = loadModule('electron/lib/ai/presets.ts');
+const vision = loadModule('electron/lib/ai/vision.ts');
 
 let pass = 0;
 let fail = 0;
@@ -626,6 +628,101 @@ const jsonFetcher = (status, body) => async () => ({
     assert.equal(repo.remove(created.id), true);
     assert.equal(repo.list().length, 0);
     assert.equal(repo.remove(created.id), false);
+  });
+
+  // ===== 阶段 2（P1）：预设拼装 / 视觉 / 内容组装 =====
+  check('composeSystemPrompt：硬约束在最前，空 section 不产生空标题', () => {
+    const p = presets.SYSTEM_PRESETS.find(item => item.id === 'sys_chat_v1');
+    const text = presets.composeSystemPrompt({ task: 'chat', preset: p, vars: {} });
+    assert.ok(text.startsWith('【程序约束·不可覆盖】'));
+    assert.ok(text.includes('【角色设定】'));
+    assert.ok(!text.includes('【角色设定】\n\n'));
+  });
+
+  check('composeSystemPrompt：override 覆盖主体但硬约束仍在，maxTags 只对 tags/blocks 生效', () => {
+    const base = presets.SYSTEM_PRESETS.find(item => item.id === 'sys_chat_v1');
+    const custom = { ...base, override: '你是测试角色。', sections: { role: '不该出现' } };
+    const text = presets.composeSystemPrompt({ task: 'chat', preset: custom, vars: {} });
+    assert.ok(text.startsWith('【程序约束·不可覆盖】'));
+    assert.ok(text.includes('你是测试角色。'));
+    assert.ok(!text.includes('不该出现'));
+    const tagsText = presets.composeSystemPrompt({ task: 'reverse', preset: null, vars: {} });
+    assert.ok(tagsText.includes('词条上限：60'));
+    const proseText = presets.composeSystemPrompt({ task: 'chat', preset: base, vars: {} });
+    assert.ok(!/词条上限/.test(proseText));
+  });
+
+  check('composeSystemPrompt：分段原文（含注释行与权重块）一字不改', () => {
+    const raw = '15::a, b::c::\n// 注释行';
+    const text = presets.composeSystemPrompt({
+      task: 'optimize', preset: null,
+      vars: { segments: [{ id: 'seg-1', name: '主体', text: raw }] }
+    });
+    assert.ok(text.includes(raw));
+  });
+
+  check('预设：非法 task 回落 chat、超长 section 截断、回滚不改历史版本', () => {
+    assert.equal(presets.normalizeTask('bogus'), 'chat');
+    const normalized = presets.normalizePreset({
+      name: '测试', task: 'reverse', sections: { role: 'x'.repeat(5000) }, output: {}
+    });
+    assert.equal(normalized.ok, true);
+    assert.equal(normalized.preset.sections.role.length, 4000);
+    const advanced = presets.advanceVersion({ ...normalized.preset, currentVersion: 1 });
+    assert.equal(advanced.currentVersion, 2);
+    assert.equal(advanced.versions[0].version, 1);
+    const restored = presets.restoreVersion(advanced, 1);
+    assert.equal(restored.currentVersion, 3);
+    assert.equal(restored.versions[0].version, 1);
+  });
+
+  check('路由：旧 { chat } 文件读出新键为空，reverse 指向 vision:false 能被识别', () => {
+    const mockModels = (vision: boolean) => [{ id: 'm1', caps: { vision } }];
+    const old = providers.normalizeRoutes({}, mockModels(true), null);
+    assert.equal(old.chat, '');
+    assert.equal(old.reverse, '');
+    assert.equal(providers.routeNeedsVision({ chat: '', reverse: 'm1' }, mockModels(false)), true);
+    assert.equal(providers.routeNeedsVision({ chat: '', reverse: 'm1' }, mockModels(true)), false);
+  });
+
+  check('视觉：扩展名/大小校验、token 估算边界、等比缩放', () => {
+    assert.equal(vision.checkImagePath({ path: 'a.png' }).ok, true);
+    assert.equal(vision.checkImagePath({ path: 'a.gif' }).ok, false);
+    assert.equal(vision.checkImagePath({ path: 'a.png', bytes: 21 * 1024 * 1024 }).ok, false);
+    assert.equal(vision.estimateImageTokens(100, 100), 200);
+    assert.equal(vision.estimateImageTokens(4000, 4000), 2000);
+    assert.deepEqual(vision.fitWithin(2000, 1000), { width: 1536, height: 768 });
+    assert.deepEqual(vision.fitWithin(800, 600), { width: 800, height: 600 });
+    const cache = vision.createImageCache(2);
+    cache.set('a', 'url-a'); cache.set('b', 'url-b'); cache.set('c', 'url-c');
+    assert.equal(cache.get('a'), undefined);
+    assert.equal(cache.get('c'), 'url-c');
+  });
+
+  check('content 组装：单图 → 数组；图不可用 → 文本 + 说明', () => {
+    const msg = {
+      id: 'm1', role: 'user', status: 'complete', createdAt: '',
+      parts: [{ type: 'text', text: '反推' }, { type: 'image', refId: 'ref-1' }]
+    };
+    const withImage = context.toChatTurns([msg], 'system-x', () => 'data:image/jpeg;base64,AAA');
+    assert.equal(withImage[0].role, 'system');
+    assert.equal(Array.isArray(withImage[1].content), true);
+    assert.ok(withImage[1].content.some(part => part.type === 'image_url'));
+    const without = context.toChatTurns([msg], '', () => null);
+    assert.ok(without[0].content.some(part => part.type === 'text' && part.text.includes('不可用')));
+  });
+
+  check('src/ 不存在第二处 system prompt 拼装（唯一拼装点静态扫描）', () => {
+    const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) return walk(full);
+      return /\.(tsx?|jsx?)$/.test(entry.name) ? [full] : [];
+    });
+    const offenders = walk(path.join(root, 'src')).filter(file => {
+      const source = fs.readFileSync(file, 'utf8');
+      return /role\s*:\s*['"]system['"]/.test(source);
+    });
+    assert.deepEqual(offenders, []);
   });
 
   // 清理临时目录（只在全部用例跑完后删，避免中途失败看不清现场）。

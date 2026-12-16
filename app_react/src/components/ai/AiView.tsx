@@ -6,6 +6,8 @@ import { useAi } from '../../store/ai';
 import { MessageStream } from './MessageStream';
 import { Composer } from './Composer';
 import { ProviderDialog } from './ProviderDialog';
+import { PresetDialog } from './PresetDialog';
+import { TaskPanel } from './TaskPanel';
 
 // AI 工作台（S1.7）：左会话 / 中对话 / 右任务信息。
 // 右栏在 <1280px 收进抽屉（CSS 控制），不挤压中间对话区；左栏可折叠成窄条。
@@ -22,12 +24,13 @@ const timeOf = (iso: string) => {
 
 export function AiView() {
   const {
-    sessions, current, providers, sending, loading, notice, setNotice,
+    sessions, current, providers, presets, sending, loading, notice, setNotice,
     openSession, createSession, deleteSession, switchModel
   } = useAi();
   const [collapsed, setCollapsed] = useState(false);
   const [query, setQuery] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [presetOpen, setPresetOpen] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
 
   // 提示只做一次性回执（例如「模型已删除」），两秒后自己收掉。
@@ -46,10 +49,10 @@ export function AiView() {
   const models = providers?.models || [];
   const currentModel = models.find(model => model.id === current?.modelId) || null;
   const provider = currentModel ? providers?.providers.find(item => item.id === currentModel.providerId) : null;
-  const context = current?.context;
-  const percent = context && context.limit > 0 ? Math.min(100, Math.round((context.used / context.limit) * 100)) : 0;
-  // limit 已经是「窗口 60%」的预算，所以 80% 预算 = 快要开始裁老消息。
-  const tight = percent >= 80;
+  const task = current?.task || 'chat';
+  const taskLabel = ({ chat: '对话', reverse: '反推', optimize: '优化', diagnose: '诊断', style: '风格', batch: '批量' } as Record<string, string>)[task] || task;
+  const activePreset = presets?.presets.find(item => item.id === current?.presetId)
+    || presets?.system.find(item => item.id === current?.presetId);
 
   return (
     <div className={`ai-view${collapsed ? ' is-collapsed' : ''}`}>
@@ -123,10 +126,12 @@ export function AiView() {
           <div className="ai-head-title">
             <strong>{current?.title || 'AI 创作'}</strong>
             <span className="muted small-text">
-              {currentModel ? `${currentModel.displayName}` : '未配置模型'}
+              {taskLabel}{activePreset ? ` · ${activePreset.name} v${activePreset.currentVersion}` : ''}
+              {' · '}{currentModel ? `${currentModel.displayName}` : '未配置模型'}
               {provider ? ` · ${provider.name}` : ''}
             </span>
           </div>
+          <button type="button" className="ghost small" onClick={() => setPresetOpen(true)} title="预设管理">预设</button>
           <select className="ai-field small ai-model-select" aria-label="切换模型"
             value={current?.modelId || ''}
             onChange={event => { void switchModel(event.target.value); }}>
@@ -149,35 +154,14 @@ export function AiView() {
 
       <aside className={`ai-task${taskOpen ? ' is-open' : ''}`}>
         <header className="ai-task-head">
-          <strong>当前状态</strong>
+          <strong>任务</strong>
           <button type="button" className="ghost small ai-task-close" onClick={() => setTaskOpen(false)}>收起</button>
         </header>
-        <dl className="ai-facts">
-          <dt>服务商</dt><dd>{provider ? provider.name : '未配置'}</dd>
-          <dt>模型</dt><dd>{currentModel ? currentModel.modelId : '—'}</dd>
-          <dt>能力</dt><dd>{currentModel ? (currentModel.caps.vision ? '文本 + 视觉' : '仅文本') : '—'}</dd>
-          <dt>请求</dt><dd>{sending ? '正在生成' : '空闲'}</dd>
-          <dt>连接</dt>
-          <dd>{provider ? (provider.lastTest ? (provider.lastTest.ok ? '最近一次测试成功' : `测试失败：${provider.lastTest.message}`) : '还没测试过') : '—'}</dd>
-        </dl>
-        <div className={`ai-context${tight ? ' is-danger' : ''}`}>
-          <div className="ai-context-head"><span>上下文</span><span>{percent}%</span></div>
-          <div className="ai-context-bar"><i style={{ width: `${percent}%` }} /></div>
-          {context && context.limit ? (
-            <>
-              <p className="muted small-text ai-context-nums">{context.used} / {context.limit}</p>
-              <p className="muted small-text">本地估算 · 预算取窗口 60%</p>
-            </>
-          ) : (
-            <p className="muted small-text">还没有用量数据</p>
-          )}
-        </div>
-        <p className="muted small-text ai-task-note">
-          阶段 1 只做对话。图片反推、提示词提案、历史检索在后续阶段接入，本页不会出现用不了的按钮。
-        </p>
+        <TaskPanel />
       </aside>
 
       <ProviderDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <PresetDialog open={presetOpen} onClose={() => setPresetOpen(false)} />
       <Toast message={notice} />
     </div>
   );

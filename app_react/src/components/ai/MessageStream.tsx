@@ -31,6 +31,8 @@ function MessageBlock({ message }: { message: AiMessage }) {
     setTimeout(() => setCopied(false), 1200);
   };
 
+  const imageRefs = (message.parts || []).filter((part): part is { type: 'image'; refId: string } => part?.type === 'image');
+
   return (
     <article className={`ai-msg${isUser ? ' is-user' : ''}${message.status === 'error' ? ' is-error' : ''}`}>
       <header className="ai-msg-head">
@@ -43,6 +45,9 @@ function MessageBlock({ message }: { message: AiMessage }) {
           </button>
         )}
       </header>
+      {imageRefs.length > 0 && (
+        <p className="ai-msg-images">（这条消息引用了 {imageRefs.length} 张图）</p>
+      )}
       <div className="ai-msg-body">
         {text || (streaming ? <span className="ai-caret" aria-label="正在输入" /> : <span className="muted small-text">（空）</span>)}
         {streaming && text && <span className="ai-caret" aria-label="正在输入" />}

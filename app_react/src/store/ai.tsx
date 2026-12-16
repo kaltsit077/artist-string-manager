@@ -7,8 +7,8 @@
 import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode
 } from 'react';
-import { getApi, type AiEvent, type AiProvidersPayload } from '../lib/api';
-import type { AiMessage, AiSession, AiSessionMeta } from '../../electron/lib/ai/types';
+import { getApi, type AiEvent, type AiPresetsPayload, type AiProvidersPayload } from '../lib/api';
+import type { AiMessage, AiPreset, AiRef, AiSession, AiSessionMeta, AiTask } from '../../electron/lib/ai/types';
 
 export function messageText(message: AiMessage): string {
   return (message.parts || [])
@@ -79,6 +79,7 @@ type AiStoreValue = {
   sessions: AiSessionMeta[];
   current: AiSession | null;
   providers: AiProvidersPayload | null;
+  presets: AiPresetsPayload | null;
   sending: boolean;
   loading: boolean;
   error: string;
@@ -86,11 +87,15 @@ type AiStoreValue = {
   setNotice: (text: string) => void;
   refreshProviders: () => Promise<void>;
   refreshSessions: () => Promise<void>;
+  refreshPresets: () => Promise<void>;
   openSession: (id: string) => Promise<void>;
-  createSession: () => Promise<void>;
+  createSession: (task?: AiTask, presetId?: string) => Promise<void>;
   deleteSession: (id: string) => Promise<void>;
   switchModel: (modelId: string) => Promise<void>;
-  send: (text: string) => Promise<void>;
+  patchSession: (patch: { task?: AiTask; presetId?: string; instruction?: string }) => Promise<void>;
+  addRef: (payload: { kind: 'drop' | 'dialog'; path?: string; name?: string }) => Promise<void>;
+  removeRef: (refId: string) => Promise<void>;
+  send: (text: string, refIds?: string[]) => Promise<void>;
   stop: () => Promise<void>;
 };
 
@@ -101,6 +106,7 @@ export function AiStoreProvider({ children }: { children: ReactNode }) {
   const [sessions, setSessions] = useState<AiSessionMeta[]>([]);
   const [current, setCurrent] = useState<AiSession | null>(null);
   const [providers, setProviders] = useState<AiProvidersPayload | null>(null);
+  const [presets, setPresets] = useState<AiPresetsPayload | null>(null);
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -136,6 +142,12 @@ export function AiStoreProvider({ children }: { children: ReactNode }) {
     } catch (err: any) { setError(String(err?.message || err)); }
   }, [api]);
 
+  const refreshPresets = useCallback(async () => {
+    if (!api) return;
+    try { setPresets(await api.aiPresets()); }
+    catch (err: any) { setError(String(err?.message || err)); }
+  }, [api]);
+
   const openSession = useCallback(async (id: string) => {
     if (!api) return;
     setError('');
@@ -146,11 +158,11 @@ export function AiStoreProvider({ children }: { children: ReactNode }) {
     } catch (err: any) { setError(String(err?.message || err)); }
   }, [api, consume]);
 
-  const createSession = useCallback(async () => {
+  const createSession = useCallback(async (task?: AiTask, presetId?: string) => {
     if (!api) return;
     setError('');
     try {
-      const result = await api.aiSessionNew({ modelId: providers?.routes.chat || '' });
+      const result = await api.aiSessionNew({ modelId: providers?.routes.chat || '', task, presetId });
       if (!result.ok) { setError(result.message); return; }
       setCurrent(consume(result.session));
       await refreshSessions();
@@ -169,14 +181,44 @@ export function AiStoreProvider({ children }: { children: ReactNode }) {
   const switchModel = useCallback(async (modelId: string) => {
     if (!api || !current) return;
     try {
-      const result = await api.aiSessionModel({ id: current.id, modelId });
+      const result = await api.aiSessionPatch({ id: current.id, modelId });
       if (!result.ok) { setError(result.message); return; }
       setCurrent(prev => (prev && prev.id === result.session.id ? { ...prev, modelId: result.session.modelId } : prev));
       await refreshSessions();
     } catch (err: any) { setError(String(err?.message || err)); }
   }, [api, current, refreshSessions]);
 
-  const send = useCallback(async (text: string) => {
+  const patchSession = useCallback(async (patch: { task?: AiTask; presetId?: string; instruction?: string }) => {
+    if (!api || !current) return;
+    setError('');
+    try {
+      const result = await api.aiSessionPatch({ id: current.id, ...patch });
+      if (!result.ok) { setError(result.message); return; }
+      setCurrent(prev => (prev && prev.id === result.session.id ? result.session : prev));
+      await refreshSessions();
+    } catch (err: any) { setError(String(err?.message || err)); }
+  }, [api, current, refreshSessions]);
+
+  const addRef = useCallback(async (payload: { kind: 'drop' | 'dialog'; path?: string; name?: string }) => {
+    if (!api || !current) return;
+    setError('');
+    try {
+      const result = await api.aiRefAdd({ sessionId: current.id, ...payload });
+      if (!result.ok) { setError(result.message); return; }
+      setCurrent(prev => (prev && prev.id === result.session.id ? result.session : prev));
+    } catch (err: any) { setError(String(err?.message || err)); }
+  }, [api, current]);
+
+  const removeRef = useCallback(async (refId: string) => {
+    if (!api || !current) return;
+    try {
+      const result = await api.aiRefRemove({ sessionId: current.id, refId });
+      if (!result.ok) { setError(result.message); return; }
+      setCurrent(prev => (prev && prev.id === result.session.id ? result.session : prev));
+    } catch (err: any) { setError(String(err?.message || err)); }
+  }, [api, current]);
+
+  const send = useCallback(async (text: string, refIds?: string[]) => {
     if (!api) return;
     const content = String(text || '').trim();
     if (!content) return;
@@ -191,7 +233,7 @@ export function AiStoreProvider({ children }: { children: ReactNode }) {
         setCurrent(created.session);
         await refreshSessions();
       }
-      const result = await api.aiSend({ sessionId: target.id, text: content });
+      const result = await api.aiSend({ sessionId: target.id, text: content, refIds });
       if (!result.ok) {
         setSending(false);
         pending.current.clear();
@@ -230,7 +272,8 @@ export function AiStoreProvider({ children }: { children: ReactNode }) {
       } else if (event.kind === 'session') {
         void refreshSessions();
       } else if (event.kind === 'trimmed') {
-        setNotice(`历史较长，本次只发送最近的内容（约 ${event.used || 0} / ${event.limit || 0}）`);
+        const images = event.omittedImages ? `，${event.omittedImages} 张图因超出预算未发送` : '';
+        setNotice(`历史较长，本次只发送最近的内容（约 ${event.used || 0} / ${event.limit || 0}）${images}`);
       }
     });
     return off;
@@ -242,6 +285,7 @@ export function AiStoreProvider({ children }: { children: ReactNode }) {
     (async () => {
       setLoading(true);
       await refreshProviders();
+      await refreshPresets();
       if (!api) { setLoading(false); return; }
       try {
         const list = await api.aiSessions();
@@ -266,11 +310,13 @@ export function AiStoreProvider({ children }: { children: ReactNode }) {
 
   // 会话列表变化时，若当前会话被别处改过（标题、状态），刷新它的元数据但不覆盖正在流式的正文。
   const value = useMemo<AiStoreValue>(() => ({
-    sessions, current, providers, sending, loading, error, notice,
-    setNotice, refreshProviders, refreshSessions, openSession, createSession, deleteSession, switchModel, send, stop
+    sessions, current, providers, presets, sending, loading, error, notice,
+    setNotice, refreshProviders, refreshSessions, refreshPresets, openSession, createSession, deleteSession,
+    switchModel, patchSession, addRef, removeRef, send, stop
   }), [
-    sessions, current, providers, sending, loading, error, notice,
-    refreshProviders, refreshSessions, openSession, createSession, deleteSession, switchModel, send, stop
+    sessions, current, providers, presets, sending, loading, error, notice,
+    refreshProviders, refreshSessions, refreshPresets, openSession, createSession, deleteSession,
+    switchModel, patchSession, addRef, removeRef, send, stop
   ]);
 
   return <AiStoreContext.Provider value={value}>{children}</AiStoreContext.Provider>;

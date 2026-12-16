@@ -251,6 +251,39 @@ export function normalizeRoute(value: unknown, models: AiModel[]): AiRoutes {
   return { chat: exists ? wanted : '' };
 }
 
+/**
+ * 阶段 2：扩成多任务路由。只接受已存在的模型 id；未提供的键保留前值 / 空串，
+ * chat 行为与阶段 1 一致；reverse 必须指向 vision 模型，否则由调用方拒绝。
+ */
+export function normalizeRoutes(
+  next: Partial<AiRoutes> | undefined,
+  models: AiModel[],
+  previous: AiRoutes | null = null
+): AiRoutes {
+  const valid = new Set(models.map(model => model.id));
+  const pick = (key: keyof AiRoutes, raw: unknown) => {
+    const wanted = String(raw ?? '').trim();
+    if (!wanted) return '';
+    return valid.has(wanted) ? wanted : (previous?.[key] || '');
+  };
+  return {
+    chat: pick('chat', next?.chat ?? previous?.chat),
+    reverse: pick('reverse', next?.reverse ?? previous?.reverse),
+    optimize: pick('optimize', next?.optimize ?? previous?.optimize),
+    diagnose: pick('diagnose', next?.diagnose ?? previous?.diagnose),
+    style: pick('style', next?.style ?? previous?.style),
+    batch: pick('batch', next?.batch ?? previous?.batch)
+  };
+}
+
+/** reverse 路由指向的模型必须标了视觉能力；空串表示回落 chat，不校验。 */
+export function routeNeedsVision(routes: AiRoutes, models: AiModel[]): boolean {
+  const id = String(routes.reverse || '').trim();
+  if (!id) return false;
+  const model = models.find(item => item.id === id);
+  return Boolean(model && !model.caps.vision);
+}
+
 /** 没填上下文窗口时的保守假设：128k 上下文 / 8k 输出，只用于预算估算，不是服务商声明。 */
 export const DEFAULT_CONTEXT_WINDOW = 128_000;
 export const DEFAULT_MAX_OUTPUT = 8_192;

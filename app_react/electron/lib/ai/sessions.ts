@@ -3,7 +3,8 @@
 //
 // 本文件不 import fs：落盘一律交给 AiStore，便于单测与「损坏不覆盖」的统一处理。
 
-import type { AiMessage, AiSession, AiSessionMeta } from './types';
+import { normalizeTask } from './presets';
+import type { AiMessage, AiRef, AiSession, AiSessionMeta } from './types';
 import type { AiStore } from './store';
 
 const FILE_VERSION = 1;
@@ -32,7 +33,7 @@ export function createTitle(text: unknown): string {
   return oneLine.length > MAX_TITLE ? `${oneLine.slice(0, MAX_TITLE)}…` : oneLine;
 }
 
-export function newSession(modelId = '', title = '新会话'): AiSession {
+export function newSession(modelId = '', title = '新会话', task: AiSession['task'] = 'chat', presetId = ''): AiSession {
   const now = new Date().toISOString();
   return {
     id: newSessionId(),
@@ -40,7 +41,10 @@ export function newSession(modelId = '', title = '新会话'): AiSession {
     createdAt: now,
     updatedAt: now,
     modelId: String(modelId ?? ''),
-    task: 'chat',
+    task,
+    ...(presetId ? { presetId } : {}),
+    refs: [],
+    instruction: '',
     messages: [],
     context: { used: 0, limit: 0, estimated: true },
     status: 'idle',
@@ -85,18 +89,37 @@ export function normalizeSession(raw: any): AiSession | null {
     })).slice(-MAX_MESSAGES)
     : [];
 
+  const refs: AiRef[] = Array.isArray(raw.refs)
+    ? raw.refs.filter((item: any) => item && typeof item === 'object').map((item: any) => ({
+      id: String(item.id ?? ''),
+      kind: 'file' as const,
+      label: String(item.label ?? ''),
+      absPath: String(item.absPath ?? ''),
+      width: Number(item.width) || 0,
+      height: Number(item.height) || 0,
+      bytes: Number(item.bytes) || 0,
+      sha1: String(item.sha1 ?? ''),
+      addedAt: String(item.addedAt ?? new Date().toISOString())
+    })).filter((item: AiRef) => Boolean(item.id) && Boolean(item.absPath))
+    : [];
+
   return {
     id,
     title: createTitle(raw.title),
     createdAt: String(raw.createdAt ?? new Date().toISOString()),
     updatedAt: String(raw.updatedAt ?? new Date().toISOString()),
     modelId: String(raw.modelId ?? ''),
-    task: 'chat',
+    task: normalizeTask(raw.task),
+    presetId: raw.presetId == null ? undefined : String(raw.presetId),
+    presetVersion: raw.presetVersion == null ? undefined : Math.max(1, Math.round(Number(raw.presetVersion) || 1)),
+    instruction: raw.instruction == null ? undefined : String(raw.instruction),
+    refs,
     messages,
     context: {
       used: Number(raw.context?.used) || 0,
       limit: Number(raw.context?.limit) || 0,
-      estimated: true
+      estimated: true,
+      omittedImages: raw.context?.omittedImages == null ? undefined : Math.max(0, Math.round(Number(raw.context.omittedImages) || 0))
     },
     status: raw.status === 'running' ? 'running' : raw.status === 'error' ? 'error' : 'idle',
     revision: Number(raw.revision) || 0
@@ -136,7 +159,7 @@ export type SessionRepo = {
   get: (id: string) => AiSession | null;
   save: (session: AiSession) => void;
   remove: (id: string) => boolean;
-  create: (modelId?: string) => AiSession;
+  create: (modelId?: string, task?: AiSession['task'], presetId?: string) => AiSession;
   /** 启动时扫一遍，改动过的会话会被写回。 */
   repair: () => number;
 };
@@ -174,8 +197,8 @@ export function createSessionRepo(store: AiStore): SessionRepo {
       if (!read(id)) return false;
       return store.remove(relPath(id));
     },
-    create(modelId = '') {
-      const session = newSession(modelId);
+    create(modelId = '', task = 'chat', presetId = '') {
+      const session = newSession(modelId, '新会话', task, presetId);
       save(session);
       return session;
     },

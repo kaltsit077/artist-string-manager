@@ -3,7 +3,9 @@
 // 通道覆盖服务商（S1.1–S1.3）、模型与路由（S1.4）、会话与对话（S1.5–S1.6）。
 // 新增能力都往本文件追加，保持「一个 ai:* 注册点」的写法，不必为每个功能去改 main.ts。
 
-import { app, ipcMain, safeStorage, net, BrowserWindow } from 'electron';
+import { app, ipcMain, safeStorage, net, BrowserWindow, dialog, nativeImage } from 'electron';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { AI_DATA_VERSION, createAiStore, emptyPresets, emptyProviders, emptyUsage, type AiStore } from '../lib/ai/store';
 import { SAFE_STORAGE_UNAVAILABLE, createSecretBox } from '../lib/ai/secrets';
 import * as providerLib from '../lib/ai/providers';
@@ -11,9 +13,11 @@ import { authHeaders, requestJson, type AiFetcher } from '../lib/ai/http';
 import { createSessionRepo, createTitle, newMessage, type SessionRepo } from '../lib/ai/sessions';
 import { measureBudget, toChatTurns, trimToBudget } from '../lib/ai/context';
 import { streamChat } from '../lib/ai/turn';
-import { estimateTokens } from '../lib/ai/tokens';
+import { estimateImageTokens, checkImagePath, createImageCache, fitWithin, resolveImageDataUrl, sha1Of, type ImageEncoder } from '../lib/ai/vision';
+import * as presetLib from '../lib/ai/presets';
 import type {
-  AiErrorCode, AiMessage, AiProvider, AiProvidersFile, AiProviderView, AiSession, AiSessionMeta
+  AiErrorCode, AiMessage, AiPreset, AiPresetsFile, AiProvider, AiProvidersFile, AiProviderView,
+  AiRef, AiSession, AiSessionMeta, AiTask
 } from '../lib/ai/types';
 
 export type AiIpcOptions = {
@@ -65,6 +69,23 @@ function writeProviders(store: AiStore, file: AiProvidersFile) {
   store.write('providers.json', file);
 }
 
+function readPresets(store: AiStore): AiPresetsFile {
+  const result = store.readVersioned<AiPresetsFile>('presets.json', AI_DATA_VERSION, emptyPresets);
+  if (result.message) console.warn(`[ai] ${result.message}`);
+  const file = result.data || emptyPresets();
+  return {
+    version: AI_DATA_VERSION,
+    presets: Array.isArray(file.presets) ? file.presets : []
+  };
+}
+
+function resolvePreset(store: AiStore, id: string): AiPreset | null {
+  if (!id) return null;
+  const system = presetLib.SYSTEM_PRESETS.find(item => item.id === id);
+  if (system) return system;
+  return readPresets(store).presets.find(item => item.id === id) || null;
+}
+
 /** 首次进入 AI 模块时补齐空结构（presets.json 阶段 1 不实现功能，只占位）。 */
 function bootstrap(store: AiStore) {
   store.subdir('sessions');
@@ -91,6 +112,31 @@ function providersPayload(store: AiStore) {
 
 function findProvider(file: AiProvidersFile, id: string): AiProvider | null {
   return file.providers.find(item => item.id === id) || null;
+}
+
+/** 视觉编码：nativeImage 复用 gen:thumb 的写法，长边夹到 1536，输出 JPEG base64。 */
+const imageEncodeCache = createImageCache<string>();
+const imageEncoder: ImageEncoder = (ref) => {
+  try {
+    const source = nativeImage.createFromPath(ref.absPath);
+    if (source.isEmpty()) return null;
+    const size = source.getSize();
+    const target = fitWithin(size.width || ref.width, size.height || ref.height);
+    if (!target.width || !target.height) return null;
+    const scaled = source.resize(target);
+    const jpeg = scaled.toJPEG(Math.round(visionQuality() * 100));
+    if (!jpeg.length) return null;
+    return `data:image/jpeg;base64,${jpeg.toString('base64')}`;
+  } catch { return null; }
+};
+function visionQuality() { return 0.9; }
+
+/** 读取文件字节与 sha1（ref-add 时算一次，落进登记表）。 */
+function inspectFile(absPath: string): { bytes: number; sha1: string } | null {
+  try {
+    const data = fs.readFileSync(absPath);
+    return { bytes: data.length, sha1: sha1Of(data) };
+  } catch { return null; }
 }
 
 /** 保存服务商：密文只能由主进程生成或沿用上一版，渲染层不持有、也传不进来。 */
@@ -265,11 +311,11 @@ function deleteModel(store: AiStore, id: string): Ok<{ models: AiProvidersFile['
 /** 任务默认模型：只接受已存在的模型 id，空串表示「还没选」。 */
 function saveRoute(store: AiStore, payload: any): Ok<{ routes: AiProvidersFile['routes'] }> | Fail {
   const file = readProviders(store);
-  const wanted = String(payload?.chat ?? '').trim();
-  if (wanted && !file.models.some(model => model.id === wanted)) {
-    return { ok: false, code: 'invalid_input', message: '这个模型不在列表里，先保存模型再设为默认' };
+  const next = providerLib.normalizeRoutes(payload || {}, file.models, file.routes);
+  if (providerLib.routeNeedsVision(next, file.models)) {
+    return { ok: false, code: 'invalid_input', message: '反推任务的模型必须标注「视觉输入」能力' };
   }
-  file.routes = providerLib.normalizeRoute(wanted, file.models);
+  file.routes = next;
   try { writeProviders(store, file); }
   catch (error: any) { return { ok: false, code: 'unknown', message: String(error?.message || error) }; }
   return { ok: true, routes: file.routes };
@@ -349,16 +395,56 @@ export function registerAiIpc(options: AiIpcOptions) {
 
   async function runTurn(run: Running, model: any, provider: AiProvider, apiKey: string) {
     const { session, assistant } = run;
+    const refs = session.refs || [];
+    const costOf = (refId: string) => {
+      const ref = refs.find(item => item.id === refId);
+      return ref ? estimateImageTokens(ref.width, ref.height) : 200;
+    };
     const trimmed = trimToBudget(
       session.messages.filter(message => message.id !== assistant.id),
       model.contextWindow,
-      model.maxOutputTokens
+      model.maxOutputTokens,
+      costOf
     );
-    const turns = toChatTurns(trimmed.kept);
-    session.context = { used: trimmed.budget.used, limit: trimmed.budget.limit, estimated: true };
 
-    if (trimmed.droppedIds.length) {
-      emit(run, { kind: 'trimmed', dropped: trimmed.droppedIds.length, used: trimmed.budget.used, limit: trimmed.budget.limit });
+    // system 只在 composeSystemPrompt 一处拼；用户预设优先，缺省用任务的系统预设。
+    const preset = resolvePreset(store(), session.presetId || '') || presetLib.defaultPresetForTask(session.task);
+    const omittedRefIds = new Set(trimmed.omittedImageIds);
+    const systemText = presetLib.composeSystemPrompt({
+      task: session.task,
+      preset,
+      instruction: session.instruction,
+      vars: {
+        // 当前分段 / 参数的项目上下文读取属于 P2；P1 只带会话内已登记的引用清单。
+        refs: refs.map(ref => ({
+          label: ref.label,
+          kind: ref.kind,
+          unavailable: omittedRefIds.has(ref.id) ? '超出预算，本轮未发送' : undefined
+        }))
+      }
+    });
+    const resolveImage = (refId: string) => {
+      if (omittedRefIds.has(refId)) return null;
+      const ok = checkImagePath({ path: refs.find(ref => ref.id === refId)?.absPath });
+      if (!ok.ok) return null;
+      return resolveImageDataUrl(refId, refs, imageEncoder, imageEncodeCache).url;
+    };
+    const turns = toChatTurns(trimmed.kept, systemText, resolveImage);
+    session.context = {
+      used: trimmed.budget.used,
+      limit: trimmed.budget.limit,
+      estimated: true,
+      omittedImages: trimmed.omittedImageIds.length
+    };
+
+    if (trimmed.droppedIds.length || trimmed.omittedImageIds.length) {
+      emit(run, {
+        kind: 'trimmed',
+        dropped: trimmed.droppedIds.length,
+        omittedImages: trimmed.omittedImageIds.length,
+        used: trimmed.budget.used,
+        limit: trimmed.budget.limit
+      });
     }
     emit(run, { kind: 'start', messageId: assistant.id, modelId: model.id });
 
@@ -392,7 +478,12 @@ export function registerAiIpc(options: AiIpcOptions) {
     session.status = result.ok || result.aborted ? 'idle' : 'error';
     // 收尾时按「全部历史」重算用量：这是用户下次打开会话看到的真实占用。
     const finalBudget = measureBudget(toChatTurns(session.messages), model.contextWindow);
-    session.context = { used: finalBudget.used, limit: finalBudget.limit, estimated: true };
+    session.context = {
+      used: finalBudget.used,
+      limit: finalBudget.limit,
+      estimated: true,
+      omittedImages: trimmed.omittedImageIds.length
+    };
 
     // 用量记进 usage.json（本地估算标记随 usage 一起落地）。
     try {
@@ -437,6 +528,15 @@ export function registerAiIpc(options: AiIpcOptions) {
     const session = repo().get(id);
     if (!session) return { ok: false, code: 'not_found', message: '会话不存在或已删除' };
 
+    // 图片引用只能是本会话 refs 里已登记的；阶段 2 只支持单图，且 vision:false 的模型直接拒绝。
+    const refIds = Array.isArray(payload?.refIds) ? payload.refIds.map((item: any) => String(item ?? '')).filter(Boolean).slice(0, 1) : [];
+    if (refIds.length) {
+      const known = session.refs || [];
+      if (refIds.some((refId: string) => !known.some(item => item.id === refId))) {
+        return { ok: false, code: 'image_unavailable', message: '这张图不在当前会话的引用里，请重新添加' };
+      }
+    }
+
     const file = readProviders(store());
     const wantedModel = String(payload?.modelId ?? '').trim() || session.modelId || file.routes.chat;
     const model = resolveModel(file, wantedModel);
@@ -444,12 +544,16 @@ export function registerAiIpc(options: AiIpcOptions) {
     const provider = findProvider(file, model.providerId);
     if (!provider) return { ok: false, code: 'invalid_input', message: '这个模型所属的服务商已删除' };
     if (!provider.enabled) return { ok: false, code: 'invalid_input', message: '这个服务商已停用' };
+    if (refIds.length && !model.caps.vision) {
+      return { ok: false, code: 'no_vision', message: '当前模型没有视觉能力，不能带图发送' };
+    }
     const apiKey = secretBox().decrypt(provider.keyCipher);
     if (!apiKey) return { ok: false, code: 'no_key', message: '这个服务商还没有可用的 API Key' };
 
     session.modelId = model.id;
     if (!session.messages.length) session.title = createTitle(text);
     const userMessage = newMessage('user', text);
+    for (const refId of refIds) userMessage.parts.push({ type: 'image', refId });
     const assistant = newMessage('assistant', '');
     session.messages.push(userMessage, assistant);
     session.status = 'running';
@@ -504,17 +608,40 @@ export function registerAiIpc(options: AiIpcOptions) {
     return { ok: true as const, session: sessionView(session) };
   });
   ipcMain.handle('ai:session-new', (_e, payload: any) => {
-    const modelId = String(payload?.modelId ?? '').trim() || readProviders(store()).routes.chat;
-    const session = repo().create(modelId);
+    const file = readProviders(store());
+    const task = presetLib.normalizeTask(payload?.task);
+    const presetId = String(payload?.presetId ?? '').trim();
+    const fallback = presetLib.defaultPresetForTask(task);
+    const modelId = String(payload?.modelId ?? '').trim()
+      || String((file.routes as any)[task] || file.routes.chat || '')
+      || '';
+    const session = repo().create(modelId, task, presetId || (presetId === '' && task !== 'chat' ? fallback.id : ''));
     return { ok: true as const, session: sessionView(session) };
   });
-  ipcMain.handle('ai:session-model', (_e, payload: any) => {
+  /** 白名单字段 patch，取代 ai:session-model；切任务不清空消息。 */
+  ipcMain.handle('ai:session-patch', (_e, payload: any) => {
     const session = repo().get(String(payload?.id ?? ''));
     if (!session) return { ok: false as const, code: 'not_found' as AiErrorCode, message: '会话不存在' };
+    if (running.has(session.id)) return { ok: false as const, code: 'invalid_input' as AiErrorCode, message: '这轮回答结束前不能改会话设置' };
     const file = readProviders(store());
-    const model = resolveModel(file, String(payload?.modelId ?? '').trim());
-    if (!model) return { ok: false as const, code: 'invalid_input' as AiErrorCode, message: '模型不在列表里' };
-    session.modelId = model.id;
+    if (payload.modelId !== undefined) {
+      const model = resolveModel(file, String(payload.modelId ?? '').trim());
+      if (!model) return { ok: false as const, code: 'invalid_input' as AiErrorCode, message: '模型不在列表里' };
+      session.modelId = model.id;
+    }
+    if (payload.task !== undefined) {
+      session.task = presetLib.normalizeTask(payload.task);
+      if (payload.modelId === undefined) {
+        const routed = String((file.routes as any)[session.task] || '');
+        if (routed && resolveModel(file, routed)) session.modelId = routed;
+      }
+    }
+    if (payload.presetId !== undefined) {
+      const id = String(payload.presetId ?? '').trim();
+      if (id && !resolvePreset(store(), id)) return { ok: false as const, code: 'not_found' as AiErrorCode, message: '预设不存在' };
+      session.presetId = id;
+    }
+    if (payload.instruction !== undefined) session.instruction = String(payload.instruction ?? '').slice(0, 2000);
     try { repo().save(session); } catch (error: any) { return { ok: false as const, code: 'unknown' as AiErrorCode, message: String(error?.message || error) }; }
     return { ok: true as const, session: sessionView(session) };
   });
@@ -523,6 +650,151 @@ export function registerAiIpc(options: AiIpcOptions) {
     const run = running.get(key);
     if (run) run.controller.abort();
     return { ok: repo().remove(key) };
+  });
+
+  // 预设（S2.2）：系统预设随包只读，用户预设落 presets.json。
+  ipcMain.handle('ai:presets', () => {
+    const file = readPresets(store());
+    return {
+      ok: true as const,
+      presets: file.presets,
+      system: presetLib.SYSTEM_PRESETS,
+      routes: readProviders(store()).routes
+    };
+  });
+  ipcMain.handle('ai:preset-save', (_e, payload: any) => {
+    const file = readPresets(store());
+    const id = String(payload?.id ?? '').trim();
+    const previous = id ? file.presets.find(item => item.id === id) || null : null;
+    const normalized = presetLib.normalizePreset(payload, previous);
+    if (!normalized.ok) return { ok: false as const, code: normalized.code as AiErrorCode, message: normalized.message };
+    const preset = presetLib.advanceVersion({
+      ...normalized.preset,
+      id: normalized.preset.id || `ups_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
+    });
+    const index = file.presets.findIndex(item => item.id === preset.id);
+    if (index >= 0) file.presets[index] = preset;
+    else {
+      if (file.presets.length >= presetLib.PRESET_LIMITS.maxPresets) {
+        return { ok: false as const, code: 'invalid_input' as AiErrorCode, message: '预设最多 50 个' };
+      }
+      file.presets.push(preset);
+    }
+    try { store().write('presets.json', file); }
+    catch (error: any) { return { ok: false as const, code: 'unknown' as AiErrorCode, message: String(error?.message || error) }; }
+    return { ok: true as const, preset };
+  });
+  ipcMain.handle('ai:preset-delete', (_e, id: any) => {
+    const file = readPresets(store());
+    const key = String(id ?? '');
+    const next = file.presets.filter(item => item.id !== key);
+    if (next.length === file.presets.length) return { ok: false as const, code: 'not_found' as AiErrorCode, message: '预设不存在' };
+    try { store().write('presets.json', { ...file, presets: next }); }
+    catch (error: any) { return { ok: false as const, code: 'unknown' as AiErrorCode, message: String(error?.message || error) }; }
+    return { ok: true as const, presets: next };
+  });
+  ipcMain.handle('ai:preset-clone', (_e, payload: any) => {
+    const source = resolvePreset(store(), String(payload?.fromId ?? ''));
+    if (!source) return { ok: false as const, code: 'not_found' as AiErrorCode, message: '预设不存在' };
+    const file = readPresets(store());
+    if (file.presets.length >= presetLib.PRESET_LIMITS.maxPresets) {
+      return { ok: false as const, code: 'invalid_input' as AiErrorCode, message: '预设最多 50 个' };
+    }
+    const id = `ups_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+    const name = String(payload?.name ?? '').trim().slice(0, presetLib.PRESET_LIMITS.maxNameChars)
+      || `${source.name} · 副本`;
+    const now = new Date().toISOString();
+    const preset: AiPreset = {
+      ...source,
+      id,
+      name,
+      system: false,
+      cloneOf: source.system ? source.id : (source.cloneOf || ''),
+      currentVersion: 1,
+      versions: [],
+      createdAt: now,
+      updatedAt: now,
+      sections: { ...source.sections },
+      output: { ...source.output }
+    };
+    file.presets.push(preset);
+    try { store().write('presets.json', file); }
+    catch (error: any) { return { ok: false as const, code: 'unknown' as AiErrorCode, message: String(error?.message || error) }; }
+    return { ok: true as const, preset };
+  });
+  ipcMain.handle('ai:preset-restore', (_e, payload: any) => {
+    const file = readPresets(store());
+    const id = String(payload?.id ?? '');
+    const target = file.presets.find(item => item.id === id);
+    if (!target) return { ok: false as const, code: 'not_found' as AiErrorCode, message: '预设不存在' };
+    const restored = presetLib.restoreVersion(target, Number(payload?.version));
+    if (!restored) return { ok: false as const, code: 'not_found' as AiErrorCode, message: '这个版本不存在' };
+    const index = file.presets.indexOf(target);
+    file.presets[index] = restored;
+    try { store().write('presets.json', file); }
+    catch (error: any) { return { ok: false as const, code: 'unknown' as AiErrorCode, message: String(error?.message || error) }; }
+    return { ok: true as const, preset: restored };
+  });
+
+  // 单图引用（S2.5）：两种入口——拖放路径或主进程弹框；不给渲染层「给 id 吐图」的通道。
+  const addRef = (sessionId: string, absPath: string, label: string): Ok<{ ref: AiRef; session: AiSession }> | Fail => {
+    const session = repo().get(sessionId);
+    if (!session) return { ok: false, code: 'not_found', message: '会话不存在' };
+    if (!session.refs) session.refs = [];
+    if (session.refs.length >= 1) return { ok: false, code: 'invalid_input', message: '阶段 2 一次只能引用一张图，请先移除旧图' };
+    const checked = checkImagePath({ path: absPath, name: label || absPath });
+    if (!checked.ok) return { ok: false, code: checked.code as AiErrorCode, message: checked.message || '图片不合法' };
+    const info = inspectFile(absPath);
+    if (!info) return { ok: false, code: 'invalid_input', message: '读不到这个文件或不是图片' };
+    if (info.bytes > 20 * 1024 * 1024) return { ok: false, code: 'invalid_input', message: '图片不能超过 20MB' };
+    const size = nativeImage.createFromPath(absPath).getSize();
+    const ref: AiRef = {
+      id: `ref_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+      kind: 'file',
+      label: String(label || path.basename(absPath)).slice(0, 80),
+      absPath,
+      width: Number(size.width) || 0,
+      height: Number(size.height) || 0,
+      bytes: info.bytes,
+      sha1: info.sha1,
+      addedAt: new Date().toISOString()
+    };
+    if (!ref.width || !ref.height) return { ok: false, code: 'invalid_input', message: '图片解码失败' };
+    session.refs.push(ref);
+    try { repo().save(session); } catch (error: any) { return { ok: false, code: 'unknown', message: String(error?.message || error) }; }
+    return { ok: true, ref, session: sessionView(session) };
+  };
+  ipcMain.handle('ai:ref-add', (_e, payload: any) => {
+    const sessionId = String(payload?.sessionId ?? '').trim();
+    const session = repo().get(sessionId);
+    if (!session) return { ok: false as const, code: 'not_found' as AiErrorCode, message: '会话不存在' };
+    const model = readProviders(store()).models.find(item => item.id === session.modelId);
+    if (model && !model.caps.vision) {
+      return { ok: false as const, code: 'no_vision' as AiErrorCode, message: '当前模型没有视觉能力，不能加图' };
+    }
+    let absPath = String(payload?.path ?? '').trim();
+    if (payload?.kind === 'dialog') {
+      const picked = dialog.showOpenDialogSync(BrowserWindow.getAllWindows()[0], {
+        title: '选择一张参考图', properties: ['openFile'],
+        filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
+      });
+      if (!picked || !picked.length) return { ok: false as const, code: 'cancelled' as AiErrorCode, message: '已取消' };
+      absPath = picked[0];
+    }
+    if (!absPath) return { ok: false as const, code: 'invalid_input' as AiErrorCode, message: '没有拿到图片路径' };
+    const result = addRef(sessionId, absPath, String(payload?.name ?? ''));
+    if (!result.ok) return result;
+    return { ok: true as const, ref: result.ref, session: result.session };
+  });
+  ipcMain.handle('ai:ref-remove', (_e, payload: any) => {
+    const session = repo().get(String(payload?.sessionId ?? ''));
+    if (!session) return { ok: false as const, code: 'not_found' as AiErrorCode, message: '会话不存在' };
+    const id = String(payload?.refId ?? '');
+    const before = (session.refs || []).length;
+    session.refs = (session.refs || []).filter(item => item.id !== id);
+    if (session.refs.length === before) return { ok: false as const, code: 'not_found' as AiErrorCode, message: '引用不存在' };
+    try { repo().save(session); } catch (error: any) { return { ok: false as const, code: 'unknown' as AiErrorCode, message: String(error?.message || error) }; }
+    return { ok: true as const, session: sessionView(session) };
   });
 
   // 对话（S1.5 + S1.6）
