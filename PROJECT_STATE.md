@@ -3,7 +3,7 @@
 > 当前工作快照，不是完整历史。保持短小、准确、可执行。每次实质性交付后更新本章「最近重要变更」与「当前验证状态」。
 
 - 最后更新：2026-12-17
-- 更新者：AI（提示词翻译改为输入框内联双语行 + 中文标点规范化）
+- 更新者：AI（生图队列：点击生成入队、串行执行、暂停/停止）
 - 项目阶段：1.0.0 已发布形态，按用户需求迭代
 - 当前版本 / 分支：`app_react/package.json` 1.0.0 / `main`（本地有大量未提交改动，见风险 R-001）
 
@@ -27,6 +27,7 @@
 | AI 创作助手阶段 1 | `electron/ipc/ai.ts` + `components/ai/`；`verify:ai` | 2026-12 |
 | P0 项目审查与技术验证（只读，未改代码与 `data/`） | `docs/P0-ARCHITECTURE-REVIEW.md`（三态清单 / V5 能力核对 / 编号统一 / 接口边界）+ `docs/decisions/ADR-0007-comic-project-data.md`（`proposed`）；四项 V5 API 能力待有 Key 环境实测 | 2026-12-16 |
 | AI 创作助手 P3（REQ-017） | `docs/P3-TOOLS-PROPOSAL-PLAN.md`；`propose` 任务 + `sys_propose_v1`、提案解析/差异/修订号、`ai:proposal-apply` 按 `segmentId`+`before` 写回、一次性票据授权生图复用 `gen:run`；`typecheck`+`build` 通过，待用户目检与 `verify:ai`/`smoke:data` 回归 | 2026-12-16 |
+| 生图队列（REQ-020） | `src/lib/gen-queue.ts`（任务快照 / 版本线接续 / 致命错误判定 / 进度口径）、`GenView` 队列泵与可折叠面板（加入排队、暂停/继续、清空排队、移出单个、停止、当前进度）、主进程 `gen:cancel` / `gen:pause`（102 → 104）与 `nai-api.ts` 外部 `AbortSignal`；`smoke-data.cjs` 通道断言 104；`verify-queue.cjs` + `verify:queue`；`typecheck`+`build` 通过，待用户目检与 `smoke:data` / `verify:queue` 回归 `[CONFIRMED]` | 2026-12-17 |
 | 提示词翻译内联 + 标点规范化（REQ-011 更新） | `ui/TranslateInline.tsx`（输入框原地双语行、英文行即正文、翻译即写回、删行同步删原文）、`ui/TagSuggestTextarea.tsx`（`prompt-translate` 事件 + 失焦自动规范化）、`ui/InputContextMenu.tsx`（去掉 `TranslateCard` 浮层、新增「规范化标点」）、`lib/translate.ts`（`parseTranslateRows` / `fillTranslations` / `rowsToPrompt`）、`lib/format.ts#normalizePromptPunctuation`；删除 `ui/TranslateCard.tsx`；`verify-segments.cjs` 加标点断言；`typecheck`+`build` 通过，待用户目检与 `verify:segments` / `smoke:data` 回归 `[CONFIRMED]` | 2026-12-17 |
 | 所长 NovelAI 个人法典（顶部「法典」页签） | `electron/lib/prompt-codex.ts`、`electron/ipc/codex.ts`（`codex:load` / `codex:update`）、`src/lib/codex.ts`、`src/components/codex/CodexView.tsx`、`src/styles/codex.css`；三套法典不内置，首次进入在线拉取并缓存 `data/.cache/prompt-codex-v1.json`，筛选/复制/来源/手动更新；通道 100 → 102；`typecheck`+`build` 通过，待用户目检与 `smoke:data` 回归 `[CONFIRMED]` | 2026-12-16 |
 | 生成历史/启动性能修复（共享摘要 store、懒加载、乐观更新） | `src/lib/gen-history-store.ts`、`lib/gen-thumb.ts`、`components/ui/GenThumb.tsx`、`lib/incremental.ts`、`lib/thumbs.ts`；主进程历史缓存/摘要/`gen:record`/单条 patch/`gen:history-remove-images`/`gen:convert-commit`/`images:first-many`/`data:stamp`；图片创作 `visited` 挂载与三工具共享一份历史；词库网格增量渲染与首图批量；通道 92 → 100；`docs/ARCHITECTURE.md`「生成历史与启动性能」；`typecheck`+`build` 通过，待用户目检与 `smoke:data` 回归 `[CONFIRMED]` | 2026-12-16 |
@@ -37,6 +38,7 @@
 
 | 事项 | 当前进度 | 执行者 | 阻塞 |
 |---|---|---|---|
+| 生图队列（REQ-020，用户 2026-12-17 要求「加上刚才那个项目的生图排队功能」→ 同意自定实现） | 已实现：`gen-queue.ts` 纯逻辑 + `GenView` 串行队列（主按钮变「加入排队」、面板显示当前/等待/进度、暂停/继续、清空排队、单个移出、停止保留已落盘张、致命错误清队、忙锁重试、后续任务接续版本线）+ 主进程 `gen:cancel` / `gen:pause`；`typecheck`+`build` 通过，待用户目检与 `smoke:data` / `verify:queue` 回归 | AI | 无 |
 | 提示词翻译内联 + 标点规范化（用户 2026-12-17 要求：删词条同步删原文、输入框内一行一个上下翻译、去掉弹窗；中文标点自动 / 一键转英文） | 已实现：右键翻译 → 该段输入框原地切成 `TranslateInline` 双语行（英文行即提示词正文，译文/改英文/删行立即写回原文，`完成`/Esc 等重翻落地后退出）；失焦自动规范化 + 右键「规范化标点」+ 回填规范化；加权按用户「当前合规则不改」保持现状。`typecheck`+`build` 通过，待用户目检与 `verify:segments` 回归 | AI | 无 |
 | 法典页（REQ-019，用户 2026-12-16 要求「接入 nai 法典」→ 拍板顶部「法典」页签、不内置首次在线拉取） | 已实现：纯模块解析 + `codex:load/update` 首次拉取/缓存/手动更新 + 顶部页签筛选复制页 `CodexView`；`typecheck`+`build` 通过，待用户目检首次拉取与 `smoke:data` 回归 | AI | 无 |
 | P3 实施（REQ-017） | 2026-12-16 已按 `docs/P3-TOOLS-PROPOSAL-PLAN.md` 完成代码：`propose` 任务与 `sys_propose_v1` 预设、工具清单注入、提案解析/diff/修订号（`proposals.ts`）、写回与冲突检测（`ai:proposal-apply/reject`）、一次性票据授权生图（`approval.ts` + `ai:action-*` 复用 `gen:run`）、提案卡与 `gen:changed` 重载；`typecheck`+`build` 通过，待用户目检与 `verify:ai`/`smoke:data` 回归 | AI | 无 |
@@ -45,7 +47,7 @@
 
 ## 4. 下一步
 
-1. 用户目检 P1/P2/P3、生成历史性能改造与法典页，并跑 `verify:ai`、`smoke:data` 回归；P4 需 V5 API 实测后单独立项确认。
+1. 用户目检 P1/P2/P3、生成历史性能改造、法典页、内联翻译与生图队列，并跑 `verify:ai`、`smoke:data`、`verify:segments`、`verify:queue` 回归；P4 需 V5 API 实测后单独立项确认。
 2. 用户确认文档落地的形态（是否要拆 `docs/architecture/MOD-*` 独立模块文档）。
 2. 为 REQ-001…REQ-007 补验收记录，状态从 `implemented` 升到 `verified` 需要用户实际验收。
 3. 清理仓库根目录的一次性脚本 / 日志 / 截图目录（需用户授权，属删除操作）。
@@ -72,6 +74,7 @@
 
 ## 7. 最近重要变更
 
+- 2026-12-17：**生图队列（REQ-020）**。按用户要求加入参考项目 novelai-image-desktop 的「生成排队」功能并自定实现：所有「生成」点击先在渲染层定格成队列任务（提示词 / 负面 / 参数 / 分段 / 参考图 / 接续点），`GenView#pumpQueue` 串行调现有 `gen:run`，队列活跃时主按钮变「加入排队」、下方出现可折叠「生图队列」面板（当前任务与进度、等待列表、暂停/继续、清空排队、收起、停止、单个移出）；`lib/gen-queue.ts` 放纯规则（任务快照与文案、`inheritLineage` 把后续任务接到刚生成的版本、致命错误判定、进度统计）；遇 AI 授权生图 / 抽卡占用主进程锁（「上一张还在生成」）每 500ms 重试最多 60 秒；401/403/未配 Key/空提示词清空剩余排队；主进程加 `gen:cancel` / `gen:pause`（通道 102 → 104），`genControl` 控制当前运行，`nai-api.ts` 兼容外部 `AbortSignal`，取消时已落盘张仍写成一条记录（返回 `cancelled:true`、跳过余额刷新）、一张都没有则抛「已停止生成」；`smoke-data.cjs` 通道断言 104 并补 `gen:pause` / `gen:cancel` 无活动生成安全返回；`scripts/verify-queue.cjs` 覆盖纯逻辑并挂 `verify:queue` / `verify:full`。同步 `docs/ARCHITECTURE.md`、`REQUIREMENTS.md`（REQ-020）、本页。
 - 2026-12-16：**修「每次点击/启动很卡」：生成历史共享摘要 store + 按需全文 + 乐观更新 + 懒加载**。
   审查实测 `data/generate/history.json` 13.81MB / 1375 条，每次窗口聚焦或生成/删除可触发 5~6 次全量 `gen:history`，每次写操作整表回写 13.8MB；图片创作三工具启动即常驻并各自订阅历史事件，生图历史网格全量渲染原图。
   ① 主进程：`readGenHistory` 按 mtime+size 缓存；`gen:history` 只回摘要（去 `fields/charCaptions/negative`，保留 prompt/params/图片地址/版本线字段，约 3.9MB），`gen:record(id)` 按需全文；新增 `gen:history-stamp`、`data:stamp`、`gen:history-patch`、`gen:history-patch-many`、`gen:history-remove-images`（文件移回收站 + `files/seeds` 同下标摘除一次写盘）、`gen:convert-commit`、`images:first-many`（与 `images:first` 共用 `firstImageOf`）；`gen:run` 返回 `summary`。
@@ -102,9 +105,9 @@
 
 ## 8. 当前验证状态
 
-- 构建：**通过** — `cd app_react && npm run build`（2026-12-16，历史/启动性能修复后重跑；2339 模块，产物 688.93kB JS / 182.35kB CSS，有既有的 chunk 体积告警 R-003）
-- 静态检查：**通过** — `cd app_react && npm run typecheck`（渲染层 + 主进程两套，2026-12-16 重跑）
+- 构建：**通过** — `cd app_react && npm run build`（2026-12-17，生图队列后重跑；2344 模块，产物 706.46kB JS / 190.14kB CSS，有既有的 chunk 体积告警 R-003）
+- 静态检查：**通过** — `cd app_react && npm run typecheck`（渲染层 + 主进程两套，2026-12-17 重跑）
 - 推送：**本地提交** — 已完成提交：图片创作三工具统一（`57981a1`）、原位编辑框与图片工具留白（`4c9214f`）、角色提示词联想 / 分辨率按钮 / 整串卡搜索（`8138990`、`b522922`、`8a7eac8`）、翻译应用（`bcd742d`）、工作台外壳（`fadec59`）及本轮三栏重排；由 11:00 自动化统一推
-- 测试：**未执行** — 本轮未跑 `smoke:data` / `verify:canvas` / `verify:segments` 等回归；按 ADR-0004 由用户按需执行（`scene.ts` 新增了纯函数，可跑 `node app_react/scripts/verify-segments.cjs` 看一下）
+- 测试：**未执行** — 本轮未跑 `smoke:data` / `verify:queue` / `verify:segments` 等回归；按 ADR-0004 由用户按需执行（生图队列纯逻辑可跑 `node app_react/scripts/verify-queue.cjs` 看一下）
 - 手工验证：**未执行** — 待用户开应用目检：① 三个工具都是「左素材 / 中画布 / 右属性与导出」三栏，画布明显变宽；② 顶部工具条的缩放 −/+、重置、视图缩放正常，右栏页签在画面 / 文字 / 打码（卡片还有内容）间切换；③ 导出按钮固定在右下角，切页签或滚动面板不动；④ 生成历史在左栏是单列可滚动长列表（上传与已选图片固定，历史自己滚），点击载入 / 追加正常；⑤ 拖窄窗口到 ≤980px 折成单列不横向溢出
 - 具体命令与环境：见 `docs/operations/PROJECT_COMMANDS.md`

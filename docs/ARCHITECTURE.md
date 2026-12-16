@@ -685,3 +685,14 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 **界面（`components/codex/CodexView.tsx` + `styles/codex.css`）**：顶部页签「法典」（`App.tsx` 的 `TabKey` 加 `codex`，沿用 `visited` 首访挂载，不打开不联网不读缓存）。首次进入显示拉取提示，失败显示错误与「重试」；就绪后按书（全部 / 三套，成人标注）、统一分类、原章节、关键词（名称 / 章节 / 提示词，全词匹配）筛选；「法典说明」折叠区展示前言与来源声明，不参与搜索与复制；每条卡片展示章节、标题、提示词正文（最高 260px 内滚动）、分类 / 成人标注、一键复制（`api.copy` 走主进程剪贴板）与打开来源；列表用 `useIncremental` 每批 60 条滚动续载，查询用 `useDeferredValue` 压低输入延迟；「访问原网站」与「打开来源」走既有 `openLink` 通道。`codex:load` 每会话只在首次挂载调用，切页签常驻内存不重拉。
 
 **已知限制**：筛选在渲染层对全量条目做（首次载入 14.5k 条只算一次，关键词用 `useDeferredValue`）；快照整包经 IPC（约 8MB），只在首次进入与手动更新时发生；只有复制，不提供「加入当前提示词」；更新只手动触发。
+
+
+### 生图队列：点击生成入队、串行执行（2026-12-17）
+
+**目标与形态**：所有「生成」点击都先入队（快照当时的提示词、负面、参数、分段、参考图与接续点），一次只跑一个 `gen:run`；队列活跃时操作条主按钮变成「加入排队」，下方出现可折叠的「生图队列」面板（当前任务与进度、等待列表、暂停/继续、清空排队、收起、停止、单个移出）。思路参考 novelai-image-desktop 的 `generationQueue` / `QueuePanel`（用户 2026-12-17 要求「加上生图排队功能」并同意自定实现），按本仓库「一次点击 = 一个版本（批量 N 张同属一条记录）」的语义落地，不新造 NAI 客户端、不另写历史或图片落盘。
+
+**唯一实现**：
+- 纯逻辑 `src/lib/gen-queue.ts`：`makeGenQueueJob`（任务快照与列表文案 `label/meta`）、`promptPreview`、`clockText`、`isBusyGenerationError` / `isFatalGenerationError` / `isStoppedMessage`、`inheritLineage`、`queueProgress`；`scripts/verify-queue.cjs` 覆盖，挂 `npm run verify:queue` 并加入 `verify:full`。
+- 调度在 `components/gen/GenView.tsx`（队列 ref 是调度真源，React state 只负责绘制）：`pumpQueue` 串行出队；暂停只停在任务之间（当前任务照常完成）；`callGenRun` 复用现有 `gen:run`，遇「上一张还在生成」（AI 授权生图 / 抽卡占用主进程锁）每 500ms 重试最多 60 秒、不计失败；失败非致命继续下一个，401/403/未配 Key/空提示词等确定性错误清空剩余排队并提示；成功沿用原单次生成全套收尾（种子、接续点、历史摘要、看图窗 focus、报价、偏好落盘）；`inheritLineage` 把后续排队任务的 `parentId` 接到刚生成的记录（排队 = 连点生成，作品线不岔开）。队列只在内存，关闭窗口即清空，不写 `settings.json` / `data/`。
+- 主进程新增 `gen:cancel` / `gen:pause`（通道 102 → 104，复用 `gen:run`）：`genControl` 记录当前运行；`gen:pause` 只改 `paused`（在 `waitGenTurn` 的 250ms 分片等待与张间间隔里生效，暂停不计入间隔）；`gen:cancel` 置 `cancelled` 并 abort 在飞请求，`electron/lib/nai-api.ts` 的 `callApi` / `generateBuiltStream` 兼容外部 `signal`（与既有超时信号合并）；取消时已落盘的张仍按原逻辑写成一条记录并在返回值带 `cancelled:true`、跳过余额刷新；一张都没有则抛「已停止生成」。非流式请求若底层网络栈不响应中止信号，主进程会在响应返回后丢弃、不落盘（该次扣费可能已发生）。
+- 界面：`GenView` 工具条进度徽标显示「队列 x/y · 已暂停 · 进度」，`src/styles/chrome.css` 的 `.gen-queue-*` 样式沿用既有令牌；面板只在队列活跃时出现，结束/失败/停止后消失并清零统计。

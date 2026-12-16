@@ -13,8 +13,8 @@
 
 - 词库：分组、侧栏目录（用户可编辑）、词条（含权重语法）、组合词、词典（Danbooru）导入与联想、目标分组单控件。
 - 法典：所长 NovelAI 个人法典（nai4.top 三套公开页面）的检索与复制；不内置数据，首次进入在线拉取并缓存到 `data/.cache/`，支持按书 / 统一分类 / 原章节 / 关键词筛选、一键复制、打开来源与手动更新。
-- 提示词：分段编辑、分段预设、词条清单（去重 / 加权 / 定位）、右键翻译（中英对照可编辑，改好点应用写回）、画师串抽卡。
-- 生图：NovelAI 文生图 / 图生图、采样参数、历史与版本线、回收站、加载参数。
+- 提示词：分段编辑、分段预设、词条清单（去重 / 加权 / 定位）、右键翻译（输入框原地双语行，英文行即正文，翻译 / 改英文 / 删行立即写回；中文标点失焦自动或右键规范化为英文）、画师串抽卡。
+- 生图：NovelAI 文生图 / 图生图、采样参数、历史与版本线、回收站、加载参数、生图队列（点击生成入队、串行执行、暂停 / 继续 / 停止，见 REQ-020）。
 - 产出：漫画卡（图片区 + 评论区 + 点赞 + 打码 + 导出）、文字卡片、图片工具（裁剪 + 自由缩放 + 文字图层 + 打码）。三个工具共用同一套图片编辑，见 REQ-014；图片编辑的**长期形态是「在画面上直接操作」的编辑器**，见 REQ-008，后续按该需求继续收敛，不再做只在侧栏改数值的阉割版。
 - 画布：自由画布的模块窗口（可移动 / 缩放 / 记忆布局）、词库小窗（置顶独立窗口）。
 - AI 创作助手：模型与对话基础设施、预设与任务模式、Prompt Compiler、修改提案与授权生图（`data/ai/` 独立存放）。
@@ -80,6 +80,7 @@ And：必须保持的约束
 | REQ-017 | AI 工具调用与授权（P3）：只读/提案/写回/执行四级工具，写回按 `segmentId`+`expectedRevision`，生图走一次性票据复用 `gen:run`；归属阶段 3 | implemented | `docs/P3-TOOLS-PROPOSAL-PLAN.md`；`electron/lib/ai/{types,providers,presets,sessions,proposals,tools,approval}.ts`、`electron/ipc/ai.ts`、`electron/main.ts`（gen 桥接）、`src/lib/proposal.ts`、`src/store/ai.tsx`、`src/components/ai/{ProposalCard,MessageStream,TaskPanel,AiView,PresetDialog}.tsx`、`src/components/gen/GenView.tsx`（`gen:changed` 重载）；见 `docs/ARCHITECTURE.md`「AI 工具调用、提案与授权执行（P3）」 |
 | REQ-018 | 漫画创作项目（P4/P5/P6）：独立漫画项目数据层，原生整页与独立分镜两种模式，保留 `ComicCardData` 作成品卡片；P4 开工前置 NAI V5 API 实测 | approved | `docs/decisions/ADR-0007-comic-project-data.md`（字段草案）；尚未开工 |
 | REQ-019 | 所长 NovelAI 个人法典（顶部「法典」页签）：三套法典（1 常规 + 2 成人带标注）不内置、首次进入在线拉取并缓存 `data/.cache/prompt-codex-v1.json`；按书 / 统一分类 / 原章节 / 关键词筛选，一键复制提示词、打开来源、手动更新（失败保留旧快照） | implemented | 用户 2026-12-16 提出「接入 nai 法典」并拍板「顶部『法典』页签 + 不内置，首次进入在线拉取」；`electron/lib/prompt-codex.ts`、`electron/ipc/codex.ts`（`codex:load` / `codex:update`）、`electron/main.ts`（注册）、`electron/preload.ts`、`src/lib/codex.ts`、`src/components/codex/CodexView.tsx`、`src/styles/codex.css`、`src/App.tsx`、`src/main.tsx`；见 `docs/ARCHITECTURE.md`「所长 NovelAI 个人法典」 |
+| REQ-020 | 生图队列：所有生成点击先入队（定格当时的提示词 / 参数 / 分段 / 参考图 / 接续点），串行执行一次只跑一个 `gen:run`；操作条主按钮在队列活跃时变「加入排队」，下方队列面板支持暂停/继续、清空排队、单个移出、收起、停止（保留已落盘张）；失败非致命继续、确定性错误清空剩余；通道加 `gen:cancel` / `gen:pause`（102 → 104） | implemented | 用户 2026-12-17 要求「加上参考项目的生图排队功能」并同意自定实现；`src/lib/gen-queue.ts`、`src/components/gen/GenView.tsx`、`src/styles/chrome.css`、`electron/main.ts`、`electron/lib/nai-api.ts`、`electron/preload.ts`、`src/lib/api.ts`、`scripts/verify-queue.cjs`；见 `docs/ARCHITECTURE.md`「生图队列」 |
 
 > REQ-015/016/017/018 由用户 2026-12-16 拍板登记（P 编号统一方案采纳、写回归阶段 3、P2 独立需求、ADR-0007 方案 B 原则批准）。`approved` 为用户明确批准；`in_progress` 表示已开工；`implemented` 只表示代码落地与静态检查通过，不等于用户验收（`verified`）。
 
@@ -323,6 +324,51 @@ And：从历史加载参数 / 词库与组合应用到生图时同样先规范�
 - 编辑中的行失焦才重翻，避免每敲一个字都发请求；手改过的格子不被自动重翻覆盖；删除行会作废该行在飞的重翻。
 - 标点规范化只在 `lib/format.ts#normalizePromptPunctuation` 一处实现；1:1 字符替换保证失焦自动转换不改变光标 / 选区偏移。
 
+### REQ-020 生图队列：点击生成入队，串行执行，可暂停 / 停止
+
+- **状态**：`implemented`。
+- **来源与批准**：用户 2026-12-17 要求「加上刚刚那个项目（novelai-image-desktop）里的生图排队功能」，并同意「你自己做也行」（按其队列思路自定实现）。
+- **背景**：原本生成中点主按钮会被 `genBusy` 拒绝（「上一张还在生成，稍等一下」），既不能连点排队，也不能停止在飞生成。
+
+**验收标准（可观察）**
+
+```text
+Given：提示词非空、已保存 API Key
+When：点「生成」
+Then：立即开始生成；操作条主按钮变为「加入排队」，下方出现「生图队列」面板（当前任务与进度、等待列表、暂停/继续、清空排队、收起、停止）
+
+When：正在生成时改了提示词 / 参数 / 张数，再点「加入排队」多次
+Then：每次点击都定格当时的提示词、负面、参数、分段、参考图与接续点，排到队尾
+And：当前任务出图后按入队顺序逐个执行（一次只跑一个 gen:run）
+And：后续任务接在前面刚生成的版本后面（排队 = 连点生成，同一作品线）
+
+When：点「暂停」
+Then：当前这张（含批量编号）照常完成，后续任务不再开始；多张批量在两张之间暂停，暂停时间不计入间隔
+When：点「继续」
+Then：从暂停处接着出队 / 接着下一张
+When：点「清空排队」
+Then：等待中的任务全部移除，当前任务继续并照常收尾
+When：点某个等待任务右侧 ×
+Then：只移出该任务，其它任务与进度不变
+When：点「停止」
+Then：等待中的任务清空且当前生成被中止；已落盘的张仍写入历史（提示「已停止生成，已保留 N 张」），一张都没有则提示「已停止生成」
+And：停止后立即可以开始新的生成
+
+When：某个任务失败（网络错误等非确定性原因）
+Then：提示失败原因，队列继续下一个任务；失败数计入面板统计
+When：失败是确定性原因（返回 401/403、未配置 API Key、空提示词）
+Then：清空剩余排队并提示已清空数量，避免重复失败
+When：AI 授权生图 / 抽卡短暂占用主进程生成锁
+Then：队列等待锁释放后自动重试，不记为失败
+```
+
+**边界与约束**
+
+- 队列只在内存里：不写 `settings.json` / `data/`，关闭窗口即清空；队列规则集中在 `lib/gen-queue.ts`（纯逻辑），调度在 `GenView#pumpQueue`，不另建 NAI 客户端、不新写一套历史或写盘。
+- 一次点击仍是一条版本记录（`batchCount` 张同属一条），队列任务不改这一语义。
+- 主进程只加 `gen:cancel` / `gen:pause` 两个通道（102 → 104），复用现有 `gen:run`；暂停只在「张与张之间」生效，不打断正在采样的一帧。
+- 非流式请求若底层网络栈不响应中止信号，主进程会在响应返回后丢弃、不落盘（该次扣费可能已发生）。
+
 ## 6. 已确认的产品约束（不属于新需求，改之前必须先问）
 
 - 文生图工作台暂停用，不新增三栏实现。
@@ -336,5 +382,6 @@ And：从历史加载参数 / 词库与组合应用到生图时同样先规范�
 变更必须说明：改了什么与为什么、对已有验收标准的影响、对架构 / 接口 / 数据 / 测试的影响、是否需要 ADR、由谁批准。
 不得通过改实现或改措辞悄悄改变已确认的需求。
 
+- 2026-12-17 新增 **REQ-020**（生图队列）：用户要求加入参考项目 novelai-image-desktop 的排队功能并同意自定实现。对已有验收标准：无已有条款被改写；REQ-013 扣费口径不变（取消时该次实测扣费记 `null`，已落盘张照常入历史）。架构 / 接口 / 数据：新增 `gen:cancel` / `gen:pause` 两个 IPC（102 → 104），无新持久化字段、无新 ADR；新增纯模块 `lib/gen-queue.ts` 与 `scripts/verify-queue.cjs`（`verify:queue`，并挂入 `verify:full`）。批准人：用户（2026-12-17 对话）。
 - 2026-12-17 **REQ-011 改为输入框内原地双语行并新增标点规范化**（用户要求：删词条同步删原文、不要弹窗、输入框内一行一个上下翻译；中文标点自动转换 / 一键规范化）。对已有验收标准：原「浮层 + 点应用才写回」改为「输入框内双语行、英文行即正文、翻译 / 改英文 / 删行立即写回」；重复项不再去重而是各自成行。架构 / 接口 / 数据：无新 IPC、无新持久化字段；删除 `ui/TranslateCard.tsx` 与旧 `.xlate-*` 浮层样式，新增 `ui/TranslateInline.tsx` 与 `lib/format.ts#normalizePromptPunctuation`；无新 ADR。加权语法按用户「当前合规则不改」保持现状（`{}` / `[]` 仍不折算权重）。批准人：用户。
 - 2026-12-15 新增 **REQ-014**（图片创作三工具统一 + 自由缩放），用户提出并确认范围（画面倍率 / 画布视图 / 图层手柄三种缩放都要；漫画卡片、图片工具、文字卡片三处一起统一）。对已有验收标准：REQ-008 的「自由变换」从后续计划提前落地，其余不变；REQ-005 单渲染链路不变（`textCardScene` 也并入同一条 `paintScene`）。架构 / 接口 / 数据：无新 IPC、无新持久化字段，仅 `SceneText` 增加可选 `rotate`；无新依赖、无需新 ADR（沿用 ADR-0005）。批准人：用户。
