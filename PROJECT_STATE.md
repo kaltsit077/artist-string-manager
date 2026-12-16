@@ -3,7 +3,7 @@
 > 当前工作快照，不是完整历史。保持短小、准确、可执行。每次实质性交付后更新本章「最近重要变更」与「当前验证状态」。
 
 - 最后更新：2026-12-16
-- 更新者：AI（P2 Prompt Compiler 实施）
+- 更新者：AI（P3 工具调用、提案与授权执行实施）
 - 项目阶段：1.0.0 已发布形态，按用户需求迭代
 - 当前版本 / 分支：`app_react/package.json` 1.0.0 / `main`（本地有大量未提交改动，见风险 R-001）
 
@@ -26,6 +26,7 @@
 | 词库小窗（复用 `LibraryModule`） | ADR-0006、REQ-001 | 2026-12 |
 | AI 创作助手阶段 1 | `electron/ipc/ai.ts` + `components/ai/`；`verify:ai` | 2026-12 |
 | P0 项目审查与技术验证（只读，未改代码与 `data/`） | `docs/P0-ARCHITECTURE-REVIEW.md`（三态清单 / V5 能力核对 / 编号统一 / 接口边界）+ `docs/decisions/ADR-0007-comic-project-data.md`（`proposed`）；四项 V5 API 能力待有 Key 环境实测 | 2026-12-16 |
+| AI 创作助手 P3（REQ-017） | `docs/P3-TOOLS-PROPOSAL-PLAN.md`；`propose` 任务 + `sys_propose_v1`、提案解析/差异/修订号、`ai:proposal-apply` 按 `segmentId`+`before` 写回、一次性票据授权生图复用 `gen:run`；`typecheck`+`build` 通过，待用户目检与 `verify:ai`/`smoke:data` 回归 | 2026-12-16 |
 
 > 「已完成」= 代码中有实现且本轮静态检查通过；**不含用户验收记录**，除注明者外不标 `verified`。P0 是文档交付（审查），非代码实现。
 
@@ -33,13 +34,13 @@
 
 | 事项 | 当前进度 | 执行者 | 阻塞 |
 |---|---|---|---|
-| P1 实施（REQ-015） | 2026-12-16 已按 `AI-PHASE2-PLAN.md` S2.1–S2.9 完成代码：预设系统、唯一拼装点 `composeSystemPrompt`、三任务、单图视觉、右栏任务面板/引用条/预设编辑器；`typecheck`+`build` 通过，待用户目检与 `verify:ai`/`smoke:data` 回归 | AI | 无（V5 API 实测不阻塞 P1，仅为 P4 前置） |
-| P2 实施（REQ-016 Prompt Compiler） | 2026-12-16 已按 `docs/P2-COMPILER-PLAN.md` 完成代码：`compile` 任务与路由、编译规则预设 `sys_compile_v1`、Vibe Manga 规则库预设 `sys_storyboard_v1`、只读项目上下文注入（分段/参数/画师串/词库/历史）、CompiledPrompt JSON 解析与结果卡片；顺带修复路由读取/模型删除丢键；`typecheck`+`build` 通过，待用户目检与 `verify:ai` 回归 | AI | 无 |
-| ACES 落地后的自检（按 `AI_RULES.md` §4 走一遍加载路径） | 文档已写完，待用户确认是否合意 | AI | 无 |
+| P3 实施（REQ-017） | 2026-12-16 已按 `docs/P3-TOOLS-PROPOSAL-PLAN.md` 完成代码：`propose` 任务与 `sys_propose_v1` 预设、工具清单注入、提案解析/diff/修订号（`proposals.ts`）、写回与冲突检测（`ai:proposal-apply/reject`）、一次性票据授权生图（`approval.ts` + `ai:action-*` 复用 `gen:run`）、提案卡与 `gen:changed` 重载；`typecheck`+`build` 通过，待用户目检与 `verify:ai`/`smoke:data` 回归 | AI | 无 |
+| P1/P2 实施（REQ-015/016） | 代码已完成、`typecheck`+`build` 通过；状态同前，待用户目检与 `verify:ai`/`smoke:data` 回归 | AI | 无（V5 API 实测不阻塞，仅为 P4 前置） |
+| 图库/启动性能审查（用户 2026-12-16 反馈「每次点击/启动很卡，是否加载全量图库」） | 待 P3 收口后开始只读审查 | AI | 无 |
 
 ## 4. 下一步
 
-1. 用户目检 P1/P2 并跑 `verify:ai`、`smoke:data` 回归；P3（REQ-017 工具调用/写回/授权生图）待用户确认后开工。
+1. 用户目检 P1/P2/P3 并跑 `verify:ai`、`smoke:data` 回归；P4 需 V5 API 实测后单独立项确认。
 2. 用户确认文档落地的形态（是否要拆 `docs/architecture/MOD-*` 独立模块文档）。
 2. 为 REQ-001…REQ-007 补验收记录，状态从 `implemented` 升到 `verified` 需要用户实际验收。
 3. 清理仓库根目录的一次性脚本 / 日志 / 截图目录（需用户授权，属删除操作）。
@@ -66,6 +67,7 @@
 
 ## 7. 最近重要变更
 
+- 2026-12-16：**P3：工具调用、修改提案与授权执行（REQ-017）**。新增 `propose` 任务与系统预设 `sys_propose_v1`，propose 任务只读注入当前分段/参数/画师串/词库/历史与工具清单（`tools.ts#AI_TOOLS`，不启用原生 function-calling）；`proposals.ts` 作为唯一纯实现负责提案解析、词条级 diff、修订号（双 FNV-1a）、写回计划与生图参数白名单，渲染层 `src/lib/proposal.ts` 直接再导出；`ai:proposal-apply` 按 `baseRevision`（发送时记在助手消息上）+ 逐段 `before` 双重校验后只改目标段目标字段，经 `main.ts#aiGenApply` 写回同一个 `genSettings` 并广播 `gen:changed`（`GenView` 取消分段防抖并重读设置/历史），冲突写 `conflict` 回执不改数据；`ai:action-issue/claim/result` 用内存一次性票据（`argsHash`、5 分钟过期、领取一次、回执比对实际参数 hash）让渲染层调用现有 `gen:run` 生成并写回 `session.actions` 回执；`ProposalCard` 展示逐段 diff/参数改动/画师串建议/授权条；通道 85 → 90。同步 `docs/P3-TOOLS-PROPOSAL-PLAN.md`、`docs/ARCHITECTURE.md`、`REQUIREMENTS.md`、`scripts/verify-ai.cjs`、`scripts/smoke-data.cjs`。
 - 2026-12-15：**修「已选图片」列表在左栏里被压成 0 高看不见**。`9e07161` 给 `.comic-bench-assets` 改成 `overflow: hidden` 弹性列后，「已选图片」区块写的是 `flex: 0 1 auto`，而历史列表的 flex 基准是上千项的总高度：收缩按比例分摊，历史几乎不吃亏，已选图片区块被压到不足 1px，用户只看到上传框（已选 2 张）和生成历史。改成 `flex: 0 0 auto`（不参与收缩，最多 45% 高、超出自己滚），上传框下面恢复「已选图片」竖排列表：第 1 张、第 2 张，可拖动/上移下移排序、裁剪、单独删除，拼接多图时每张有左右位移。
 - 2026-12-15：**中转账户不再先试流式**。用户截图显示生图条常驻「生成中 流式中断，重画中」+「处理中…」：活跃账户是 relay（中转站），`gen:run` 以前不分账户都先请求 `/ai/generate-image-stream`，中转不实现该接口必然失败再回退普通请求。`main.ts` 现在 `naiSettings().accountKind === 'relay'` 直接走 `nai.generateBuilt`，只有官方账户才尝试流式；官方接口中途断流仍推 `stage: 'retry'` 显示「流式中断，重画中」。同步 `docs/ARCHITECTURE.md`。
 - 2026-12-15：**生成历史改回单列长列表、左栏内部滚动**（用户要「一长串、能滚动的」）。`HistoryGrid.tsx` 换成 `components/comic/HistoryList.tsx`：三工具左栏共用，去掉两列网格与「显示更多」分页，全部按顺序单列排出、每项 `4:3` 缩略图 + 下方名称（不再压图）。左栏 `.comic-bench-assets` 改为 `overflow: hidden` 的纵向弹性列：上传框固定、漫画卡「已选图片」最多占 45% 且自己滚、生成历史区块 `.is-history` `flex: 1` 撑满剩余高度、`.comic-history-list` `flex: 1; min-height: 0; overflow-y: auto` 自己滚（标题与用途说明固定）；≤980px 单列时解除内部高度约束、历史列表限高 340px 自己滚。同步 `docs/ARCHITECTURE.md`。

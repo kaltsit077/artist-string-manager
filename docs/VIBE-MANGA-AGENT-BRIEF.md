@@ -1,6 +1,6 @@
 # Vibe Manga × AI 助手：差距与文件改动速查
 
-> 状态：速查索引（总纲 `proposed`）；**P0 原则上通过、P1 已批准开工**（2026-12-16 用户拍板）。
+> 状态：速查索引（总纲 `proposed`）；**P0 原则上通过，P1/P2/P3 代码已落地（`implemented`，待目检与回归）**（2026-12-16）。
 > 本文是**速查索引**，不是策划正文。完整策划（目标、P0–P8 阶段、MVP、数据原则、验收、流程）见 [NOVELAI-AGENT-MANGA-PLAN.md](NOVELAI-AGENT-MANGA-PLAN.md)。
 > P1 实施以 [AI-PHASE2-PLAN.md](AI-PHASE2-PLAN.md) 为准；P0 审查见 [P0-ARCHITECTURE-REVIEW.md](P0-ARCHITECTURE-REVIEW.md)。不得据本索引扩大需求范围。
 
@@ -63,6 +63,6 @@
 
 ## 6. 拍板状态（2026-12-16）
 
-已拍板：① 写回 / 提案 / 授权生图归属**阶段 3**；② P2 Prompt Compiler **独立正式需求**、不并入 P1；③ P1 已解冻开工（REQ-015）；④ ADR-0007 方案 B 原则批准（字段草案）；⑤ NAI V5 API 实测「待验证」，不阻塞 P1/P2/P3，为 P4 开工前置。
+已拍板：① 写回 / 提案 / 授权生图归属**阶段 3**；② P2 Prompt Compiler **独立正式需求**、不并入 P1；③ P1 已解冻开工（REQ-015）；④ ADR-0007 方案 B 原则批准（字段草案）；⑤ NAI V5 API 实测「待验证」，不阻塞 P1/P2/P3，为 P4 开工前置。 P1/P2/P3 均已于 2026-12-16 完成代码（`implemented`，待用户目检与回归）。
 
 仍待定（不阻塞 P1）：编译契约/分镜规则是否随包发布；漫画扩展立项顺序（P4→P6→P5）与 V5 实测；工作流库放 `docs/` 还是独立目录。

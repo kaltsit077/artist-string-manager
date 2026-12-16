@@ -629,3 +629,18 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 **结构化契约与展示**：`types.ts#CompiledPrompt`（basePrompt / characterPrompts / undesiredContent / artistSuggestions / explanation）。AI 只输出 JSON（可放在 ```` ```json ```` 块里）；渲染层 `src/lib/compiled.ts#parseCompiledPrompt` 容错解析并裁剪（角色 ≤22、建议 ≤8、position 钳到 0~1），`CompiledCard.tsx` 分块展示并逐块复制；解析失败回落原文。**不写回编辑器、不触发生图**（P3）。
 
 **随 P2 带入的两处修复**：`ipc/ai.ts#readProviders` 原先只读回 `routes.chat`，导致 reverse/optimize 路由落盘后丢；`deleteModel` 清路由会把整个 `routes` 重置成 `{chat:''}`——两处已改为 `normalizeRoutes` 归一化。
+
+
+### AI 工具调用、提案与授权执行（P3 / REQ-017；总纲编号 P3）
+
+**任务与预设**：`AiTask` 增加 `propose`（修改提案），`routes` 增加 `propose` 键（空串回落 chat）；新增系统预设 `sys_propose_v1`（task=propose，输出 JSON）。`composeSystemPrompt` 只加一个只读 `vars.tools` 槽位；`PROGRAM_RULES` 改为「不得自行改数据或生图，只能以提案/执行请求提出，由用户确认后由应用层执行」。工具注册表在 `electron/lib/ai/tools.ts#AI_TOOLS`（5 个只读 + `propose_edits` + `propose_generate`），仅 propose 任务注入【可用工具】。只读工具由主进程在组 system 前直接执行（复用 P2 `loadCompileVars`），**不启用服务商原生 function-calling**。
+
+**提案契约与解析**：`electron/lib/ai/proposals.ts`（纯模块，无 electron/fs）是唯一实现：`parseProposal`（容错代码块/裸 JSON；edits ≤12、paramEdits ≤4、suggestions ≤5；只认已有 `segmentId` 与 `before`；解析失败返回 null 由界面回落原文）、`diffTags`（顶层逗号切词条，`::权重::` 内逗号不切）、`proposalRevision`（双 FNV-1a 内容摘要，覆盖 promptSegments/negativeSegments/steps/model）、`applyProposalEdits`、`normalizeGenerateArgs`、`hashArgs`。渲染层 `src/lib/proposal.ts` 直接再导出同一份实现。
+
+**发送即记基线**：propose 任务 `ai:send` 时把当前创作数据修订号写进助手消息 `baseRevision`。`ai:proposal-apply` 先比 `baseRevision` 与实时摘要，再逐段比 `before`；不一致记 `conflict` 回执并返回 `code:'conflict'`，**不改数据**。通过后只在副本上改目标字段（`text/name/enabled`；`steps` 1–50、`model` 必须在 NAI 模型清单），经 `main.ts#aiGenApply` 写回同一个 `genSettings` 与 `writeGenSettings()`，只改该段该字段，保留停用段/未改段/`group`/`locked`/顺序，然后 `session.revision += 1` 并追加 `session.proposals` 回执（applied/rejected/conflict，留最近 50 条）。`ai:proposal-reject` 仅记忽略回执。
+
+**授权生图（L4）**：`ai:action-issue` 从该助手消息解析 `action.tool === 'generate'`，白名单归一化参数并算 `argsHash`，`electron/lib/ai/approval.ts#createTicketStore` 签发 `{ actionId, argsHash, expiresAt = now + 5min }`（同消息旧票作废）；`ai:action-claim` 只能领取一次（过期/已领/作废都返回 `conflict`）；渲染层拿到 args 后调用现有 `api.genRun`（不新增 NAI 客户端/历史/写盘）；`ai:action-result` 重算实际参数 hash 比对（不符记 `match:false` 且按失败记），票据置 consumed 并把回执追加到 `session.actions`（同一消息已成功生成不可重放）。票据只在内存，重启即失效；无「永久授权」。每项生成均经现有 `gen:run` 写一条历史并返回记录 id。
+
+**跨页同步**：写回或生图后主进程广播 `gen:changed`；`GenView` 收到后立即取消未落盘的分段防抖计时器，重读 `gen:settings`/`gen:history`，避免生图页旧状态在下一次 800ms 回写时覆盖 AI 的写回。
+
+**界面**：`ProposalCard.tsx`（摘要、词条级删除/新增芯片、改前/改后折叠、参数改动、画师串建议、应用/忽略按钮与回执状态、授权生图条与完整参数预览）；`MessageStream` 在 propose 任务解析提案，失败回落原文；右栏任务模式加「修改提案」与提案路由；预设对话框任务枚举加 propose；`AiView` 任务标签补 compile/propose。通道 85 → 90。**已知限制**：AI 生图的 prompt 就是 `args.prompt` 本身（不替用户拼画师串/质量词分段）；不新增/删除/重排分段；不提供一键撤销。
