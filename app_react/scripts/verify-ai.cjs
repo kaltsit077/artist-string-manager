@@ -51,6 +51,7 @@ const sessions = loadModule('electron/lib/ai/sessions.ts');
 const context = loadModule('electron/lib/ai/context.ts');
 const presets = loadModule('electron/lib/ai/presets.ts');
 const vision = loadModule('electron/lib/ai/vision.ts');
+const compiled = loadModule('src/lib/compiled.ts');
 
 let pass = 0;
 let fail = 0;
@@ -723,6 +724,55 @@ const jsonFetcher = (status, body) => async () => ({
       return /role\s*:\s*['"]system['"]/.test(source);
     });
     assert.deepEqual(offenders, []);
+  });
+
+  // ===== P2：Prompt Compiler / 预设库 =====
+  check('P2：系统预设含提示词编译与 Vibe Manga 规则库', () => {
+    const compilePreset = presets.SYSTEM_PRESETS.find(item => item.id === 'sys_compile_v1');
+    assert.ok(compilePreset);
+    assert.equal(compilePreset.task, 'compile');
+    assert.equal(compilePreset.output.format, 'json');
+    assert.ok(compilePreset.sections.constraints.includes('画师串'));
+    const storyboard = presets.SYSTEM_PRESETS.find(item => item.id === 'sys_storyboard_v1');
+    assert.ok(storyboard);
+    assert.ok(storyboard.sections.procedure.includes('Layout-A'));
+    assert.equal(presets.normalizeTask('compile'), 'compile');
+    assert.equal(providers.normalizeRoutes({ compile: 'm1' }, [{ id: 'm1', caps: { vision: true } }]).compile, 'm1');
+  });
+
+  check('P2：compile 上下文槽位（画师串/词库/历史）拼进 system prompt', () => {
+    const text = presets.composeSystemPrompt({
+      task: 'compile', preset: null,
+      vars: {
+        artists: [{ name: '美观写实', preview: '1.2::artist:x::' }],
+        tagGroups: [{ group: '构图与镜头', tags: ['from_side', 'upper_body'] }],
+        history: ['nai-diffusion-5-full · 1girl, solo']
+      }
+    });
+    assert.ok(text.includes('【可用画师串】'));
+    assert.ok(text.includes('- 美观写实：1.2::artist:x::'));
+    assert.ok(text.includes('【词库参考】\n构图与镜头：from_side, upper_body'));
+    assert.ok(text.includes('【最近生成】'));
+    assert.ok(text.includes('输出形态：json'));
+  });
+
+  check('P2：parseCompiledPrompt 容错解析代码块/裸 JSON/非法文本', () => {
+    const fenced = '```json\n{"basePrompt":"1girl, solo","characterPrompts":[{"name":"黍","prompt":"1girl, long hair","position":{"x":0.3,"y":0.5}}],"undesiredContent":"lowres","explanation":"测试"}\n```';
+    const parsed = compiled.parseCompiledPrompt(fenced);
+    assert.equal(parsed.basePrompt, '1girl, solo');
+    assert.equal(parsed.characterPrompts.length, 1);
+    assert.equal(parsed.characterPrompts[0].name, '黍');
+    assert.deepEqual(parsed.characterPrompts[0].position, { x: 0.3, y: 0.5 });
+    assert.equal(parsed.undesiredContent, 'lowres');
+    assert.equal(parsed.explanation, '测试');
+    assert.equal(compiled.parseCompiledPrompt('不是 JSON'), null);
+    assert.equal(compiled.parseCompiledPrompt('{"basePrompt":""}'), null);
+    const clamped = compiled.parseCompiledPrompt(JSON.stringify({
+      basePrompt: 'x',
+      characterPrompts: Array.from({ length: 30 }, (_, i) => ({ name: `c${i}`, prompt: 'p', position: { x: 9, y: -2 } }))
+    }));
+    assert.equal(clamped.characterPrompts.length, 22);
+    assert.deepEqual(clamped.characterPrompts[0].position, { x: 1, y: 0 });
   });
 
   // 清理临时目录（只在全部用例跑完后删，避免中途失败看不清现场）。

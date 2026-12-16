@@ -95,17 +95,18 @@ export type AiModel = {
   params: AiModelParams;
 };
 
-/** 任务类型：chat/reverse/optimize 可用，diagnose/style/batch 只建枚举预留路由（阶段 2 方案 §7）。 */
-export type AiTask = 'chat' | 'reverse' | 'optimize' | 'diagnose' | 'style' | 'batch';
-export const AI_TASKS: AiTask[] = ['chat', 'reverse', 'optimize', 'diagnose', 'style', 'batch'];
-/** 阶段 2 做到可用的三个任务；其余只留路由与 UI 标注。 */
-export const READY_TASKS: AiTask[] = ['chat', 'reverse', 'optimize'];
+/** 任务类型：chat/reverse/optimize 可用（P1），compile 在 P2 启用；diagnose/style/batch 只建枚举预留路由。 */
+export type AiTask = 'chat' | 'reverse' | 'optimize' | 'compile' | 'diagnose' | 'style' | 'batch';
+export const AI_TASKS: AiTask[] = ['chat', 'reverse', 'optimize', 'compile', 'diagnose', 'style', 'batch'];
+/** 已可用的任务（P1：三任务；P2 增加提示词编译）；其余只留路由与 UI 标注。 */
+export const READY_TASKS: AiTask[] = ['chat', 'reverse', 'optimize', 'compile'];
 
 /** 任务 -> 模型。chat 必填且语义不变；其余键缺省为空串表示回落 chat。 */
 export type AiRoutes = {
   chat: string;
   reverse?: string;
   optimize?: string;
+  compile?: string;
   diagnose?: string;
   style?: string;
   batch?: string;
@@ -114,9 +115,29 @@ export type AiRoutes = {
 /** 预设的输出结构约束（挂在预设上，不设 session.output，避免两处真相）。 */
 export type AiPresetOutput = {
   language: 'auto' | 'zh' | 'en';
-  format: 'tags' | 'blocks' | 'prose';
+  format: 'tags' | 'blocks' | 'prose' | 'json';
   maxTags: number | null;
   includeExplanation: boolean;
+};
+
+/** P2 Prompt Compiler 的结构化结果（AI 输出的 JSON 契约；P3 之前只展示，不写回编辑器）。 */
+export type CompiledCharacterPrompt = {
+  /** 可选：稳定角色标识（预留，P3 写回时映射 charCaptions）。 */
+  characterId?: string;
+  name: string;
+  prompt: string;
+  undesiredContent?: string;
+  /** 0~1 相对坐标，对应 NAI char_captions 的 centers；可选。 */
+  position?: { x: number; y: number };
+};
+
+export type CompiledPrompt = {
+  basePrompt: string;
+  characterPrompts: CompiledCharacterPrompt[];
+  undesiredContent?: string;
+  /** 基于【可用画师串】的推荐（只给名称与理由，不自动改动画师串）。 */
+  artistSuggestions?: Array<{ name: string; reason: string }>;
+  explanation?: string;
 };
 
 /** 预设的九区块（数据形状，不是界面结构；空字段不拼）。 */

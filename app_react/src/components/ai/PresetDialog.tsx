@@ -16,7 +16,7 @@ const SECTIONS: Array<{ key: keyof AiPresetSections; label: string }> = [
 ];
 
 const TASK_LABEL: Record<AiTask, string> = {
-  chat: '创作对话', reverse: '图片反推', optimize: '提示词优化',
+  chat: '创作对话', reverse: '图片反推', optimize: '提示词优化', compile: '提示词编译',
   diagnose: '诊断', style: '风格', batch: '批量'
 };
 
@@ -174,7 +174,7 @@ export function PresetDialog({ open, onClose }: { open: boolean; onClose: () => 
               onChange={event => setName(event.target.value)} /></label>
             <label><span>任务</span><select className="ai-field" value={editTask} disabled={isSystem}
               onChange={event => setEditTask(event.target.value as AiTask)}>
-              {(['chat', 'reverse', 'optimize'] as AiTask[]).map(task => (
+              {(['chat', 'reverse', 'optimize', 'compile'] as AiTask[]).map(task => (
                 <option key={task} value={task}>{TASK_LABEL[task]}</option>
               ))}
             </select></label>
@@ -217,7 +217,7 @@ export function PresetDialog({ open, onClose }: { open: boolean; onClose: () => 
             </select></label>
             <label><span>形态</span><select className="ai-field" value={output.format} disabled={isSystem}
               onChange={e => setOutput(prev => ({ ...prev, format: e.target.value as AiPresetOutput['format'] }))}>
-              <option value="prose">散文 / 建议</option><option value="tags">一行词条</option><option value="blocks">分段</option>
+              <option value="prose">散文 / 建议</option><option value="tags">一行词条</option><option value="blocks">分段</option><option value="json">JSON 结构</option>
             </select></label>
             <label><span>词条上限</span><input className="ai-field" type="number" min={1} max={200} disabled={isSystem}
               value={output.maxTags ?? ''} placeholder="不限制"

@@ -1,6 +1,6 @@
 # P2 · Prompt Compiler 实施方案（中文意图 → 结构化 NAI V5 提示词）
 
-> 状态：`in_progress`。对应 `REQ-016`；依赖 `REQ-015`（P1 预设系统）。
+> 状态：`implemented`（2026-12-16，代码已落地，`typecheck`+`build` 通过，待用户目检与 `verify:ai` 回归）。对应 `REQ-016`；依赖 `REQ-015`（P1 预设系统）。
 > 依据：[总纲](NOVELAI-AGENT-MANGA-PLAN.md) P2、[P1 实施方案](AI-PHASE2-PLAN.md)、[P0 审查](P0-ARCHITECTURE-REVIEW.md)。
 > 日期：2026-12-16。本阶段**不写回编辑器、不触发生图**（那是 P3/REQ-017 的事）。
 

@@ -606,10 +606,26 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 
 **预设数据**：系统预设写在 `presets.ts#SYSTEM_PRESETS`（只读、可克隆、随包发布，不进文件）；用户预设存 `data/ai/presets.json`（阶段 1 的空结构直接填内容，版本仍为 1）。保存自动推进 `currentVersion` 并把旧内容压入 `versions`（留最近 10 份）；回滚=用旧快照生成新版本，版本号不倒流。输出结构挂在预设上，**不设 `session.output`**，避免「预设说 A、会话说 B」两处真相。
 
-**任务与路由**：`AiTask` 扩为 6 个（chat/reverse/optimize 可用，其余只留枚举与 UI 标注），仍在一条会话里用 `task` 字段切换、切任务不清空消息。`routes` 从 `{chat}` 扩成多任务键，`normalizeRoutes` 保留旧键、新键缺省空串回落 chat；`reverse` 指向的模型必须 `caps.vision===true`，保存路由时拒绝。`ai:session-model` 由白名单 `ai:session-patch` 取代（task/preset/instruction/modelId）。
+**任务与路由**：P1 时 `AiTask` 扩为 6 个（chat/reverse/optimize 可用，其余只留枚举与 UI 标注；P2 再加 `compile`，见下节），仍在一条会话里用 `task` 字段切换、切任务不清空消息。`routes` 从 `{chat}` 扩成多任务键，`normalizeRoutes` 保留旧键、新键缺省空串回落 chat；`reverse` 指向的模型必须 `caps.vision===true`，保存路由时拒绝。`ai:session-model` 由白名单 `ai:session-patch` 取代（task/preset/instruction/modelId）。
 
 **视觉通路（单图）**：读图只有两个时机——`ai:ref-add`（拖放路径或主进程弹框，校验扩展名/大小、`nativeImage` 解码取尺寸、算 sha1，登记进 `session.refs`）与 `ai:send`（按本会话已登记的 refId 由 `vision.ts` 缩放长边≤1536、转 JPEG data URL）。**没有** `ai:image` 这类「给 id 吐 base64」的入口（方案 §8.1 把它吸收掉了）；不改有绝对路径分支的 `image:base64`（img2img/参考图仍在用，改了要连带重跑生图链路）。`vision:false` 的模型在加图时就禁用，`ai:send` 再校验一次。图片不复制进 `data/ai/`，只存 `absPath+sha1`；sha1 相同命中内存缓存（最多 3 张）。
 
 **图片裁剪**：`trimToBudget` 超限先按最旧消息的 image part 丢弃（记 `omittedImageIds`），仍超再丢整条消息；被丢的图只影响本次请求，本地消息与文件不动，`trimmed` 事件带 `omittedImages` 数回界面提示。图片 token 粗估 `clamp(w*h/900,200,2000)`，一律标 estimated。
 
 **与 P2/P3 的边界**：本阶段**不实现**中文→结构化 Prompt 的编译器（P2/REQ-016）、不实现写回与工具调用（P3/REQ-017），也不触碰 `gen:run`、`history.json`、`promptSegments`、`image:base64`、NAI Token 存放。当前分段/参数的项目上下文读取属于 P2，`composeSystemPrompt` 的 `vars` 已预留 `segments`/`params` 入口。
+
+### Prompt Compiler（P2 / REQ-016；总纲编号 P2）
+
+> 注：上一节标题里的「阶段 2」是旧方案编号（对应总纲 P1）；本节是总纲的 P2。
+
+**任务与路由**：`AiTask` 增加 `compile`（提示词编译），`READY_TASKS` 同步；`routes` 增加 `compile` 键（空串回落 chat）。切换任务时 `ai:session-patch` 会把不属于新任务的 `presetId` 解绑，回落该任务默认系统预设。
+
+**系统预设（预设库）**：`SYSTEM_PRESETS` 增加两份——
+- `sys_compile_v1`（compile，输出 `format: 'json'`）：编译规则九区块，要求只输出 `CompiledPrompt` JSON；**禁止输出画师串与质量词**（由用户选中的画师串分段在出图时统一拼接，不新写「后端拼接器」）。
+- `sys_storyboard_v1`（chat）：《NAI5 自动化漫画版式与分镜规则库（Vibe Manga Rulebook）》文本化——分镜铁律、版式 A–E、Tag 词典、无字策略；当前以对话形态可用，P4 的分镜规划复用同一份规则。**结构化版式库不在本阶段**（P8/ADR）；「逐格生成+拼图」属 P5 补充路线，不是 P4 默认整页路线。
+
+**只读项目上下文**：仅 `task === 'compile'` 时，主进程 `runTurn` 调用 `loadCompileVars(rootDir)` 注入 `composeSystemPrompt.vars`：当前分段（`data/generate/settings.json` 的 `promptSegments` + `negativeSegments`，含停用标记）、参数（model / steps）、可用画师串（`artist_group_tags.json` 的「画师串」组，40 条 × 110 字）、词库参考（构图与镜头 / 动作与姿势 / 表情 / 画风 / 光影五组各 24 个 tag）、最近生成（`history.json` 最近 5 条；按 mtime+size 缓存，避免每轮解析 14MB）。文件缺失或损坏 → 该槽位为空，不影响发送。其它任务不读项目上下文，P1 的 chat/reverse/optimize 请求形态不变。
+
+**结构化契约与展示**：`types.ts#CompiledPrompt`（basePrompt / characterPrompts / undesiredContent / artistSuggestions / explanation）。AI 只输出 JSON（可放在 ```` ```json ```` 块里）；渲染层 `src/lib/compiled.ts#parseCompiledPrompt` 容错解析并裁剪（角色 ≤22、建议 ≤8、position 钳到 0~1），`CompiledCard.tsx` 分块展示并逐块复制；解析失败回落原文。**不写回编辑器、不触发生图**（P3）。
+
+**随 P2 带入的两处修复**：`ipc/ai.ts#readProviders` 原先只读回 `routes.chat`，导致 reverse/optimize 路由落盘后丢；`deleteModel` 清路由会把整个 `routes` 重置成 `{chat:''}`——两处已改为 `normalizeRoutes` 归一化。

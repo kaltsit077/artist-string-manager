@@ -11,6 +11,7 @@ const TASKS: Array<{ id: AiTask; label: string; ready: boolean; hint?: string }>
   { id: 'chat', label: '创作对话', ready: true },
   { id: 'reverse', label: '图片反推', ready: true },
   { id: 'optimize', label: '提示词优化', ready: true },
+  { id: 'compile', label: '提示词编译', ready: true },
   { id: 'diagnose', label: '诊断', ready: false, hint: '阶段 5' },
   { id: 'style', label: '风格', ready: false, hint: '阶段 5' },
   { id: 'batch', label: '批量', ready: false, hint: '阶段 6' }
@@ -78,6 +79,25 @@ export function TaskPanel() {
           ))}
         </select>
         <small className="muted small-text">无视觉能力的模型不能设为反推；保存时主进程还会再校验一次。</small>
+      </label>
+
+      <label className="ai-field-block">
+        <span>编译模型（全局路由）</span>
+        <select className="ai-field small" value={String(routes.compile || '')}
+          onChange={event => {
+            const api = getApi();
+            if (!api) return;
+            void api.aiRouteSave({ ...routes, compile: event.target.value }).then(result => {
+              if (!result.ok) setNotice(result.message);
+              else void refreshProviders();
+            });
+          }}>
+          <option value="">{routes.chat ? `回落：${models.find(m => m.id === routes.chat)?.displayName || routes.chat}` : '未设置'}</option>
+          {models.map(model => (
+            <option key={model.id} value={model.id}>{model.displayName}</option>
+          ))}
+        </select>
+        <small className="muted small-text">不选则回落对话路由的模型；编译会把当前分段、画师串候选与词库只读带给模型。</small>
       </label>
 
       <label className="ai-field-block">

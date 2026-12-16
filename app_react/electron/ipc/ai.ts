@@ -53,11 +53,13 @@ function readProviders(store: AiStore): AiProvidersFile {
   if (result.message) console.warn(`[ai] ${result.message}`);
   // 结构兜底：手改过的文件可能缺字段，缺什么补什么，不让界面拿到 undefined。
   const file = result.data || emptyProviders();
+  const models = Array.isArray(file.models) ? file.models : [];
   return {
     version: AI_DATA_VERSION,
     providers: Array.isArray(file.providers) ? file.providers : [],
-    models: Array.isArray(file.models) ? file.models : [],
-    routes: { chat: String(file.routes?.chat ?? '') },
+    models,
+    // 修复：原先只读回 chat，reverse/optimize/compile 等路由保存后会丢。
+    routes: providerLib.normalizeRoutes(file.routes || {}, models, null),
     fallback: {
       enabled: Boolean(file.fallback?.enabled),
       order: Array.isArray(file.fallback?.order) ? file.fallback.order.map(String) : []
@@ -112,6 +114,113 @@ function providersPayload(store: AiStore) {
 
 function findProvider(file: AiProvidersFile, id: string): AiProvider | null {
   return file.providers.find(item => item.id === id) || null;
+}
+
+// ---------- P2：compile 任务的只读项目上下文 ----------
+// 只读现有 data/ 文件，不落新数据、不暴露给渲染层；任何文件缺失/损坏都返回空槽位。
+
+type CompileVars = {
+  segments?: Array<{ id: string; name: string; text: string; negative?: string; enabled?: boolean }>;
+  params?: Record<string, string | number | boolean>;
+  artists?: Array<{ name: string; preview: string }>;
+  tagGroups?: Array<{ group: string; tags: string[] }>;
+  history?: string[];
+};
+
+const COMPILE_LIMITS = {
+  segments: 40,
+  artists: 40,
+  artistPreview: 110,
+  tagGroups: ['构图与镜头', '动作与姿势', '表情', '画风', '光影'],
+  tagsPerGroup: 24,
+  tagChars: 36,
+  history: 5,
+  historyPrompt: 160
+} as const;
+
+function readJsonFile(file: string): any {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+/** settings.json 里 enabled 可能是布尔或 'True'/'False' 字符串；未知按启用处理。 */
+function segmentDisabled(raw: any): boolean {
+  const value = raw?.enabled;
+  return value === false || value === 'false' || value === 'False' || value === 0 || value === '0';
+}
+
+let historyCache: { file: string; mtimeMs: number; size: number; list: string[] } | null = null;
+
+/** history.json 有十几 MB：按 mtime+size 缓存，只解析一次。 */
+function recentHistory(file: string): string[] {
+  try {
+    const stat = fs.statSync(file);
+    if (historyCache && historyCache.file === file && historyCache.mtimeMs === stat.mtimeMs && historyCache.size === stat.size) {
+      return historyCache.list;
+    }
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const list = (Array.isArray(raw) ? raw : [])
+      .slice(0, COMPILE_LIMITS.history)
+      .map((item: any) => {
+        const prompt = String(item?.prompt ?? '').replace(/\s+/g, ' ').trim().slice(0, COMPILE_LIMITS.historyPrompt);
+        if (!prompt) return '';
+        const model = String(item?.model ?? '').trim();
+        return model ? `${model} · ${prompt}` : prompt;
+      })
+      .filter(Boolean);
+    historyCache = { file, mtimeMs: stat.mtimeMs, size: stat.size, list };
+    return list;
+  } catch { return []; }
+}
+
+function loadCompileVars(rootDir: string): CompileVars {
+  if (!rootDir) return {};
+  const genDir = path.join(rootDir, 'generate');
+  const settings = readJsonFile(path.join(genDir, 'settings.json')) || {};
+
+  const rawSegments = [
+    ...(Array.isArray(settings.promptSegments) ? settings.promptSegments : []),
+    ...(Array.isArray(settings.negativeSegments) ? settings.negativeSegments : [])
+  ];
+  const segments = rawSegments
+    .filter((item: any) => item && typeof item.text === 'string' && item.text.trim())
+    .slice(0, COMPILE_LIMITS.segments)
+    .map((item: any, index: number) => ({
+      id: String(item.id || `seg-${index}`),
+      name: String(item.name || `分段 ${index + 1}`),
+      text: String(item.text),
+      negative: item.negative ? String(item.negative) : undefined,
+      enabled: !segmentDisabled(item)
+    }));
+
+  const params: Record<string, string | number | boolean> = {};
+  if (settings.model) params.model = String(settings.model);
+  const steps = Number(settings.steps);
+  if (settings.steps !== '' && settings.steps != null && Number.isFinite(steps)) params.steps = steps;
+
+  const library = readJsonFile(path.join(rootDir, 'artist_group_tags.json'));
+  const artistTags = Array.isArray(library?.['画师串']?.tags) ? library['画师串'].tags : [];
+  const artists = artistTags
+    .filter((item: any) => item && typeof item.text === 'string' && item.text.trim())
+    .slice(0, COMPILE_LIMITS.artists)
+    .map((item: any) => ({
+      name: String(item.display_name || item.name || '').trim()
+        || String(item.text).replace(/\s+/g, ' ').trim().slice(0, 16),
+      preview: String(item.text).replace(/\s+/g, ' ').trim().slice(0, COMPILE_LIMITS.artistPreview)
+    }));
+
+  const tagGroups: Array<{ group: string; tags: string[] }> = [];
+  for (const group of COMPILE_LIMITS.tagGroups) {
+    const tags = Array.isArray(library?.[group]?.tags) ? library[group].tags : [];
+    const list = tags
+      .map((item: any) => String(item?.text ?? item ?? '').replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .map((text: string) => text.slice(0, COMPILE_LIMITS.tagChars))
+      .slice(0, COMPILE_LIMITS.tagsPerGroup);
+    if (list.length) tagGroups.push({ group, tags: list });
+  }
+
+  const history = recentHistory(path.join(genDir, 'history.json'));
+  return { segments, params, artists, tagGroups, history };
 }
 
 /** 视觉编码：nativeImage 复用 gen:thumb 的写法，长边夹到 1536，输出 JPEG base64。 */
@@ -302,7 +411,11 @@ function deleteModel(store: AiStore, id: string): Ok<{ models: AiProvidersFile['
   const index = file.models.findIndex(model => model.id === id);
   if (index < 0) return { ok: false, code: 'not_found', message: '这个模型已经不存在了' };
   file.models.splice(index, 1);
-  if (file.routes.chat === id) file.routes = { chat: '' };
+  if (file.routes.chat === id || Object.values(file.routes).includes(id)) {
+    const cleaned: Record<string, string> = {};
+    for (const [key, value] of Object.entries(file.routes)) cleaned[key] = value === id ? '' : String(value || '');
+    file.routes = providerLib.normalizeRoutes(cleaned, file.models);
+  }
   try { writeProviders(store, file); }
   catch (error: any) { return { ok: false, code: 'unknown', message: String(error?.message || error) }; }
   return { ok: true, models: file.models, routes: file.routes };
@@ -410,18 +523,20 @@ export function registerAiIpc(options: AiIpcOptions) {
     // system 只在 composeSystemPrompt 一处拼；用户预设优先，缺省用任务的系统预设。
     const preset = resolvePreset(store(), session.presetId || '') || presetLib.defaultPresetForTask(session.task);
     const omittedRefIds = new Set(trimmed.omittedImageIds);
+    const vars: Parameters<typeof presetLib.composeSystemPrompt>[0]['vars'] = {
+      refs: refs.map(ref => ({
+        label: ref.label,
+        kind: ref.kind,
+        unavailable: omittedRefIds.has(ref.id) ? '超出预算，本轮未发送' : undefined
+      }))
+    };
+    // P2：只有 compile 任务读取项目上下文（分段/参数/画师串/词库/历史），其它任务 prompt 保持 P1 形态。
+    if (session.task === 'compile') Object.assign(vars, loadCompileVars(options.getRootDir()));
     const systemText = presetLib.composeSystemPrompt({
       task: session.task,
       preset,
       instruction: session.instruction,
-      vars: {
-        // 当前分段 / 参数的项目上下文读取属于 P2；P1 只带会话内已登记的引用清单。
-        refs: refs.map(ref => ({
-          label: ref.label,
-          kind: ref.kind,
-          unavailable: omittedRefIds.has(ref.id) ? '超出预算，本轮未发送' : undefined
-        }))
-      }
+      vars
     });
     const resolveImage = (refId: string) => {
       if (omittedRefIds.has(refId)) return null;
@@ -631,6 +746,11 @@ export function registerAiIpc(options: AiIpcOptions) {
     }
     if (payload.task !== undefined) {
       session.task = presetLib.normalizeTask(payload.task);
+      // P2：切到别的任务时，原预设若不属于新任务就解绑，回落该任务的默认系统预设。
+      if (payload.presetId === undefined && session.presetId) {
+        const bound = resolvePreset(store(), session.presetId);
+        if (bound && bound.task !== session.task) session.presetId = '';
+      }
       if (payload.modelId === undefined) {
         const routed = String((file.routes as any)[session.task] || '');
         if (routed && resolveModel(file, routed)) session.modelId = routed;

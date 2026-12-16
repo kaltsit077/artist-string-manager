@@ -177,6 +177,19 @@ select.ai-model-select { flex: 0 0 auto; max-width: 220px; }
 }
 .ai-msg.is-error .ai-msg-body { color: var(--danger); }
 
+/* P2：Prompt Compiler 结果卡片（只展示与复制，不写回） */
+.ai-compiled { display: flex; flex-direction: column; gap: var(--gap-3); min-width: 0; }
+.ai-compiled-block {
+  display: flex; flex-direction: column; gap: var(--gap-1);
+  min-width: 0; padding: var(--gap-3) var(--gap-4);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);
+}
+.ai-compiled-block header { display: flex; align-items: center; gap: var(--gap-2); min-width: 0; }
+.ai-compiled-block header strong { font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+.ai-compiled-block header .grow { flex: 1 1 auto; }
+.ai-compiled-block p { margin: 0; font-size: var(--fs-base); line-height: 1.72; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-compiled-block ul { margin: 0; padding-left: 1.2em; font-size: var(--fs-sm); line-height: 1.7; }
+
 .ai-caret {
   display: inline-block; width: 2px; height: 1em; margin-left: 2px;
   vertical-align: -0.15em;

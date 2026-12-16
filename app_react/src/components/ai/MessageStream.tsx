@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Loader2, Square } from 'lucide-react';
 import { getApi } from '../../lib/api';
 import { messageText } from '../../store/ai';
-import type { AiMessage, AiSession } from '../../../electron/lib/ai/types';
+import { parseCompiledPrompt } from '../../lib/compiled';
+import { CompiledCard } from './CompiledCard';
+import type { AiMessage, AiSession, AiTask } from '../../../electron/lib/ai/types';
 
 // 消息流：用户消息靠右窄块，助手消息占满；流式时显示光标，停止/失败各自留痕。
 // 不渲染 reasoning 与工具调用——阶段 1 没有这两类内容，等有了再加，不做空壳占位。
@@ -17,12 +19,14 @@ function UsageLine({ message }: { message: AiMessage }) {
   );
 }
 
-function MessageBlock({ message }: { message: AiMessage }) {
+function MessageBlock({ message, task }: { message: AiMessage; task: AiTask }) {
   const api = getApi();
   const [copied, setCopied] = useState(false);
   const text = messageText(message);
   const streaming = message.status === 'streaming';
   const isUser = message.role === 'user';
+  // P2：compile 任务的回答若可解析成 CompiledPrompt，就渲染结构卡片；否则回落原文。
+  const compiled = !isUser && !streaming && task === 'compile' ? parseCompiledPrompt(text) : null;
 
   const copy = async () => {
     if (!text) return;
@@ -48,10 +52,14 @@ function MessageBlock({ message }: { message: AiMessage }) {
       {imageRefs.length > 0 && (
         <p className="ai-msg-images">（这条消息引用了 {imageRefs.length} 张图）</p>
       )}
-      <div className="ai-msg-body">
-        {text || (streaming ? <span className="ai-caret" aria-label="正在输入" /> : <span className="muted small-text">（空）</span>)}
-        {streaming && text && <span className="ai-caret" aria-label="正在输入" />}
-      </div>
+      {compiled ? (
+        <CompiledCard result={compiled} />
+      ) : (
+        <div className="ai-msg-body">
+          {text || (streaming ? <span className="ai-caret" aria-label="正在输入" /> : <span className="muted small-text">（空）</span>)}
+          {streaming && text && <span className="ai-caret" aria-label="正在输入" />}
+        </div>
+      )}
       {message.status === 'aborted' && <p className="ai-msg-note">已停止，这条回答不完整。</p>}
       {message.status === 'error' && <p className="ai-msg-note is-error">{message.error || '请求失败'}</p>}
       {!isUser && !streaming && <UsageLine message={message} />}
@@ -108,7 +116,7 @@ export function MessageStream({ session, sending }: { session: AiSession | null;
 
   return (
     <div className="ai-stream" ref={boxRef} onScroll={onScroll}>
-      {session.messages.map(message => <MessageBlock key={message.id} message={message} />)}
+      {session.messages.map(message => <MessageBlock key={message.id} message={message} task={session.task} />)}
       {sending && !session.messages.some(message => message.status === 'streaming') && (
         <p className="ai-waiting"><Loader2 size={13} className="ai-spin" /> 正在等待响应…</p>
       )}

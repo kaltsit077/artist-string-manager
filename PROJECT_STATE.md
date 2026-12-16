@@ -3,7 +3,7 @@
 > 当前工作快照，不是完整历史。保持短小、准确、可执行。每次实质性交付后更新本章「最近重要变更」与「当前验证状态」。
 
 - 最后更新：2026-12-16
-- 更新者：AI（P0 项目审查与技术验证）
+- 更新者：AI（P2 Prompt Compiler 实施）
 - 项目阶段：1.0.0 已发布形态，按用户需求迭代
 - 当前版本 / 分支：`app_react/package.json` 1.0.0 / `main`（本地有大量未提交改动，见风险 R-001）
 
@@ -34,12 +34,12 @@
 | 事项 | 当前进度 | 执行者 | 阻塞 |
 |---|---|---|---|
 | P1 实施（REQ-015） | 2026-12-16 已按 `AI-PHASE2-PLAN.md` S2.1–S2.9 完成代码：预设系统、唯一拼装点 `composeSystemPrompt`、三任务、单图视觉、右栏任务面板/引用条/预设编辑器；`typecheck`+`build` 通过，待用户目检与 `verify:ai`/`smoke:data` 回归 | AI | 无（V5 API 实测不阻塞 P1，仅为 P4 前置） |
-| P2 实施（REQ-016 Prompt Compiler） | 2026-12-16 用户确认解冻；方案 `docs/P2-COMPILER-PLAN.md`（compile 任务、编译规则预设、Vibe Manga 规则库预设、只读项目上下文注入、CompiledPrompt JSON 契约）；实施中 | AI | 无 |
+| P2 实施（REQ-016 Prompt Compiler） | 2026-12-16 已按 `docs/P2-COMPILER-PLAN.md` 完成代码：`compile` 任务与路由、编译规则预设 `sys_compile_v1`、Vibe Manga 规则库预设 `sys_storyboard_v1`、只读项目上下文注入（分段/参数/画师串/词库/历史）、CompiledPrompt JSON 解析与结果卡片；顺带修复路由读取/模型删除丢键；`typecheck`+`build` 通过，待用户目检与 `verify:ai` 回归 | AI | 无 |
 | ACES 落地后的自检（按 `AI_RULES.md` §4 走一遍加载路径） | 文档已写完，待用户确认是否合意 | AI | 无 |
 
 ## 4. 下一步
 
-1. 实施 P2（REQ-016 Prompt Compiler）：按 `docs/P2-COMPILER-PLAN.md` S3.1–S3.6 实施；完成后只跑 `typecheck` + `build`，目检由用户执行。
+1. 用户目检 P1/P2 并跑 `verify:ai`、`smoke:data` 回归；P3（REQ-017 工具调用/写回/授权生图）待用户确认后开工。
 2. 用户确认文档落地的形态（是否要拆 `docs/architecture/MOD-*` 独立模块文档）。
 2. 为 REQ-001…REQ-007 补验收记录，状态从 `implemented` 升到 `verified` 需要用户实际验收。
 3. 清理仓库根目录的一次性脚本 / 日志 / 截图目录（需用户授权，属删除操作）。
