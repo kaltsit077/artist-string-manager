@@ -13,8 +13,9 @@ contextBridge.exposeInMainWorld('artistApp', {
     ipcRenderer.on('library:changed', listener);
     return () => ipcRenderer.removeListener('library:changed', listener);
   },
+  libraryStamp: () => ipcRenderer.invoke('data:stamp'),
   deleteGroup: (n: any) => ipcRenderer.invoke('groups:delete', n), pickImages: (m: any) => ipcRenderer.invoke('images:files', m),
-  importImages: (g: any, t: any, f: any) => ipcRenderer.invoke('images:import', g, t, f), firstImage: (p: any, preferred: any) => ipcRenderer.invoke('images:first', p, preferred), setPreviewImage: (p: any, file: any) => ipcRenderer.invoke('images:set-preview', p, file),
+  importImages: (g: any, t: any, f: any) => ipcRenderer.invoke('images:import', g, t, f), firstImage: (p: any, preferred: any) => ipcRenderer.invoke('images:first', p, preferred), firstImages: (items: any) => ipcRenderer.invoke('images:first-many', items), setPreviewImage: (p: any, file: any) => ipcRenderer.invoke('images:set-preview', p, file),
   clearImages: (p: any) => ipcRenderer.invoke('images:clear', p), moveImages: (p: any, g: any, c: any) => ipcRenderer.invoke('images:move', p, g, c), moveImagesMany: (m: any) => ipcRenderer.invoke('images:move-many', m), importLegacy: () => ipcRenderer.invoke('dialog:import'),
   listImages: (p: any) => ipcRenderer.invoke('images:list', p),
   showInFolder: (p: any, f: any) => ipcRenderer.invoke('images:show-in-folder', p, f),
@@ -57,6 +58,12 @@ contextBridge.exposeInMainWorld('artistApp', {
     return () => ipcRenderer.removeListener('gen:progress', listener);
   },
   genHistory: () => ipcRenderer.invoke('gen:history'),
+  genHistoryStamp: () => ipcRenderer.invoke('gen:history-stamp'),
+  genRecord: (id: any) => ipcRenderer.invoke('gen:record', id),
+  genHistoryPatch: (p: any) => ipcRenderer.invoke('gen:history-patch', p),
+  genHistoryPatchMany: (p: any) => ipcRenderer.invoke('gen:history-patch-many', p),
+  genHistoryRemoveImages: (t: any) => ipcRenderer.invoke('gen:history-remove-images', t),
+  genConvertCommit: () => ipcRenderer.invoke('gen:convert-commit'),
   // 历史网格缩略图：主进程缩放并缓存，渲染层只拿缓存文件地址。
   genThumb: (rel: any) => ipcRenderer.invoke('gen:thumb', rel),
   genSaveHistory: (h: any) => ipcRenderer.invoke('gen:save-history', h),

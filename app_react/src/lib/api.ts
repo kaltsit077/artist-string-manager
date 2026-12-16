@@ -121,6 +121,8 @@ export type AiActionResultResponse =
 
 export type ArtistApi = {
   snapshot: () => Promise<Snapshot>;
+  /** 词库数据文件版本戳（mtime+size）；窗口聚焦时先比它，没变就不重读 snapshot。 */
+  libraryStamp: () => Promise<string>;
   save: (groups: Groups) => Promise<Snapshot>;
   saveSections: (sections: Section[]) => Promise<Snapshot>;
   /** 另一个窗口改写词库后的推送；返回取消订阅函数。 */
@@ -130,6 +132,8 @@ export type ArtistApi = {
   pickImages: (multiple?: boolean) => Promise<string[]>;
   importImages: (group: string, tag: Tag, files: string[]) => Promise<{ count: number; folder: string; files: string[] }>;
   firstImage: (folder: string, preferred?: string) => Promise<string | null>;
+  /** 批量首图：一屏词条卡一次 IPC 解决（顺序与入参一致）。 */
+  firstImages: (items: Array<{ folder: string; preferred?: string }>) => Promise<Array<string | null>>;
   setPreviewImage: (folder: string, file: string) => Promise<unknown>;
   clearImages: (folder: string) => Promise<unknown>;
   moveImages: (folder: string, group: string, copy?: boolean) => Promise<string>;
@@ -188,9 +192,19 @@ export type ArtistApi = {
   genSettings: () => Promise<{ hasKey: boolean; model: string; groups?: string[]; favorites?: string[]; stylePresets?: any[]; charCaptions?: any[]; charPromptPresets?: any[]; generationGroup?: string; fileNamePrefix?: string; steps?: number; batchCount?: number; batchInterval?: number; keyTail?: string; endpoint?: string; accounts?: Array<{ id: string; name: string; tail: string; kind?: 'official' | 'relay'; endpoint?: string; imageEndpoint?: string; hasKey?: boolean }>; activeId?: string; proxy?: { mode: string; url: string }; subscription?: { anlas: number | null; tier: string; expiresAt: string; active: boolean }; canvasMode?: boolean; canvasLayout?: any; textView?: 'bench' | 'canvas'; promptSegments?: Array<{ id: string; name: string; text: string; negative?: string; group?: string; enabled?: boolean }>; negativeSegments?: Array<{ id: string; name: string; text: string; negative?: string; group?: string; enabled?: boolean }>; promptSegmentPresets?: Array<{ id: string; name: string; segments: Array<{ id: string; name: string; text: string; negative?: string; group?: string; enabled?: boolean }> }> }>;
   genSave: (payload: any) => Promise<any>;
   genTest: () => Promise<{ ok: boolean; subscription?: any }>;
-  genRun: (payload: any) => Promise<{ record: any; records?: any[]; total: number; subscription?: any }>;
+  genRun: (payload: any) => Promise<{ record: any; records?: any[]; summary?: any; total: number; subscription?: any }>;
   onGenProgress: (cb: (event: GenProgressEvent) => void) => () => void;
+  /** 历史摘要列表（不含 fields / charCaptions / negative 整段快照）；全文按需 genRecord。 */
   genHistory: () => Promise<any[]>;
+  genHistoryStamp: () => Promise<string>;
+  genRecord: (id: string | number) => Promise<any | null>;
+  genHistoryPatch: (payload: { id: string; patch: { trashed?: boolean; group?: string; archive?: any } }) =>
+    Promise<{ ok: boolean; record: any | null }>;
+  genHistoryPatchMany: (payload: { ids: string[]; patch: { trashed?: boolean; group?: string } }) =>
+    Promise<{ ok: boolean; records: any[] }>;
+  genHistoryRemoveImages: (targets: Array<{ id: string; file: string }>) =>
+    Promise<{ ok: boolean; records: any[] }>;
+  genConvertCommit: () => Promise<{ added: number }>;
   genThumb: (rel: string) => Promise<string | null>;
   genSaveHistory: (list: any[]) => Promise<boolean>;
   genDelete: (id: string | number) => Promise<unknown>;

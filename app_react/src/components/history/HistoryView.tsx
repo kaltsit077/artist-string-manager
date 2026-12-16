@@ -2,18 +2,21 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Check, CheckSquare, CornerUpRight, FolderOpen, ImageOff, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { getApi } from '../../lib/api';
 import { deleteHistoryImage, deleteHistoryImages, imageCountOf } from '../../lib/gen-history';
-import { onHistoryChanged } from '../../lib/history-bus';
+import { loadGenRecord, refreshHistory, refreshHistoryIfStale, useGenHistory } from '../../lib/gen-history-store';
 import { PAGE_SIZE, pageCountOf } from '../../lib/pagination';
+import { useLibrary } from '../../store/library';
 import { ArchiveDialog } from '../archive/ArchiveDialog';
 import { confirmAction } from '../ui/Confirm';
+import { GenThumb } from '../ui/GenThumb';
 import { Modal } from '../ui/Modal';
 import { Pager } from '../ui/Pager';
 
 // 历史模块：全部生成图分页铺开，点开才解析 PNG 元数据。
-// 三条约束写在实现里：
+// 四条约束写在实现里：
 //   1) 网格只用主进程生成的长边 420 缩略图（原图 1024² 起步，一页几十张会把界面拖卡）；
 //   2) 解析是懒的——不进弹层不发 png:read，一次只挂当前页的缩略图；
-//   3) 不留悬挂回调——每次开关弹层换一个 reqId，晚到的结果直接丢弃。
+//   3) 不留悬挂回调——每次开关弹层换一个 reqId，晚到的结果直接丢弃；
+//   4) 列表数据与生图页/图片创作共用共享 store（摘要），全文（含负面词）在打开弹层时按需拉取。
 
 type Item = { rec: any; img: any };
 type MetaState =
@@ -26,41 +29,13 @@ const seedOf = (item: Item) => item.img?.seed ?? item.rec?.params?.seed ?? null;
 /** 一张图的唯一标识：同一张图不会同时出现在两条记录里，但记录号 + 文件名才是稳定键。 */
 const keyOf = (item: Item) => `${item.rec?.id}::${item.img?.file ?? ''}`;
 
-// 缩略图按相对路径缓存：翻页回来不重复请求，也不重复占内存（只存地址）。
-const thumbDone = new Map<string, string | null>();
-const thumbPending = new Map<string, Promise<string | null>>();
-function loadThumb(rel: string): Promise<string | null> {
-  if (thumbDone.has(rel)) return Promise.resolve(thumbDone.get(rel) ?? null);
-  const running = thumbPending.get(rel);
-  if (running) return running;
-  const api = getApi();
-  const task = (api ? api.genThumb(rel) : Promise.resolve(null))
-    .then(url => { thumbDone.set(rel, url); thumbPending.delete(rel); return url; })
-    .catch(() => { thumbDone.set(rel, null); thumbPending.delete(rel); return null; });
-  thumbPending.set(rel, task);
-  return task;
-}
-
-function Thumb({ rel, alt }: { rel: string; alt: string }) {
-  const [src, setSrc] = useState<string | null>(() => thumbDone.get(rel) ?? null);
-  const [settled, setSettled] = useState(() => thumbDone.has(rel));
-  useEffect(() => {
-    let alive = true;
-    setSettled(thumbDone.has(rel));
-    setSrc(thumbDone.get(rel) ?? null);
-    void loadThumb(rel).then(url => { if (alive) { setSrc(url); setSettled(true); } });
-    return () => { alive = false; };
-  }, [rel]);
-  if (!settled) return <span className="hv-card-wait"><Loader2 size={15} className="hv-spin" /></span>;
-  if (!src) return <span className="hv-card-wait"><ImageOff size={15} /></span>;
-  return <img src={src} alt={alt} loading="lazy" decoding="async" draggable={false} />;
-}
-
 export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string; negative: string; params: Record<string, any> }) => void }) {
   const api = getApi();
-  const [records, setRecords] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const toast = useLibrary().toast;
+  const history = useGenHistory();
+  const records = history.records;
+  const error = history.loaded ? '' : history.error;
+  const loading = !history.loaded && !error;
   const [query, setQuery] = useState('');
   const [model, setModel] = useState('');
   const [page, setPage] = useState(1);
@@ -68,6 +43,8 @@ export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string;
   // 归档弹层与生图页共用同一组件；这里只负责把历史记录那一张图递过去。
   const [archiveTarget, setArchiveTarget] = useState<Item | null>(null);
   const [meta, setMeta] = useState<MetaState | null>(null);
+  // 弹层打开时按需拉全文（负面词、完整参数）；摘要列表里没有这些字段。
+  const [detail, setDetail] = useState<any>(null);
   // 只在弹层打开时自增；晚到的解析结果对不上号就丢掉。
   const reqId = useRef(0);
   // 多选批量删除：picked 跨页累积（翻页不清），退出多选或删完即清空。
@@ -75,23 +52,20 @@ export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string;
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const [removing, setRemoving] = useState(false);
 
-  const load = async () => {
-    if (!api) return;
-    setLoading(true);
-    setError('');
-    try {
-      const list = await api.genHistory();
-      setRecords(Array.isArray(list) ? list : []);
-    } catch (err: any) {
-      setError(String(err?.message || err));
-    } finally {
-      setLoading(false);
-    }
-  };
+  const load = () => refreshHistory(true);
 
-  useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [api]);
-  // 生图页写完历史会广播：历史页开着时也同步刷新，不用手动点刷新。
-  useEffect(() => onHistoryChanged(() => { void load(); }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    void refreshHistoryIfStale();
+  }, []);
+
+  useEffect(() => {
+    const id = open?.rec?.id;
+    if (id == null) { setDetail(null); return; }
+    let alive = true;
+    setDetail(null);
+    void loadGenRecord(id).then(full => { if (alive) setDetail(full); });
+    return () => { alive = false; };
+  }, [open?.rec?.id]);
 
   const items = useMemo<Item[]>(
     () => records
@@ -108,7 +82,7 @@ export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string;
     const q = query.trim().toLocaleLowerCase();
     return items.filter(item =>
       (!model || String(item.rec.model || '') === model)
-      && (!q || `${item.rec.prompt || ''} ${item.rec.negative || ''} ${item.rec.group || ''} ${item.rec.id || ''}`
+      && (!q || `${item.rec.prompt || ''} ${item.rec.group || ''} ${item.rec.id || ''}`
         .toLocaleLowerCase().includes(q)));
   }, [items, model, query]);
 
@@ -143,7 +117,7 @@ export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string;
   };
 
   // 删除一张图：与生图「历史与素材」右键菜单是同一个实现（`lib/gen-history.ts`）。
-  // 单图记录走「整条移入回收站」，文件保留，生图的回收站还能恢复。
+  // 单图记录走「整条移入回收站」，文件保留，生图的回收站还能恢复。乐观更新：卡片立刻消失，失败回滚。
   const remove = async (item: Item) => {
     if (!api) return;
     const total = imageCountOf(item.rec);
@@ -155,10 +129,11 @@ export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string;
       confirmText: total <= 1 ? '移入回收站' : '删除图片',
       danger: true
     })) return;
-    const next = await deleteHistoryImage(records, item.rec.id, item.img.file);
-    setRecords(next);
     // 弹层正开着这张图：删掉就关掉，别让弹层停在一张已经不存在的图上。
     if (open && String(open.rec.id) === String(item.rec.id) && open.img.file === item.img.file) setOpen(null);
+    try {
+      await deleteHistoryImage(item.rec.id, item.img.file);
+    } catch (err: any) { toast(`删除失败：${String(err?.message || err)}`); }
   };
 
   // 多选：进入/退出都清空勾选——两种模式操作的对象不同，留着上一次的勾选容易误删。
@@ -216,20 +191,22 @@ export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string;
     setRemoving(true);
     try {
       const openRemoved = open ? chosen.some(item => item.img === open.img) : false;
-      const next = await deleteHistoryImages(records, chosen.map(item => ({ recordId: item.rec.id, file: item.img.file })));
-      setRecords(next);
+      // 先关弹层再乐观删除：卡片立刻消失，失败时 store 回滚恢复列表。
+      if (openRemoved) setOpen(null);
       setPicked(new Set());
       setPicking(false);
-      if (openRemoved) setOpen(null);
+      await deleteHistoryImages(chosen.map(item => ({ recordId: item.rec.id, file: item.img.file })));
+    } catch (err: any) {
+      toast(`删除失败：${String(err?.message || err)}`);
     } finally {
       setRemoving(false);
     }
   };
 
   const parsed = meta?.status === 'done' ? meta.data : null;
-  const prompt = String(parsed?.prompt || open?.rec?.prompt || '');
-  const negative = String(parsed?.negative || open?.rec?.negative || '');
-  const p = open?.rec?.params || {};
+  const prompt = String(parsed?.prompt || detail?.prompt || open?.rec?.prompt || '');
+  const negative = String(parsed?.negative || detail?.negative || '');
+  const p = detail?.params || open?.rec?.params || {};
   const params = parsed?.meta?.steps
     ? [`${parsed.meta.steps} 步`, parsed.meta.sampler, parsed.meta.scale ? `CFG ${parsed.meta.scale}` : '', parsed.meta.model].filter(Boolean).join(' · ')
     : [p.steps ? `${p.steps} 步` : '', p.sampler, p.scale ? `CFG ${p.scale}` : '', p.width && p.height ? `${p.width}×${p.height}` : '', open?.rec?.model].filter(Boolean).join(' · ');
@@ -256,7 +233,7 @@ export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string;
             <option value="">全部模型</option>
             {models.map(name => <option key={name} value={name}>{name}</option>)}
           </select>
-          <button type="button" className="ghost small" onClick={() => { void load(); }} disabled={loading}>
+          <button type="button" className="ghost small" onClick={() => { void load(); }} disabled={history.loading}>
             <RefreshCw size={13} /> 刷新
           </button>
           <button type="button" className="ghost small" onClick={() => { void api?.genOpenFolder(); }}>
@@ -283,10 +260,10 @@ export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string;
         </div>
       )}
 
-      {loading && <div className="hv-state"><Loader2 size={18} className="hv-spin" /><span>正在读取历史…</span></div>}
+      {loading && <div className="hv-state"><Loader2 size={16} className="hv-spin" /><span>正在读取历史…</span></div>}
       {!loading && error && <div className="hv-state is-error"><span>读取失败：{error}</span></div>}
       {!loading && !error && shown.length === 0 && (
-        <div className="hv-state"><ImageOff size={18} /><span>{items.length ? '没有匹配的图片' : '还没有生成过图片'}</span></div>
+        <div className="hv-state"><ImageOff size={16} /><span>{items.length ? '没有匹配的图片' : '还没有生成过图片'}</span></div>
       )}
 
       {!loading && !error && shown.length > 0 && (
@@ -307,7 +284,7 @@ export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string;
                   onClick={activate}
                   onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } }}
                 >
-                  <Thumb rel={item.img.file} alt={item.img.file} />
+                  <GenThumb rel={item.img.file} alt={item.img.file} waitClassName="hv-card-wait" />
                   {item.rec.archive && !picking && <span className="hv-archived" title="已归档到词库">已归档</span>}
                   {/* 两种模式各留一个删除入口：多选时用左上角勾选 + 批量条，单张时用右上角圆按钮。 */}
                   {picking
@@ -418,12 +395,12 @@ export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string;
 
       <ArchiveDialog
         open={Boolean(archiveTarget)}
-        record={archiveTarget?.rec || null}
+        record={detail && archiveTarget && String(detail.id) === String(archiveTarget.rec.id) ? detail : (archiveTarget?.rec || null)}
         image={archiveTarget ? {
           file: archiveTarget.img.file || '', url: archiveTarget.img.url || '', abs: archiveTarget.img.abs || ''
         } : null}
         onClose={() => setArchiveTarget(null)}
-        onArchived={() => { void load(); }}
+        onArchived={() => { /* 归档关联由共享 store 乐观写回，列表自动更新 */ }}
       />
     </div>
   );

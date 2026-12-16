@@ -8,6 +8,7 @@ import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode
 } from 'react';
 import { getApi, type AiActionResultPayload, type AiEvent, type AiPresetsPayload, type AiProvidersPayload } from '../lib/api';
+import { applyRunSummary } from '../lib/gen-history-store';
 import type { AiMessage, AiPreset, AiRef, AiSession, AiSessionMeta, AiTask } from '../../electron/lib/ai/types';
 
 export function messageText(message: AiMessage): string {
@@ -328,6 +329,7 @@ export function AiStoreProvider({ children }: { children: ReactNode }) {
           batchCount: 1
         });
         const record = res?.record || res?.records?.[0] || {};
+        if (res?.summary) applyRunSummary(res.summary);
         payload = {
           actionId: claimed.ticket.actionId,
           status: 'ok',

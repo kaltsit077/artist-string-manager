@@ -29,6 +29,8 @@ type LibraryContextValue = {
   toast: (message: string) => void;
   copyText: (text: string, message?: string) => Promise<boolean>;
   reload: () => Promise<void>;
+  /** 窗口重新聚焦时的兜底同步：先比 data:stamp，词库文件没变就不重读 snapshot。 */
+  reloadIfChanged: () => Promise<void>;
   mutate: (fn: (draft: Groups) => void, options?: PersistOptions) => Promise<void>;
   createGroup: (key: string, group: GroupInit) => Promise<boolean>;
   renameGroup: (from: string, to: string) => Promise<boolean>;
@@ -120,21 +122,38 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       || keys[0] || null;
   }, []);
 
+  const stampRef = useRef('');
+  const reloadCheckRef = useRef(0);
+
   const load = useCallback(async () => {
     if (!api) return;
     try {
-      const [snap, hist] = await Promise.all([api.snapshot(), api.loadHistory().catch(() => [])]);
+      const readStamp = typeof api.libraryStamp === 'function' ? api.libraryStamp().catch(() => '') : Promise.resolve('');
+      const [stamp, snap, hist] = await Promise.all([readStamp, api.snapshot(), api.loadHistory().catch(() => [])]);
       if (snap?.groups) {
         applyGroups(snap.groups);
         applySections(snap.sections || []);
         setCurrentState(prev => (prev && snap.groups[prev] ? prev : pickDefaultGroup(snap.groups)));
       }
+      if (stamp) stampRef.current = stamp;
       setHistory(Array.isArray(hist) ? hist : []);
       setReady(true);
     } catch (e: any) {
       toast(`读取词库失败：${e?.message || e}`);
     }
   }, [api, applyGroups, applySections, pickDefaultGroup, toast]);
+
+  const reloadIfChanged = useCallback(async () => {
+    if (!api) return;
+    const now = Date.now();
+    if (now - reloadCheckRef.current < 800) return;
+    reloadCheckRef.current = now;
+    try {
+      const stamp = typeof api.libraryStamp === 'function' ? await api.libraryStamp() : '';
+      if (stamp && stamp === stampRef.current) return;
+      await load();
+    } catch { /* 校验失败保留当前数据，下次聚焦再试 */ }
+  }, [api, load]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -603,7 +622,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<LibraryContextValue>(() => ({
     ready, groups, sections, current, history, items, separator, selecting, selected, toastMessage,
-    setCurrent, setSeparator, setSelecting, toast, copyText, reload, mutate,
+    setCurrent, setSeparator, setSelecting, toast, copyText, reload, reloadIfChanged, mutate,
     createGroup, renameGroup, deleteGroup, dissolveGroup, moveGroup, assignSection, saveSections,
     importImages, setPreviewImage, importPreviewImages, importHistoryPreview, moveEntries, removeEntries, dedupeGroup, toggleFavorite, bumpUses,
     addCombo, removeComboAt, clearCombo, moveCombo, setComboItems: setItems,
@@ -611,7 +630,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     pushUndo, undoLast, undoLabel: undoStack[undoStack.length - 1]?.label || ''
   }), [
     ready, groups, sections, current, history, items, separator, selecting, selected, toastMessage,
-    setCurrent, setSeparator, setSelecting, toast, copyText, reload, mutate,
+    setCurrent, setSeparator, setSelecting, toast, copyText, reload, reloadIfChanged, mutate,
     createGroup, renameGroup, deleteGroup, dissolveGroup, moveGroup, assignSection, saveSections,
     importImages, setPreviewImage, importPreviewImages, importHistoryPreview, moveEntries, removeEntries, dedupeGroup, toggleFavorite, bumpUses,
     addCombo, removeComboAt, clearCombo, moveCombo,

@@ -515,7 +515,13 @@ if (!singleInstance) {
 }
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
+function fileStamp(file: string) {
+  try { const stat = fs.statSync(file); return `${Math.round(stat.mtimeMs)}:${stat.size}`; } catch { return 'none'; }
+}
+// 词库数据文件的版本戳：窗口重新聚焦时先比这个，没变就不重读 snapshot（0.34MB）。
+function libraryStamp() { return `${fileStamp(dataPath())}|${fileStamp(sectionsPath())}`; }
 ipcMain.handle('data:snapshot', () => snapshot());
+ipcMain.handle('data:stamp', () => libraryStamp());
 ipcMain.handle('sections:save', (event, value) => {
   const normalized = normalizeSections(value);
   if (!normalized) throw new Error('目录数据无效');
@@ -610,7 +616,18 @@ ipcMain.handle('images:set-preview', (_e, rel, fileName) => {
   if (!item) return false;
   (item as any).preview_file = fileName; save(); return true;
 });
-ipcMain.handle('images:first', (_e, rel, preferred) => { if (!rel) return null; const folder = path.resolve(rootDir, rel); if (!folder.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(folder)) return null; const files = fs.readdirSync(folder).filter(f => IMAGE_EXTS.has(path.extname(f).toLowerCase())).sort(); const chosen = typeof preferred === 'string' && path.basename(preferred) === preferred && files.includes(preferred) ? preferred : files[0]; return chosen ? pathToFileURL(path.join(folder, chosen)).href : null; });
+// 词条目录首图：单条与批量共用同一份判定（preferred 还在目录里就用它，否则取排序后的第一张）。
+function firstImageOf(rel: any, preferred: any): string | null {
+  if (!rel) return null;
+  const folder = path.resolve(rootDir, rel);
+  if (!folder.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(folder)) return null;
+  const files = fs.readdirSync(folder).filter(f => IMAGE_EXTS.has(path.extname(f).toLowerCase())).sort();
+  const chosen = typeof preferred === 'string' && path.basename(preferred) === preferred && files.includes(preferred) ? preferred : files[0];
+  return chosen ? pathToFileURL(path.join(folder, chosen)).href : null;
+}
+ipcMain.handle('images:first', (_e, rel, preferred) => firstImageOf(rel, preferred));
+// 批量取首图：卡片网格一屏几十张时一次 IPC 解决，避免每个词条各走一次 readdir。
+ipcMain.handle('images:first-many', (_e, items = []) => (Array.isArray(items) ? items : []).map((item: any) => firstImageOf(item?.folder, item?.preferred)));
 ipcMain.handle('images:clear', (_e, rel) => { if (rel) { const folder = path.resolve(rootDir, rel); if (folder.startsWith(`${imageRoot()}${path.sep}`)) fs.rmSync(folder, { recursive: true, force: true }); } return true; });
 // 批量搬图：一次 IPC 处理多条，避免逐个 await 造成长时间等待。
 ipcMain.handle('images:move-many', (_e, moves = []) => {
@@ -900,20 +917,31 @@ function normalizeCharPresets(value: any[]) {
 }
 // 读历史时顺手规范化关系字段：老记录补成「各自一条线」，悬空父版 / 重号 / 环就地修好。
 // 只迁移一次：改动过就写回，并在旁边留一份 .before-<时间>.bak。
+// 缓存按 mtime+size 失效：history.json 十几 MB，主进程读一次解析一次（约 400ms），之后命中缓存。
+let genHistoryCache: { stamp: string; list: any[] } | null = null;
+function genHistoryStamp() { return fileStamp(genHistoryPath()); }
 function readGenHistory() {
+  const stamp = genHistoryStamp();
+  if (genHistoryCache && genHistoryCache.stamp === stamp) return genHistoryCache.list;
   const { list, migrated } = lineage.normalizeHistory(readJsonArray(genHistoryPath()));
   if (migrated) {
     try {
       if (fs.existsSync(genHistoryPath())) {
-        const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-        backupFile(genHistoryPath(), `before-${stamp}`);
+        const stampName = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+        backupFile(genHistoryPath(), `before-${stampName}`);
       }
     } catch { /* 备份失败不阻塞读取 */ }
     writeGenHistory(list);
+  } else {
+    genHistoryCache = { stamp, list };
   }
   return list;
 }
-function writeGenHistory(list: any) { fs.mkdirSync(genRoot(), { recursive: true }); writeJsonFile(genHistoryPath(), list); }
+function writeGenHistory(list: any) {
+  fs.mkdirSync(genRoot(), { recursive: true });
+  writeJsonFile(genHistoryPath(), list);
+  genHistoryCache = { stamp: genHistoryStamp(), list };
+}
 function genHistoryWithUrls(list: any[]) {
   return list.map(record => {
     const seeds = Array.isArray(record?.params?.seeds) ? record.params.seeds : [];
@@ -928,6 +956,41 @@ function genHistoryWithUrls(list: any[]) {
       }))
     };
   });
+}
+// 列表只回摘要：去掉 fields / charCaptions / negative 这些整段快照（占 history.json 约三分之二），
+// 保留卡片、筛选、版本线需要的字段；全文（回填参数 / 对照差异）按需走 gen:record。
+function genHistorySummary(record: any) {
+  const seeds = Array.isArray(record?.params?.seeds) ? record.params.seeds : [];
+  const files = Array.isArray(record?.files) ? record.files : [];
+  return {
+    summarized: true,
+    id: String(record.id ?? ''),
+    createdAt: record.createdAt ?? '',
+    model: record.model ?? '',
+    prompt: String(record.prompt ?? ''),
+    group: record.group ?? '',
+    params: record.params || null,
+    files,
+    images: files.map((rel: any, index: number) => ({
+      file: rel,
+      url: pathToFileURL(path.join(rootDir, rel)).href,
+      abs: path.resolve(rootDir, rel),
+      seed: seeds[index] ?? record?.params?.seed
+    })),
+    cost: record.cost ?? null,
+    archive: record.archive ?? null,
+    effort: record.effort,
+    reference: !!record.reference,
+    precise: !!record.precise,
+    vibe: !!record.vibe,
+    number: record.number,
+    workId: record.workId,
+    parentId: record.parentId ?? null,
+    branchId: record.branchId,
+    branchNumber: record.branchNumber,
+    operation: record.operation,
+    trashed: !!record.trashed
+  };
 }
 
 ipcMain.handle('gen:options', () => ({ models: nai.MODELS, samplers: nai.SAMPLERS, sizes: nai.SIZES }));
@@ -1042,7 +1105,15 @@ ipcMain.handle('gen:test', async () => {
   await refreshSubscription();
   return { ok: true, relay: relayOnly, subscription: genSettings.subscription };
 });
-ipcMain.handle('gen:history', () => genHistoryWithUrls(readGenHistory()));
+ipcMain.handle('gen:history', () => readGenHistory().map(genHistorySummary));
+ipcMain.handle('gen:history-stamp', () => genHistoryStamp());
+// 单条全文：回填参数、对照差异、历史页弹层才需要 fields / charCaptions / negative。
+ipcMain.handle('gen:record', (_e, id) => {
+  const key = String(id ?? '');
+  if (!key) return null;
+  const hit = readGenHistory().find((rec: any) => String(rec?.id) === key);
+  return hit ? genHistoryWithUrls([hit])[0] : null;
+});
 ipcMain.handle('gen:open-folder', () => { fs.mkdirSync(genImages(), { recursive: true }); shell.openPath(genImages()); });
 // 在资源管理器中打开单张生成图所在的目录并选中它；只认 generate/ 下的相对路径。
 ipcMain.handle('gen:show-in-folder', (_e, rel) => {
@@ -1191,7 +1262,7 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
     const kept = lineage.trimHistory(history);
     writeGenHistory(kept);
     const withUrls = genHistoryWithUrls([record])[0];
-    return { record: withUrls, records: [withUrls], total: kept.length, subscription: genSettings.subscription };
+    return { record: withUrls, records: [withUrls], summary: genHistorySummary(record), total: kept.length, subscription: genSettings.subscription };
   } finally {
     genBusy = false;
   }
@@ -1222,7 +1293,8 @@ ipcMain.handle('gen:export-zip', async (_e, ids: string[]) => {
   fs.writeFileSync(result.filePath, zipWriter.makeZip(entries));
   return true;
 });
-ipcMain.handle('gen:convert-index', async () => {
+// 扫描转换/反推命名的图片：gen:convert-index 只返回清单，gen:convert-commit 一次性写入索引记录。
+function findConvertCandidates() {
   const pattern = /^(converted|reverse|转换|反推)/i;
   const candidates: string[] = [];
   const scan = (dir: string, depth: number) => {
@@ -1238,6 +1310,28 @@ ipcMain.handle('gen:convert-index', async () => {
   };
   scan(rootDir, 0);
   return candidates;
+}
+ipcMain.handle('gen:convert-index', async () => findConvertCandidates());
+// 把转换图片补成历史记录：由主进程读改写，渲染层不再拿摘要整表回写。
+ipcMain.handle('gen:convert-commit', () => {
+  const files = findConvertCandidates();
+  if (!files.length) return { added: 0 };
+  const list = readGenHistory();
+  const existing = new Set<string>();
+  for (const rec of list) for (const rel of Array.isArray(rec?.files) ? rec.files : []) existing.add(String(rel));
+  const added: any[] = [];
+  for (const rel of files) {
+    if (existing.has(rel)) continue;
+    added.push({
+      id: `conv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: new Date().toLocaleString('zh-CN', { hour12: false }), model: '转换图片',
+      prompt: rel, files: [rel], group: ''
+    });
+  }
+  if (!added.length) return { added: 0 };
+  const next = lineage.trimHistory(lineage.normalizeHistory([...added, ...list]).list);
+  writeGenHistory(next);
+  return { added: added.length };
 });
 // 历史图片复制到系统剪贴板（位图，可直接粘贴到聊天/绘图软件）。
 ipcMain.handle('gen:copy-image', (_e, rel) => {
@@ -1285,12 +1379,87 @@ ipcMain.handle('image:base64', (_e, input) => {
   if (!allowed || !fs.existsSync(resolved)) return null;
   return fs.readFileSync(resolved).toString('base64');
 });
-// 历史整理（分组/移动记录）由渲染层整包回写：先规范化关系字段，再按作品整条保留。
+// 整表回写（老通道，仅保留给外部脚本/兼容；渲染层已改走下面的单条/批量 patch，避免把摘要写回覆盖全文）。
 ipcMain.handle('gen:save-history', (_e, list) => {
   if (!Array.isArray(list)) return false;
   const { list: normalized } = lineage.normalizeHistory(list);
   writeGenHistory(lineage.trimHistory(normalized));
   return true;
+});
+// 白名单 patch（trashed / group / archive）：只改命中的记录、只写一次盘，返回受影响记录的摘要供渲染层校准。
+function applyHistoryPatch(ids: any[], patch: any) {
+  const wanted = new Set((Array.isArray(ids) ? ids : [ids]).map((id: any) => String(id)));
+  const clean: any = {};
+  if (patch && typeof patch === 'object') {
+    if (typeof patch.trashed === 'boolean') clean.trashed = patch.trashed;
+    if (typeof patch.group === 'string') clean.group = patch.group.trim().slice(0, 60);
+    if (Object.prototype.hasOwnProperty.call(patch, 'archive')) clean.archive = patch.archive && typeof patch.archive === 'object' ? patch.archive : null;
+  }
+  if (!wanted.size || !Object.keys(clean).length) return [];
+  const list = readGenHistory().slice();
+  const changed: any[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const rec = list[i];
+    if (!rec || !wanted.has(String(rec.id))) continue;
+    const next = { ...rec, ...clean };
+    list[i] = next;
+    changed.push(next);
+  }
+  if (!changed.length) return [];
+  writeGenHistory(list);
+  return changed.map(genHistorySummary);
+}
+ipcMain.handle('gen:history-patch', (_e, payload = {}) => {
+  const records = applyHistoryPatch([payload?.id], payload?.patch);
+  return { ok: records.length > 0, record: records[0] || null };
+});
+ipcMain.handle('gen:history-patch-many', (_e, payload = {}) => {
+  const records = applyHistoryPatch(payload?.ids, payload?.patch);
+  return { ok: true, records };
+});
+// 删除记录里的指定图片：整条全部选中 → 整条移入回收站（文件保留）；只选部分 → 文件移进回收站目录，
+// 记录保留其余图片并与 params.seeds 同步摘掉同下标；一次写盘并返回受影响记录的摘要。
+ipcMain.handle('gen:history-remove-images', (_e, targets = []) => {
+  const picks = new Map<string, Set<string>>();
+  for (const target of Array.isArray(targets) ? targets : []) {
+    const id = String(target?.id ?? '');
+    const file = String(target?.file ?? '');
+    if (!id || !file) continue;
+    const set = picks.get(id) ?? new Set<string>();
+    set.add(file);
+    picks.set(id, set);
+  }
+  if (!picks.size) return { ok: false, records: [] };
+  const list = readGenHistory().slice();
+  const changed: any[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const rec = list[i];
+    const pick = picks.get(String(rec?.id ?? ''));
+    if (!pick) continue;
+    const files = Array.isArray(rec.files) ? rec.files : [];
+    const hit = files.filter((file: any) => pick.has(String(file)));
+    if (!hit.length) continue;
+    let next: any;
+    if (hit.length >= files.length) {
+      next = { ...rec, trashed: true };
+    } else {
+      const nextFiles = [...files];
+      const nextSeeds = Array.isArray(rec.params?.seeds) ? [...rec.params.seeds] : [];
+      for (let j = files.length - 1; j >= 0; j -= 1) {
+        if (!pick.has(String(files[j]))) continue;
+        nextFiles.splice(j, 1);
+        if (j < nextSeeds.length) nextSeeds.splice(j, 1);
+        trashPath(String(files[j]));
+      }
+      const { images: _oldImages, ...rest } = rec;
+      next = { ...rest, files: nextFiles, params: rec.params ? { ...rec.params, seeds: nextSeeds } : rec.params };
+    }
+    list[i] = next;
+    changed.push(next);
+  }
+  if (!changed.length) return { ok: false, records: [] };
+  writeGenHistory(list);
+  return { ok: true, records: changed.map(genHistorySummary) };
 });
 // 永久删除记录的图片文件：只动生成目录里的，避免历史 JSON 里混进外部路径时误删。
 function removeGenFiles(files: string[]) {

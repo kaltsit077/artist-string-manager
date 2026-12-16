@@ -1,5 +1,6 @@
 // 缩略图缓存：同一 目录+首选文件 只请求一次；目录内容变化时按前缀失效。
 // 与旧版 firstImageCached 行为一致，只是把 Map 提到模块级便于跨组件共享。
+// 2026-12-16：同一批挂载的卡片（一屏 48 张）合并成一次 images:first-many IPC，避免逐词条 readdir。
 
 import { useEffect, useState } from 'react';
 import { getApi } from './api';
@@ -18,17 +19,48 @@ export function clearThumb(...folders: Array<string | undefined>) {
   }
 }
 
+type ThumbJob = { key: string; folder: string; preferred: string; resolve: (url: string | null) => void };
+const queue: ThumbJob[] = [];
+let scheduled = false;
+
+function settle(job: ThumbJob, url: string | null) {
+  resolved.set(job.key, url);
+  job.resolve(url);
+}
+function fail(job: ThumbJob) {
+  cache.delete(job.key);
+  resolved.delete(job.key);
+  job.resolve(null);
+}
+
+function flushQueue() {
+  scheduled = false;
+  const jobs = queue.splice(0);
+  if (!jobs.length) return;
+  const api = getApi();
+  if (!api) { jobs.forEach(fail); return; }
+  if (typeof api.firstImages === 'function') {
+    api.firstImages(jobs.map(job => ({ folder: job.folder, preferred: job.preferred || undefined })))
+      .then(urls => jobs.forEach((job, index) => settle(job, Array.isArray(urls) ? (urls[index] ?? null) : null)))
+      .catch(() => jobs.forEach(fail));
+    return;
+  }
+  for (const job of jobs) {
+    api.firstImage(job.folder, job.preferred)
+      .then(url => settle(job, url ?? null))
+      .catch(() => fail(job));
+  }
+}
+
 export function firstImage(folder?: string, preferred = ''): Promise<string | null> {
   if (!folder) return Promise.resolve(null);
   const key = `${folder}\n${preferred}`;
   let request = cache.get(key);
   if (!request) {
-    const api = getApi();
-    request = api
-      ? api.firstImage(folder, preferred)
-        .then(url => { resolved.set(key, url); return url; })
-        .catch(() => { cache.delete(key); return null; })
-      : Promise.resolve(null);
+    request = new Promise<string | null>(resolve => {
+      queue.push({ key, folder, preferred, resolve });
+      if (!scheduled) { scheduled = true; queueMicrotask(flushQueue); }
+    });
     cache.set(key, request);
   }
   return request;

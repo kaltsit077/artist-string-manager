@@ -97,9 +97,12 @@ finally { Module._load = origLoad; }
   // + 8 个 AI 阶段 2 通道（ai:presets / preset-save / preset-delete / preset-clone / preset-restore / session-patch / ref-add / ref-remove）
   //   —— 其中 session-patch 顶替 session-model，所以净增 7：14 AI → 21 AI。
   // + 5 个 AI 阶段 3 通道（ai:proposal-apply / proposal-reject / action-issue / action-claim / action-result，P3 提案与授权票据）
+  // + 8 个性能通道（data:stamp / images:first-many / gen:history-stamp / gen:record / gen:history-patch /
+  //   gen:history-patch-many / gen:history-remove-images / gen:convert-commit，懒加载与乐观更新）
+  // 实测口径（隔离副本探测）：主进程 74 + AI 26 = 100；此前注释按 90 计漏了 2 个主进程通道，一并校正。
   // − 2 个小窗通道（quick:groups-save / window:quick-topmost）：小窗并入词库本体后，
   //   两个窗口共用 groups:save 与 window:topmost，不再有独立写盘与置顶通道。
-  check('注册 IPC 通道 = 90（55 基线 − 2 小窗 + 11 新增 + 21 AI + 5 P3）', () => assert.equal(handlers.size, 90));
+  check('注册 IPC 通道 = 100（主进程 74 + AI 26；含本轮 8 个性能通道）', () => assert.equal(handlers.size, 100));
   check('store:root 指向副本目录', () => {
     const root = handlers.get('store:root')();
     assert.equal(path.resolve(root), path.resolve(COPY_DIR));
@@ -153,8 +156,13 @@ finally { Module._load = origLoad; }
   });
   check('gen:save-history 保留版本关系（workId / parentId / number）', () => {
     handlers.get('gen:save-history')({}, [
-      { id: 'lin-1', createdAt: '2026/12/4 00:00:01', files: [], workId: 'lin-1', parentId: null, number: 1, branchId: 'lin-1', branchNumber: 0, operation: { kind: 'generate' } },
-      { id: 'lin-2', createdAt: '2026/12/4 00:00:02', files: [], workId: 'lin-1', parentId: 'lin-1', number: 2, branchId: 'lin-1', branchNumber: 0, operation: { kind: 'img2img' } }
+      { id: 'lin-1', createdAt: '2026/12/4 00:00:01', prompt: '1girl, solo', negative: 'lowres',
+        fields: [{ name: '画面', text: '1girl' }], charCaptions: [{ name: '角色A', prompt: 'x' }],
+        params: { seed: 3, seeds: [3] }, files: ['generate/images/lin-1-a.png'],
+        workId: 'lin-1', parentId: null, number: 1, branchId: 'lin-1', branchNumber: 0, operation: { kind: 'generate' } },
+      { id: 'lin-2', createdAt: '2026/12/4 00:00:02', prompt: '1girl, solo, smile', negative: 'bad hands',
+        params: { seed: 5, seeds: [5, 6] }, files: ['generate/images/lin-2-a.png', 'generate/images/lin-2-b.png'],
+        workId: 'lin-1', parentId: 'lin-1', number: 2, branchId: 'lin-1', branchNumber: 0, operation: { kind: 'img2img' } }
     ]);
     const got = handlers.get('gen:history')({});
     assert.equal(got.length, 2);
@@ -162,6 +170,24 @@ finally { Module._load = origLoad; }
     assert.equal(got[1].parentId, 'lin-1');
     assert.equal(got[1].branchId, 'lin-1');
     assert.equal(got[1].number, 2);
+    // 列表是摘要：整段快照（fields / charCaptions / negative）不下发，prompt 与图片地址保留。
+    assert.equal(got[0].summarized, true);
+    assert.equal(got[0].fields, undefined);
+    assert.equal(got[0].negative, undefined);
+    assert.equal(got[0].charCaptions, undefined);
+    assert.equal(got[0].prompt, '1girl, solo');
+    assert.equal(got[0].images[0].file, 'generate/images/lin-1-a.png');
+    // 全文按需走 gen:record。
+    const full = handlers.get('gen:record')({}, 'lin-1');
+    assert.equal(full.fields[0].text, '1girl');
+    assert.equal(full.negative, 'lowres');
+    assert.equal(full.charCaptions[0].name, '角色A');
+    assert.equal(full.summarized, undefined);
+  });
+  check('gen:history-stamp / images:first-many / data:stamp 基础返回', () => {
+    assert.equal(typeof handlers.get('gen:history-stamp')({}), 'string');
+    assert.equal(typeof handlers.get('data:stamp')({}), 'string');
+    assert.deepEqual(handlers.get('images:first-many')({}, []), []);
   });
   check('gen:delete 删根后子版提升为新作品的第 1 版', () => {
     handlers.get('gen:delete')({}, 'lin-1');
@@ -170,6 +196,25 @@ finally { Module._load = origLoad; }
     assert.equal(got[0].parentId, null);
     assert.equal(got[0].workId, 'lin-2');
     assert.equal(got[0].number, 1);
+  });
+  check('gen:history-patch / patch-many 单条写回并返回摘要', () => {
+    const patched = handlers.get('gen:history-patch')({}, { id: 'lin-2', patch: { group: '测试组', trashed: true } });
+    assert.equal(patched.ok, true);
+    assert.equal(patched.record.group, '测试组');
+    assert.equal(patched.record.trashed, true);
+    assert.equal(patched.record.summarized, true);
+    const many = handlers.get('gen:history-patch-many')({}, { ids: ['lin-2'], patch: { trashed: false, group: '' } });
+    assert.equal(many.ok, true);
+    assert.equal(many.records[0].trashed, false);
+    assert.equal(many.records[0].group, '');
+  });
+  check('gen:history-remove-images 部分删除摘文件与同下标种子', () => {
+    const removed = handlers.get('gen:history-remove-images')({}, [{ id: 'lin-2', file: 'generate/images/lin-2-a.png' }]);
+    assert.equal(removed.ok, true);
+    assert.deepEqual(removed.records[0].files, ['generate/images/lin-2-b.png']);
+    assert.deepEqual(removed.records[0].params.seeds, [6]);
+    const full = handlers.get('gen:record')({}, 'lin-2');
+    assert.deepEqual(full.files, ['generate/images/lin-2-b.png']);
   });
 
   check('真实 data 三个核心 JSON 哈希不变', () => {

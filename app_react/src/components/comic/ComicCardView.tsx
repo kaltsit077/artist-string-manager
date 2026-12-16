@@ -366,7 +366,7 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
             点击图片用于{historyTargetLabel}
             {historyTarget.kind !== 'main' && <button type="button" className="quiet small" onClick={() => setHistoryTarget({ kind: 'main' })}>改为用于主图</button>}
           </p>
-          <HistoryList items={historyImages} draggable
+          <HistoryList items={historyImages} draggable active={active}
             title={item => `${item.label}（点击用于${historyTargetLabel}，也可拖到头像上）`}
             onPick={file => void chooseHistoryImage(file)}
             onMenu={(event, file) => thumbMenu.open(event, file)}/>

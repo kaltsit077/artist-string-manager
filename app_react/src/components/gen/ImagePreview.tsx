@@ -3,6 +3,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, Columns2, Lock, Star, Trash2, X
 import { Overlay } from '../ui/Overlay';
 import { ContextMenu, type MenuItem } from '../ui/Modal';
 import { backfillDiff, type TokenDiff } from '../../lib/diff';
+import { loadGenRecord } from '../../lib/gen-history-store';
 
 type PreviewImage = { url: string; file: string; id: string; label: string; record: any; index: number };
 /** 点图投递：历史页/版本线点某张图时按 id + index 定位到 images；at 去重。 */
@@ -45,6 +46,8 @@ export function ImagePreview(props: {
     pick = null, lockedCount = 0, lockedNames = [], onClosePreview, genStage = null,
     focus = null, onLoadParams, onLoadSeed, onLoadPrompt, onAddTag } = props;
   const [ctx, setCtx] = useState<{ x: number; y: number; rec: any; index: number } | null>(null);
+  // 对照差异（负向词 / 分段快照）需要全文：摘要记录按需拉取，拉到后按 id 合并。
+  const [fullRecords, setFullRecords] = useState<Record<string, any>>({});
   const [removedOpen, setRemovedOpen] = useState(false);
   // 对照（PK）模式：左右各存一张图的稳定标识（id#index），而非数字下标——
   // 生成新图插到历史头部时，按下标记录会让两栏的图悄悄跳走；按标识重新定位则维持当前图不变。
@@ -85,8 +88,24 @@ export function ImagePreview(props: {
   const linked = pkMode && rightPos >= 0 ? (images[rightPos] || null) : null;
   const fav = Boolean(shown && favorites.includes(shown.id));
   const linkedFav = Boolean(linked && favorites.includes(linked.id));
-  const diff = useMemo(() => shown && linked ? backfillDiff(shown.record, linked.record) : null,
-    [shown?.record, linked?.record]);
+  const currentRecord = shown?.record ? (fullRecords[String(shown.record.id)] || shown.record) : null;
+  const linkedRecord = linked?.record ? (fullRecords[String(linked.record.id)] || linked.record) : null;
+  const diff = useMemo(() => currentRecord && linkedRecord ? backfillDiff(currentRecord, linkedRecord) : null,
+    [currentRecord, linkedRecord]);
+
+  // 进对照模式（或换图）时把涉及的摘要记录换成全文；store 里已缓存的直接命中。
+  useEffect(() => {
+    if (!pkMode) return;
+    let alive = true;
+    for (const rec of [currentRecord, linkedRecord]) {
+      if (!rec || !rec.summarized || !rec.id || fullRecords[String(rec.id)]) continue;
+      const id = String(rec.id);
+      void loadGenRecord(id).then(full => {
+        if (alive && full) setFullRecords(prev => (prev[id] ? prev : { ...prev, [id]: full }));
+      });
+    }
+    return () => { alive = false; };
+  }, [pkMode, currentRecord, linkedRecord, fullRecords]);
 
   // 标识失效（图被删）才清空对应栏；新图插到历史头部时两栏 key 仍有效，pos 自动 +1，图不跳走。
   // 换批生成不再强制回首图——那会在用户正对照时把右图抹掉。

@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Check, Star } from 'lucide-react';
+import { useIncremental } from '../../lib/incremental';
 import { ContextMenu, Modal, type MenuItem } from '../ui/Modal';
 import { confirmAction } from '../ui/Confirm';
+import { GenThumb } from '../ui/GenThumb';
 import { VersionLine } from './VersionLine';
 import { BranchMap } from './BranchMap';
 import { VersionCompare } from './VersionCompare';
@@ -12,11 +14,13 @@ const dayOf = (record: any) => String(record?.createdAt || '').slice(0, 10) || '
 
 type CardItem = { rec: any; img: any; index: number };
 
-// 历史与素材：日期/分组筛选 + 新增分组 + 两列卡片网格。
+// 历史与素材：日期/分组筛选 + 两列卡片网格。
 // 一张图一张卡；分组、收藏、删除按「记录」联动。悬浮出分组下拉，右键出操作菜单。
+// 列表只渲染前 60 张，滚到底部哨兵再追加；缩略图走主进程 420px 缓存（GenThumb），不再直接解码原图。
 export function GenResult(props: {
   result: any;
   history: any[];
+  loading?: boolean;
   genGroups: string[];
   favorites: string[];
   onDelete: (id: string) => void;
@@ -51,7 +55,7 @@ export function GenResult(props: {
   /** 当前接续点，卡片上打标记 */
   lineageParentId?: string;
 }) {
-  const { result, history, genGroups, favorites, onDelete, onTrash, trash, onRestore, onRestoreMany, onDeleteMany, onOpenFolder, onShowInFolder, onMove,
+  const { result, history, loading, genGroups, favorites, onDelete, onTrash, trash, onRestore, onRestoreMany, onDeleteMany, onOpenFolder, onShowInFolder, onMove,
     onCreateGroup, onRenameGroup, onDeleteGroup, onUseAsReference, onToggleFavorite, onExportZip,
     onConvertIndex, onShowRecord, onCopyImage, onDeleteImage, onLoadParams, onLoadSeed, onLoadPrompt, onArchive, lineageParentId } = props;
   const images = Array.isArray(result?.images) ? result.images : [];
@@ -97,6 +101,12 @@ export function GenResult(props: {
       : [{ rec, img: null, index: 0 }])),
     [filtered]
   );
+  // 网格与回收站列表都按需增量渲染：历史 1300+ 条时 DOM 与缩略图请求只覆盖当前滚动到的部分。
+  const cardsPaged = useIncremental(cards.length, {
+    step: 60,
+    resetKey: `${dateFilter}|${filter}|${modelFilter}|${query}|${onlyFav ? 1 : 0}|${view}`
+  });
+  const trashPaged = useIncremental(trash.length, { step: 40, resetKey: `trash|${trashOpen ? 1 : 0}` });
   const filteredIds = useMemo(() => [...new Set(filtered.map(rec => String(rec.id)))], [filtered]);
   const groupIsReal = Boolean(filter) && filter !== UNGROUPED;
   const comparePair = useMemo(() => {
@@ -188,7 +198,7 @@ export function GenResult(props: {
   return (
     <section className="result">
       <header className="result-head">
-        <h2>历史与素材（{filtered.length} 条）</h2>
+        <h2>历史与素材（{filtered.length} 条{loading ? ' · 读取中…' : ''}）</h2>
         <div className="inline-actions">
           <button type="button" className={`mini${view === 'cards' ? ' is-active' : ''}`} onClick={() => setView('cards')}>图片</button>
           <button type="button" className={`mini${view === 'versions' ? ' is-active' : ''}`} onClick={() => setView('versions')}>版本线</button>
@@ -270,61 +280,70 @@ export function GenResult(props: {
       {view === 'versions' ? (
         <VersionLine history={history} currentId={lineageParentId}
           onSelect={rec => onShowRecord(rec, 0)} onLoadParams={onLoadParams} />
-      ) : <div className="history-grid">
-        {cards.map(({ rec, img, index }) => {
-          const id = String(rec.id);
-          const fav = favorites.includes(id);
-          const group = groupOf(rec);
-          const multi = (rec.images?.length || 0) > 1;
-          return (
-            <article
-              key={`${id}-${index}`}
-              className={`history-card${lineageParentId === id ? ' is-parent' : ''}`}
-              title={rec.prompt || ''}
-              onContextMenu={event => {
-                event.preventDefault();
-                setMenu({ x: event.clientX, y: event.clientY, rec, index });
-              }}
-            >
-              <button type="button" className="history-card-img" onClick={() => onShowRecord(rec, index)} title="放大预览">
-                {img?.url
-                  ? <img src={img.url} alt={id} loading="lazy" />
-                  : <span className="no-thumb">无图</span>}
-                {multi && <span className="history-card-multi">{index + 1}/{(rec.images?.length || 0)}</span>}
-                {rec.archive && <span className="history-card-archived" title="已归档到词库">已归档</span>}
-                {rec.cost?.anlas != null && <span className="history-card-cost"
-                  title={`本次实测扣费 ${rec.cost.anlas} Anlas（余额前后差）${rec.cost.before != null && rec.cost.after != null ? `：${rec.cost.before} → ${rec.cost.after}` : ''}`}
-                >−{rec.cost.anlas}</span>}
-              </button>
-              {/* 星标直接收藏：点图进预览、点星收藏，两件事都在卡片上完成。 */}
-              <button type="button" className={`history-card-fav${fav ? ' is-on' : ''}`}
-                aria-label={fav ? '取消收藏' : '收藏图片'}
-                aria-pressed={fav}
-                title={fav ? '取消收藏' : '收藏图片'}
-                onClick={event => { event.stopPropagation(); onToggleFavorite(id); }}>
-                <Star size={13} fill={fav ? 'currentColor' : 'none'} strokeWidth={1.9}/>
-              </button>
-              <div className="history-card-foot">
-                <span className="history-card-model" title={rec.model || ''}>
-                  {rec.number ? `第 ${rec.number} 版 · ` : ''}{rec.model || '—'}
-                </span>
-                <select
-                  className="history-card-group"
-                  value={group === UNGROUPED ? '' : group}
-                  onClick={event => event.stopPropagation()}
-                  onChange={event => onMove(rec.id, event.target.value)}
-                  title="移动到分组"
-                  aria-label="移动到分组"
-                >
-                  <option value="">{UNGROUPED}</option>
-                  {genGroups.map(name => <option key={name} value={name}>{name}</option>)}
-                </select>
-              </div>
-            </article>
-          );
-        })}
-        {!cards.length && <p className="empty">暂无历史记录</p>}
-      </div>}
+      ) : <>
+        <div className="history-grid">
+          {cards.slice(0, cardsPaged.count).map(({ rec, img, index }) => {
+            const id = String(rec.id);
+            const fav = favorites.includes(id);
+            const group = groupOf(rec);
+            const multi = (rec.images?.length || 0) > 1;
+            return (
+              <article
+                key={`${id}-${index}`}
+                className={`history-card${lineageParentId === id ? ' is-parent' : ''}`}
+                title={rec.prompt || ''}
+                onContextMenu={event => {
+                  event.preventDefault();
+                  setMenu({ x: event.clientX, y: event.clientY, rec, index });
+                }}
+              >
+                <button type="button" className="history-card-img" onClick={() => onShowRecord(rec, index)} title="放大预览">
+                  {img?.file
+                    ? <GenThumb rel={img.file} alt={id} waitClassName="no-thumb" />
+                    : <span className="no-thumb">无图</span>}
+                  {multi && <span className="history-card-multi">{index + 1}/{(rec.images?.length || 0)}</span>}
+                  {rec.archive && <span className="history-card-archived" title="已归档到词库">已归档</span>}
+                  {rec.cost?.anlas != null && <span className="history-card-cost"
+                    title={`本次实测扣费 ${rec.cost.anlas} Anlas（余额前后差）${rec.cost.before != null && rec.cost.after != null ? `：${rec.cost.before} → ${rec.cost.after}` : ''}`}
+                  >−{rec.cost.anlas}</span>}
+                </button>
+                {/* 星标直接收藏：点图进预览、点星收藏，两件事都在卡片上完成。 */}
+                <button type="button" className={`history-card-fav${fav ? ' is-on' : ''}`}
+                  aria-label={fav ? '取消收藏' : '收藏图片'}
+                  aria-pressed={fav}
+                  title={fav ? '取消收藏' : '收藏图片'}
+                  onClick={event => { event.stopPropagation(); onToggleFavorite(id); }}>
+                  <Star size={13} fill={fav ? 'currentColor' : 'none'} strokeWidth={1.9}/>
+                </button>
+                <div className="history-card-foot">
+                  <span className="history-card-model" title={rec.model || ''}>
+                    {rec.number ? `第 ${rec.number} 版 · ` : ''}{rec.model || '—'}
+                  </span>
+                  <select
+                    className="history-card-group"
+                    value={group === UNGROUPED ? '' : group}
+                    onClick={event => event.stopPropagation()}
+                    onChange={event => onMove(rec.id, event.target.value)}
+                    title="移动到分组"
+                    aria-label="移动到分组"
+                  >
+                    <option value="">{UNGROUPED}</option>
+                    {genGroups.map(name => <option key={name} value={name}>{name}</option>)}
+                  </select>
+                </div>
+              </article>
+            );
+          })}
+          {!cards.length && <p className="empty">{loading ? '正在读取历史…' : '暂无历史记录'}</p>}
+        </div>
+        {cardsPaged.hasMore && (
+          <div className="gen-list-more" ref={cardsPaged.sentinelRef}>
+            <button type="button" className="mini" onClick={cardsPaged.loadMore}>
+              加载更多（还有 {cards.length - cardsPaged.count} 张）
+            </button>
+          </div>
+        )}
+      </>}
 
       <Modal open={trashOpen} title="回收站" subtitle="移入回收站的记录仍保留图片，恢复后可继续生成" size="md"
         onClose={closeTrash} footer={<button type="button" className="primary" onClick={closeTrash}>完成</button>}>
@@ -347,15 +366,15 @@ export function GenResult(props: {
               </div>
             </div>
             <div className="trash-list">
-              {trash.map(rec => {
+              {trash.slice(0, trashPaged.count).map(rec => {
                 const id = String(rec.id);
                 const picked = trashPicked.has(id);
                 return (
                   <div key={id} className={`trash-row${trashPicking ? ' is-picking' : ''}${picked ? ' is-picked' : ''}`}
                     onClick={trashPicking ? () => toggleTrashPick(id) : undefined}>
                     {trashPicking && <span className="trash-check" aria-hidden="true">{picked && <Check size={13} />}</span>}
-                    <span className="trash-thumb">{rec.images?.[0]?.url
-                      ? <img src={rec.images[0].url} alt="" /> : <span>—</span>}</span>
+                    <span className="trash-thumb">{rec.images?.[0]?.file
+                      ? <GenThumb rel={rec.images[0].file} alt="" waitClassName="no-thumb" /> : <span>—</span>}</span>
                     <span className="trash-main"><strong>第 {Number(rec.number || 0)} 版</strong>
                       <small>{String(rec.createdAt || '')} · {String(rec.model || '')}</small></span>
                     {/* 多选时单行按钮退场：这一行的点击已经在做「勾选」，两个动作不挤在同一行。 */}
@@ -366,6 +385,13 @@ export function GenResult(props: {
                   </div>
                 );
               })}
+              {trashPaged.hasMore && (
+                <div className="gen-list-more" ref={trashPaged.sentinelRef}>
+                  <button type="button" className="mini" onClick={trashPaged.loadMore}>
+                    加载更多（还有 {trash.length - trashPaged.count} 条）
+                  </button>
+                </div>
+              )}
             </div>
           </>
         ) : <p className="empty">回收站是空的。</p>}

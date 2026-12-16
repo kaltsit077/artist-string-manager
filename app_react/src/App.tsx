@@ -82,7 +82,8 @@ function Shell() {
   useEffect(() => {
     // 词库小窗写盘会走 library:changed（store 内订阅），这里只是回到窗口时的兜底同步：
     // 手改过 data/artist_group_tags.json、或推送丢失时，焦点回来还能对上磁盘。
-    const onFocus = () => { void lib.reload(); };
+    // 先比 data:stamp（mtime+size），没变就不重读 0.34MB snapshot、也不重渲染整组卡片。
+    const onFocus = () => { void lib.reloadIfChanged(); };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, [lib]);
@@ -213,10 +214,13 @@ function Shell() {
             <DictView intent={dictIntent} onIntentDone={() => setDictIntent(null)} />
           </div>
         )}
-        {/* 图片创作与其它页签同一套规则：常驻，只切显隐。active 让子工具在切回来时重新量尺寸、刷新历史。 */}
-        <div className="tab-host" hidden={tab !== 'comic'}>
-          <ComicCardView active={tab === 'comic'} />
-        </div>
+        {/* 图片创作同样是首次访问才挂载：不打开就不挂三个常驻工具、不订阅/校验历史，启动成本为零。
+            active 让子工具在切回来时重新量尺寸、校验一次历史版本戳。 */}
+        {visited.current.has('comic') && (
+          <div className="tab-host" hidden={tab !== 'comic'}>
+            <ComicCardView active={tab === 'comic'} />
+          </div>
+        )}
         {/* AI 页同样是首次访问才挂载：不打开就不读 data/ai、不订阅事件，启动成本为零。
             之后常驻，流式回答与滚动位置在切页签时不丢。 */}
         {visited.current.has('ai') && (

@@ -154,7 +154,7 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
             点击图片用作{historyTarget === 'main' ? '卡片配图' : '发布者头像'}
             {historyTarget === 'publisher' && <button type="button" className="quiet small" onClick={() => setHistoryTarget('main')}>改为用于配图</button>}
           </p>
-          <HistoryList items={historyImages}
+          <HistoryList items={historyImages} active={active}
             onPick={file => void chooseHistoryImage(file)}
             onMenu={(event, file) => thumbMenu.open(event, file)}/>
         </div>

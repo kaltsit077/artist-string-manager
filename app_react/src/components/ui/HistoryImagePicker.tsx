@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
-import { getApi } from '../../lib/api';
+import { refreshHistoryIfStale, useGenHistory } from '../../lib/gen-history-store';
+import { useIncremental } from '../../lib/incremental';
+import { GenThumb } from './GenThumb';
 import { Overlay } from './Overlay';
 
 /** 从历史生成里挑一张图：词库预览图与生图参考图共用，只负责选，不负责导入。 */
@@ -21,39 +23,16 @@ export function HistoryImagePicker(props: {
   title?: string;
 }) {
   const { open, onClose, onPick, title } = props;
-  const api = getApi();
-  const [images, setImages] = useState<HistoryImage[]>([]);
+  const history = useGenHistory();
   const [query, setQuery] = useState('');
-  const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  // 每次打开都重新读历史：生成页刚出的图也要能立刻选到。
+  // 打开时只做一次版本戳校验：历史没变就不重读（共享 store 里已有摘要）；生成页刚出的图会通过 store 直接插入。
   useEffect(() => {
-    if (!open || !api) return;
-    let alive = true;
-    setLoading(true);
-    setError('');
-    api.genHistory().then(list => {
-      if (!alive) return;
-      const seen = new Set<string>();
-      const all: HistoryImage[] = [];
-      for (const rec of list || []) {
-        for (const img of rec.images || []) {
-          if (!img?.url || seen.has(img.url)) continue;
-          seen.add(img.url);
-          all.push({
-            file: img.file || '', url: img.url, abs: img.abs || '',
-            seed: img.seed, createdAt: rec.createdAt || '',
-            model: rec.model || '', prompt: rec.prompt || ''
-          });
-        }
-      }
-      setImages(all);
-    }).catch(() => { if (alive) setImages([]); })
-      .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
-  }, [open, api]);
+    if (!open) return;
+    void refreshHistoryIfStale();
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -62,11 +41,32 @@ export function HistoryImagePicker(props: {
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
+  const images = useMemo<HistoryImage[]>(() => {
+    if (!open) return [];
+    const seen = new Set<string>();
+    const all: HistoryImage[] = [];
+    for (const rec of history.records || []) {
+      for (const img of rec.images || []) {
+        if (!img?.url || seen.has(img.url)) continue;
+        seen.add(img.url);
+        all.push({
+          file: img.file || '', url: img.url, abs: img.abs || '',
+          seed: img.seed, createdAt: rec.createdAt || '',
+          model: rec.model || '', prompt: rec.prompt || ''
+        });
+      }
+    }
+    return all;
+  }, [open, history.records]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return images;
     return images.filter(img => `${img.prompt} ${img.model} ${img.createdAt}`.toLowerCase().includes(q));
   }, [images, query]);
+  // 选择器一次只铺一屏缩略图，滚到底再加载；1375 张时不再一开弹层就挂满 DOM 与图片请求。
+  const paged = useIncremental(filtered.length, { step: 48, resetKey: open ? `open|${query}` : 'closed' });
+  const loading = open && !history.loaded && !history.error;
 
   if (!open) return null;
 
@@ -101,14 +101,19 @@ export function HistoryImagePicker(props: {
           {!loading && !filtered.length && <span className="strip-empty">
             {images.length ? '没有匹配的历史生成。' : '还没有历史生成图片，先去生图页出一张。'}
           </span>}
-          {filtered.map(img => (
+          {filtered.slice(0, paged.count).map(img => (
             <button key={img.url} type="button" className="strip-item history-picker-item"
               title={`${img.createdAt} · ${img.model}\n${img.prompt}`} disabled={busy}
               onClick={() => void pick(img)}>
-              <img src={img.url} alt="" loading="lazy" draggable={false} />
+              <GenThumb rel={img.file} alt="" waitClassName="history-picker-wait" />
               <span className="history-picker-meta">{img.createdAt || '历史生成'} · {img.model || '模型未知'}</span>
             </button>
           ))}
+          {paged.hasMore && (
+            <div className="gen-list-more" ref={paged.sentinelRef}>
+              <button type="button" className="mini" onClick={paged.loadMore}>加载更多（还有 {filtered.length - paged.count} 张）</button>
+            </div>
+          )}
         </div>
         {error && <footer className="history-picker-error">{error}</footer>}
       </div>

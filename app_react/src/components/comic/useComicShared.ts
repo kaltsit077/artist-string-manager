@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react';
 import { getApi } from '../../lib/api';
-import { onHistoryChanged } from '../../lib/history-bus';
+import { refreshHistoryIfStale, useGenHistory } from '../../lib/gen-history-store';
 import { collectHistoryImages } from './history';
 import type { ComicPerson } from './PersonField';
 
@@ -101,21 +101,17 @@ export function useComicPeople() {
   return { characters, upsertPerson, renamePerson, removePerson };
 }
 
-/** 生成历史：切回工具页、生图页写盘广播、窗口重新获得焦点，三处都刷新。 */
+/**
+ * 生成历史：三个工具共享同一份摘要快照（lib/gen-history-store），不再各自持有一份全量副本。
+ * 只有当前可见（active）的工具在切回来时校验版本戳；隐藏的工具不订阅、不重读，也不渲染历史列表。
+ */
 export function useComicHistory(active: boolean) {
-  const [history, setHistory] = useState<any[]>([]);
-  const refresh = useCallback(() => {
-    void getApi()?.genHistory().then(items => setHistory(Array.isArray(items) ? items : [])).catch(() => {});
-  }, []);
-  useEffect(() => { if (active) refresh(); }, [active, refresh]);
-  useEffect(() => {
-    const off = onHistoryChanged(refresh);
-    const onFocus = () => refresh();
-    window.addEventListener('focus', onFocus);
-    return () => { off(); window.removeEventListener('focus', onFocus); };
-  }, [refresh]);
-  const images = useMemo(() => collectHistoryImages(history), [history]);
-  return { history, images, refresh };
+  const state = useGenHistory();
+  const refresh = useCallback(() => refreshHistoryIfStale(0), []);
+  useEffect(() => { if (active) void refreshHistoryIfStale(); }, [active]);
+  // 隐藏的工具不展开图片列表（1375 条时三份展开是白算）；切回可见时再算。
+  const images = useMemo(() => (active ? collectHistoryImages(state.records) : []), [active, state.records]);
+  return { history: state.records, images, refresh };
 }
 
 /** 历史缩略图右键：两工具的菜单项与行为完全一致（打开所在文件夹）。 */

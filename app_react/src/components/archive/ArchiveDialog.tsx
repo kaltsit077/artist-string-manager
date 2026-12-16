@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, ImageOff, Link2 } from 'lucide-react';
 import { attachArchive } from '../../lib/archive';
+import { loadGenRecord } from '../../lib/gen-history-store';
 import { categoryOptions, findReusableCard, looksLikeArtistString, normKey } from '../../lib/domain';
 import { normalizeSegments, segmentGroupOf, type PromptSegment } from '../../lib/format';
 import { useLibrary } from '../../store/library';
@@ -67,11 +68,23 @@ export function ArchiveDialog(props: {
   const [image, setImage] = useState<ArchiveImage | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-
-  // 每次打开按当前记录重置，不沿用上一次的选择。
+  // 摘要记录不带 fields / negative（分段快照与负面词）：打开弹层时按需拉取全文。
+  const [fullRecord, setFullRecord] = useState<any>(null);
   useEffect(() => {
-    if (!open || !record) return;
-    setRoles(initialRoles(record));
+    if (!open || !record || !record.summarized || !record.id) { setFullRecord(null); return; }
+    let alive = true;
+    setFullRecord(null);
+    void loadGenRecord(record.id).then(full => { if (alive) setFullRecord(full || null); });
+    return () => { alive = false; };
+  }, [open, record?.id, record?.summarized]);
+  const effectiveRecord = record?.summarized
+    ? (fullRecord && String(fullRecord.id) === String(record.id) ? fullRecord : null)
+    : record;
+
+  // 每次打开按当前记录重置，不沿用上一次的选择（摘要要等全文到位再初始化分段角色）。
+  useEffect(() => {
+    if (!open || !effectiveRecord) return;
+    setRoles(initialRoles(effectiveRecord));
     setQualityName('');
     setArtistName('');
     setQualityGroup(groups['画面质量'] ? '画面质量' : (categoryOptions(groups)[0]?.key || ''));
@@ -81,11 +94,11 @@ export function ArchiveDialog(props: {
     setImage(sourceImage);
     setBusy(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, record?.id, sourceImage?.file]);
+  }, [open, record?.id, effectiveRecord, sourceImage?.file]);
 
   const qualityText = useMemo(() => joinSegments(roles, 'quality'), [roles]);
   const artistText = useMemo(() => joinSegments(roles, 'artist'), [roles]);
-  const recordNegative = String(record?.negative || '').trim();
+  const recordNegative = String(effectiveRecord?.negative || '').trim();
 
   const setRole = (id: string, role: Role | '') => {
     setRoles(prev => prev.map(item => (item.id === id ? { ...item, role } : item)));

@@ -6,6 +6,7 @@ import {
   sortEntries, tagIndexOf, UNSECTIONED_KEY, type GroupRow
 } from '../../lib/domain';
 import { clearThumb } from '../../lib/thumbs';
+import { useIncremental } from '../../lib/incremental';
 import { useLibrary, entryKey } from '../../store/library';
 import type { Entry, Tag, VariantRef } from '../../types';
 import { ContextMenu, FormDialog, Modal, type MenuItem } from '../ui/Modal';
@@ -136,6 +137,21 @@ export function LibraryView({ onOpenImport, onSearchDict, onApplyToGen, compact 
   }, [groups, viewCurrent, current, search, sortMode, favOnly, lib.history]);
 
   const total = sectionsData.reduce((n, section) => n + section.items.length, 0);
+  // 词库网格增量渲染：大组（人物与角色 106 条等）先铺 48 张，滚到底部哨兵再追加；
+  // 搜索模式跨组时按同一预算跨 sections 分片，分组标题仍显示该组完整条数。
+  const listPaged = useIncremental(total, {
+    step: 48,
+    resetKey: `${viewCurrent || ''}|${search}|${favOnly ? 1 : 0}|${sortMode}`
+  });
+  const visibleSections = useMemo(() => {
+    let budget = listPaged.count;
+    return sectionsData.map(section => {
+      const items = budget > 0 ? section.items.slice(0, budget) : [];
+      budget -= items.length;
+      return { ...section, items };
+    }).filter(section => section.items.length > 0);
+  }, [sectionsData, listPaged.count]);
+  const sectionTotals = useMemo(() => new Map(sectionsData.map(section => [section.group, section.items.length])), [sectionsData]);
   const selectedEntries = useMemo(
     () => sectionsData.flatMap(section => section.items).filter(entry => selected.has(entryKey(entry))),
     [sectionsData, selected]
@@ -708,7 +724,7 @@ export function LibraryView({ onOpenImport, onSearchDict, onApplyToGen, compact 
               {search ? '没有匹配的词条' : favOnly ? '还没有收藏。点卡片右上角 ☆ 收藏。' : '该分类还没有词条。点「导入提示词」粘贴一整段 NAI5 提示词试试。'}
             </p>
           )}
-          {sectionsData.map(section => (
+          {visibleSections.map(section => (
             <section key={section.group} className="group-section">
               {search && (
                 <button
@@ -717,13 +733,20 @@ export function LibraryView({ onOpenImport, onSearchDict, onApplyToGen, compact 
                   onClick={() => { setQuery(''); if (section.group !== HISTORY_GROUP) lib.setCurrent(section.group); }}
                   disabled={section.group === HISTORY_GROUP}
                 >
-                  {section.group === HISTORY_GROUP ? '组合记录' : groupFullPath(groups, sections, section.group)}（{section.items.length}）
+                  {section.group === HISTORY_GROUP ? '组合记录' : groupFullPath(groups, sections, section.group)}（{sectionTotals.get(section.group) ?? section.items.length}）
                   {section.group !== HISTORY_GROUP && ' ↗'}
                 </button>
               )}
               {renderGrid(section.items, section.group)}
             </section>
           ))}
+          {listPaged.hasMore && (
+            <div className="gen-list-more" ref={listPaged.sentinelRef}>
+              <button type="button" className="mini" onClick={listPaged.loadMore}>
+                加载更多（还有 {total - listPaged.count} 条）
+              </button>
+            </div>
+          )}
         </div>
 
         {selecting && (

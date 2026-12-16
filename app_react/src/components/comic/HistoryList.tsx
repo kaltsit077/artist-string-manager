@@ -1,4 +1,6 @@
 import type { MouseEvent } from 'react';
+import { useIncremental } from '../../lib/incremental';
+import { GenThumb } from '../ui/GenThumb';
 import { COMIC_HISTORY_MIME } from './useComicShared';
 import type { ComicHistoryImage } from './history';
 
@@ -6,17 +8,25 @@ import type { ComicHistoryImage } from './history';
  * 生成历史缩略图长列：三个工具左栏共用这一份。
  * 单列竖向排列、整列由左栏自己滚动（不折成网格、也不分页截断），
  * 每项是「缩略图 + 名称」，名称不再压在图面上；漫画卡额外允许拖到头像上选图。
+ *
+ * 性能约束（2026-12-16）：
+ * - 只在可见工具里渲染（active=false 时列表留空，三个常驻工具不再各挂一份 1375 项 DOM）；
+ * - 先铺 60 项，滚到底部哨兵再追加下一批；
+ * - 缩略图走 GenThumb（主进程 420px 缓存），不再把 2.4GB 原图直接交给 <img>。
  */
-export function HistoryList({ items, onPick, onMenu, draggable = false, title }: {
+export function HistoryList({ items, onPick, onMenu, draggable = false, title, active = true }: {
   items: ComicHistoryImage[];
   onPick: (file: string) => void;
   onMenu?: (event: MouseEvent, file: string) => void;
   /** 漫画卡要把缩略图拖到头像上选图；其余两处不需要。 */
   draggable?: boolean;
   title?: (item: ComicHistoryImage) => string;
+  /** 所属工具当前是否可见：不可见时不渲染任何项，也不触发缩略图请求。 */
+  active?: boolean;
 }) {
+  const paged = useIncremental(active ? items.length : 0, { step: 60, resetKey: active ? 'shown' : 'hidden' });
   return <div className="comic-history-list">
-    {items.map(item => <button type="button" key={item.key}
+    {active && items.slice(0, paged.count).map(item => <button type="button" key={item.key}
       className="comic-history-tile"
       title={title ? title(item) : item.label}
       onClick={() => onPick(item.file)}
@@ -26,9 +36,14 @@ export function HistoryList({ items, onPick, onMenu, draggable = false, title }:
         event.dataTransfer.effectAllowed = 'copy';
       } : undefined}
       onContextMenu={onMenu ? event => onMenu(event, item.file) : undefined}>
-      <img src={item.url} alt={item.label} loading="lazy" draggable={false}/>
+      <GenThumb rel={item.file} alt={item.label} waitClassName="comic-history-wait" />
       <span>{item.label}</span>
     </button>)}
-    {!items.length && <p className="comic-hint">暂无生成历史图片</p>}
+    {active && paged.hasMore && (
+      <div className="gen-list-more" ref={paged.sentinelRef}>
+        <button type="button" className="mini" onClick={paged.loadMore}>加载更多（还有 {items.length - paged.count} 张）</button>
+      </div>
+    )}
+    {active && !items.length && <p className="comic-hint">暂无生成历史图片</p>}
   </div>;
 }

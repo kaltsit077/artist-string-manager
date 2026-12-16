@@ -177,7 +177,7 @@ export function ImageWorkbench({ active = true, onSend }: {
             <span>生成历史</span><small>{historyImages.length ? `${historyImages.length} 张` : ''}</small>
           </div>
           <p className="comic-assets-note">点击图片用作待编辑底图</p>
-          <HistoryList items={historyImages}
+          <HistoryList items={historyImages} active={active}
             onPick={file => void chooseHistoryImage(file)}
             onMenu={(event, file) => thumbMenu.open(event, file)}/>
         </div>

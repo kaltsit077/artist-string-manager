@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Plus, X } from 'lucide-react';
 import { getApi, type GenProgressEvent } from '../../lib/api';
-import { notifyHistoryChanged } from '../../lib/history-bus';
-import { deleteHistoryImage } from '../../lib/gen-history';
+import {
+  applyRunSummary, deleteHistoryRecord, deleteHistoryRecords, getHistoryRecords, loadGenRecord,
+  refreshHistory, refreshHistoryIfStale, removeHistoryImages, setHistoryGroup,
+  setHistoryTrashed, useGenHistory
+} from '../../lib/gen-history-store';
 import { replaceArtistSpan } from '../../lib/artist-draw';
 import { confirmAction } from '../ui/Confirm';
 import { useLibrary } from '../../store/library';
@@ -151,7 +154,9 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   // 当前正在生成的那一帧（data URL）：逐帧替换，落盘后由 image 事件清掉。
   const [liveFrame, setLiveFrame] = useState<{ runId: string; dataUrl: string; seed: number; step: number; totalSteps: number; eventType: 'intermediate' | 'final' } | null>(null);
   const [result, setResult] = useState<any>(null);
-  const [history, setHistory] = useState<any[]>([]);
+  // 生成历史走共享 store（摘要列表）：生图页、历史页、图片创作是同一份数据，写入乐观更新。
+  const historyState = useGenHistory();
+  const history = historyState.records;
   const [genGroups, setGenGroups] = useState<string[]>([]);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [quote, setQuote] = useState<any>(null);
@@ -208,16 +213,16 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   useEffect(() => {
     if (!api) return;
     let alive = true;
+    void refreshHistoryIfStale();
     (async () => {
       try {
-        const [opts, st, hist] = await Promise.all([api.genOptions(), api.genSettings(), api.genHistory()]);
+        const [opts, st] = await Promise.all([api.genOptions(), api.genSettings()]);
         if (!alive) return;
         setOptions(opts || { models: [], samplers: [], sizes: [] });
         setSettings(st || { hasKey: false, model: '', groups: [] });
         setParams((prev: any) => ({ ...prev, charCaptions: Array.isArray(st?.charCaptions) ? st.charCaptions : [] }));
         setCharPresets(Array.isArray(st?.charPromptPresets)
           ? st.charPromptPresets.filter((item: any) => item && typeof item === 'object') : []);
-        setHistory(Array.isArray(hist) ? hist : []);
         setGenGroups(Array.isArray(st?.groups) ? st.groups : []);
         if (!favoritesTouched.current) setFavorites(Array.isArray(st?.favorites) ? st.favorites : []);
         setSegments(normalizeSegments(st?.promptSegments));
@@ -280,8 +285,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       void (async () => {
         try {
           if (segSaveTimer.current) { window.clearTimeout(segSaveTimer.current); segSaveTimer.current = 0; }
-          const [st, hist] = await Promise.all([api.genSettings(), api.genHistory()]);
-          if (Array.isArray(hist)) setHistory(hist);
+          void refreshHistoryIfStale(0);
+          const st = await api.genSettings();
           if (!st) return;
           const nextSegments = normalizeSegments((st as any).promptSegments);
           const nextNeg = normalizeNegativeSegments((st as any).negativeSegments, nextSegments);
@@ -744,9 +749,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       toast(`已生成 ${count} 张（第 ${Number(first?.number) || 1} 版，共 ${res?.total ?? 0} 版）`);
       // 生成完把「接续点」挪到新版本，下一次改动才会继续长在同一条线上。
       if (first?.id) setLineageParent({ id: String(first.id), number: Number(first.number) || 1 });
-      const hist = await api.genHistory();
-      setHistory(Array.isArray(hist) ? hist : []);
-      notifyHistoryChanged();
+      if (res?.summary) applyRunSummary(res.summary);
+      else void refreshHistoryIfStale(0);
       // 出图后把结果交回画布里的看图窗（左图），不再另弹大图；窗口自适应由图片 onLoad 接手。
       if (first?.images?.[0]?.url) revealPreview();
       // 并把左图切到这张新图：新记录插到历史头部时，看图窗的稳定标识仍指向旧图，不主动投递就会停在旧图上。
@@ -777,9 +781,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     setGenProgress(null); setLiveFrame(null); progressRunId.current = '';
     const record = res?.record || res?.records?.[0] || null;
     if (!record) throw new Error((res as any)?.message || '没有返回生成结果');
-    const hist = await api.genHistory();
-    if (Array.isArray(hist)) setHistory(hist);
-    notifyHistoryChanged();
+    if (res?.summary) applyRunSummary(res.summary);
+    else void refreshHistoryIfStale(0);
     return record;
   };
 
@@ -790,31 +793,44 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     toast('已放回原画师串位置');
   };
 
+  // 删除类操作都先乐观更新界面（记录立刻从列表消失、预览/接续点同步让位），失败由 store 回滚并在此恢复本地状态。
   const deleteRecord = async (id: any) => {
     if (!api) return;
+    const key = String(id);
+    const prevResult = result;
+    const prevParent = lineageParent;
+    const clearedResult = result?.id === id;
+    const clearedParent = lineageParent?.id === key;
+    if (clearedResult) setResult(null);
+    // 接续点被删掉了就回到新开一条线，避免下一次生成挂到不存在的父版上。
+    if (clearedParent) setLineageParent(null);
     try {
-      await api.genDelete(id);
-      if (result?.id === id) setResult(null);
-      // 接续点被删掉了就回到新开一条线，避免下一次生成挂到不存在的父版上。
-      if (lineageParent?.id === String(id)) setLineageParent(null);
-      const hist = await api.genHistory();
-      setHistory(Array.isArray(hist) ? hist : []);
-      notifyHistoryChanged();
+      await deleteHistoryRecord(key);
       toast('记录及其生成图片已永久删除');
-    } catch (e: any) { toast(`删除失败：${e?.message || e}`); }
+    } catch (e: any) {
+      if (clearedResult) setResult(prevResult);
+      if (clearedParent) setLineageParent(prevParent);
+      toast(`删除失败：${e?.message || e}`);
+    }
   };
 
   const trashRecord = async (id: any) => {
     if (!api) return;
-    const next = history.map(rec => String(rec.id) === String(id) ? { ...rec, trashed: true } : rec);
+    const key = String(id);
+    const prevResult = result;
+    const prevParent = lineageParent;
+    const clearedResult = result?.id === id;
+    const clearedParent = lineageParent?.id === key;
+    if (clearedResult) setResult(null);
+    if (clearedParent) setLineageParent(null);
     try {
-      await api.genSaveHistory(next);
-      setHistory(next);
-      notifyHistoryChanged();
-      if (result?.id === String(id)) setResult(null);
-      if (lineageParent?.id === String(id)) setLineageParent(null);
+      await setHistoryTrashed([key], true);
       toast('已移入回收站，可在历史栏恢复');
-    } catch (e: any) { toast(`移入回收站失败：${e?.message || e}`); }
+    } catch (e: any) {
+      if (clearedResult) setResult(prevResult);
+      if (clearedParent) setLineageParent(prevParent);
+      toast(`移入回收站失败：${e?.message || e}`);
+    }
   };
   /** 删除记录里的一张图：多图时只摘这一张（文件移入回收站目录），只剩一张时等价于「移入回收站」。 */
   const deleteImage = async (record: any, index: number) => {
@@ -828,56 +844,65 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       confirmText: '删除图片',
       danger: true
     })) return;
+    const wasViewing = Boolean(result && String(result.id) === String(record.id));
+    const prevResult = result;
     try {
-      const next = await deleteHistoryImage(history, record.id, file);
-      if (next === history) return;
-      setHistory(next);
-      const updated = next.find((rec: any) => String(rec.id) === String(record.id)) || null;
+      await removeHistoryImages([{ id: String(record.id), file }]);
+      const updated = getHistoryRecords().find((rec: any) => String(rec.id) === String(record.id)) || null;
       // 预览窗正看着这条记录：跟着换成删完剩下的图片；整条被清空就一并关掉预览。
-      setResult((prev: any) => (prev && String(prev.id) === String(record.id) ? updated : prev));
+      if (wasViewing && prevResult) {
+        if (!updated || updated.trashed) setResult(null);
+        else {
+          // 先用本地全文摘掉同一张图让预览立刻更新，再按需重取最新全文对齐种子/文件。
+          setResult({
+            ...prevResult,
+            files: (prevResult.files || []).filter((rel: string) => rel !== file),
+            images: (prevResult.images || []).filter((img: any) => img.file !== file)
+          });
+          void loadGenRecord(record.id).then(full => {
+            if (full) setResult((cur: any) => (cur && String(cur.id) === String(record.id) ? full : cur));
+          });
+        }
+      }
       // 看图窗两栏按图标识记位，删掉的图标识失效会自行让该栏回退到首图，无需在这里改游标。
-      if (!updated && lineageParent?.id === String(record.id)) setLineageParent(null);
+      if ((!updated || updated.trashed) && lineageParent?.id === String(record.id)) setLineageParent(null);
       toast(`已删除第 ${index + 1} 张图片，其余 ${total - 1} 张保留`);
     } catch (e: any) { toast(`删除图片失败：${e?.message || e}`); }
   };
   const restoreRecord = async (id: any) => {
     if (!api) return;
-    const next = history.map(rec => String(rec.id) === String(id) ? { ...rec, trashed: false } : rec);
     try {
-      await api.genSaveHistory(next);
-      setHistory(next);
-      notifyHistoryChanged();
+      await setHistoryTrashed([String(id)], false);
       toast('已从回收站恢复');
     } catch (e: any) { toast(`恢复失败：${e?.message || e}`); }
   };
   /** 回收站批量恢复：与单条恢复同一份 `trashed` 标记，整批一次写盘。 */
   const restoreRecords = async (ids: any[]) => {
     if (!api || !ids.length) return;
-    const set = new Set(ids.map(id => String(id)));
-    const next = history.map(rec => set.has(String(rec.id)) ? { ...rec, trashed: false } : rec);
     try {
-      await api.genSaveHistory(next);
-      setHistory(next);
-      notifyHistoryChanged();
-      toast(`已恢复 ${set.size} 条记录`);
+      await setHistoryTrashed(ids, false);
+      toast(`已恢复 ${ids.length} 条记录`);
     } catch (e: any) { toast(`恢复失败：${e?.message || e}`); }
   };
-  /** 回收站批量永久删除：主进程一次写盘并删文件，这里只刷新一次历史。 */
+  /** 回收站批量永久删除：主进程一次写盘并删文件，界面乐观移除。 */
   const deleteRecords = async (ids: any[]) => {
     if (!api || !ids.length) return;
     const set = new Set(ids.map(id => String(id)));
+    const prevResult = result;
+    const prevParent = lineageParent;
+    const clearedResult = Boolean(result?.id && set.has(String(result.id)));
+    const clearedParent = Boolean(lineageParent?.id && set.has(String(lineageParent.id)));
+    if (clearedResult) setResult(null);
+    if (clearedParent) setLineageParent(null);
     try {
-      const removed = await api.genDeleteMany(ids);
-      if (result?.id && set.has(String(result.id))) setResult(null);
-      if (lineageParent?.id && set.has(String(lineageParent.id))) setLineageParent(null);
-      const hist = await api.genHistory();
-      setHistory(Array.isArray(hist) ? hist : []);
-      notifyHistoryChanged();
+      const removed = await deleteHistoryRecords(ids);
       toast(`已永久删除 ${Number(removed) || 0} 条记录及其图片`);
-    } catch (e: any) { toast(`删除失败：${e?.message || e}`); }
+    } catch (e: any) {
+      if (clearedResult) setResult(prevResult);
+      if (clearedParent) setLineageParent(prevParent);
+      toast(`删除失败：${e?.message || e}`);
+    }
   };
-
-  const saveHistory = async (next: any[]) => { setHistory(next); notifyHistoryChanged(); if (api) await api.genSaveHistory(next); };
   const createGroup = (name: string) => {
     const clean = name.trim();
     if (!clean) return toast('先输入分组名');
@@ -891,7 +916,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     if (clean !== from && genGroups.includes(clean)) return toast('目标分组名已存在');
     const next = genGroups.map(name => (name === from ? clean : name));
     setGenGroups(next); void api?.genSave({ groups: next });
-    void saveHistory(history.map(rec => (rec.group === from ? { ...rec, group: clean } : rec)));
+    const ids = history.filter((rec: any) => rec.group === from).map((rec: any) => String(rec.id));
+    if (ids.length) void setHistoryGroup(ids, clean).catch((e: any) => toast(`重命名分组失败：${e?.message || e}`));
   };
   const deleteGroup = async (name: string) => {
     if (!await confirmAction({
@@ -902,10 +928,11 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     })) return;
     const next = genGroups.filter(n => n !== name);
     setGenGroups(next); void api?.genSave({ groups: next });
-    void saveHistory(history.map(rec => (rec.group === name ? { ...rec, group: '' } : rec)));
+    const ids = history.filter((rec: any) => rec.group === name).map((rec: any) => String(rec.id));
+    if (ids.length) void setHistoryGroup(ids, '').catch((e: any) => toast(`删除分组失败：${e?.message || e}`));
   };
   const moveRecord = (id: string, group: string) => {
-    void saveHistory(history.map(rec => (rec.id === id ? { ...rec, group } : rec)));
+    void setHistoryGroup([id], group).catch((e: any) => toast(`移动分组失败：${e?.message || e}`));
   };
   const toggleFavorite = (id: string) => {
     const next = favorites.includes(id) ? favorites.filter(item => item !== id) : [...favorites, id];
@@ -976,13 +1003,16 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
 
   // 加载某一版参数（含这张图的种子），并把下一次生成接到它后面。
   // 只有一个入口：历史卡右键 / 版本线按钮都走这里，不再区分「对照回填」与「继续」。
-  const continueFrom = (rec: any, imageIndex = 0) => {
-    backfill(rec, imageIndex);
-    const number = Number(rec?.number) || 1;
-    setLineageParent({ id: String(rec.id), number });
+  const continueFrom = async (rec: any, imageIndex = 0) => {
+    // 列表里是摘要（不含 fields / negative / charCaptions 整段快照）：回填前按需拉取全文。
+    const full = rec?.summarized ? await loadGenRecord(rec.id) : rec;
+    if (!full) { toast('读取这版参数失败：记录可能已被删除'); return; }
+    backfill(full, imageIndex);
+    const number = Number(full?.number) || 1;
+    setLineageParent({ id: String(full.id), number });
     // 参数和种子都来自这一张图，看图窗的「当前」也跟着换成它：不然左边写着「当前」的
     // 还是最近生成的那张，回填完看不出自己刚加载的是哪一版。
-    setPreviewFocus({ id: String(rec.id), index: imageIndex, at: Date.now() });
+    setPreviewFocus({ id: String(full.id), index: imageIndex, at: Date.now() });
     toast(`已加载第 ${number} 版参数；生成后会接在这条线上`);
   };
 
@@ -995,8 +1025,10 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   };
 
   /** 右键「只加载提示词」：只回填分段提示词/负面词/角色提示词，种子、尺寸与接续线保持原样。 */
-  const loadPromptOnly = (rec: any, _imageIndex = 0) => {
-    const lockedCount = backfillPromptsOnly(rec);
+  const loadPromptOnly = async (rec: any, _imageIndex = 0) => {
+    const full = rec?.summarized ? await loadGenRecord(rec.id) : rec;
+    if (!full) { toast('读取这版提示词失败：记录可能已被删除'); return; }
+    const lockedCount = backfillPromptsOnly(full);
     toast(`已只加载提示词${lockedCount ? `；${lockedCount} 段已锁定，内容保持不变` : ''}`);
   };
 
@@ -1217,24 +1249,15 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     try { toast(await api.genCopyImage(file) ? '图片已复制到剪贴板' : '复制失败：图片不存在'); }
     catch (e: any) { toast(`复制失败：${e?.message || e}`); }
   };
+  // 转换图片索引由主进程一次性补录（不再拿摘要整表回写，避免覆盖全文）；补录后重读一次摘要。
   const convertIndex = async () => {
     if (!api) return;
     try {
-      const files = await api.genConvertIndex();
-      if (!files.length) return toast('没有找到已转换的图片');
-      setHistory(prev => {
-        const next = [...prev];
-        for (const rel of files) {
-          if (next.some(rec => (rec.files || []).includes(rel))) continue;
-          next.unshift({ id: `conv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            createdAt: new Date().toLocaleString('zh-CN', { hour12: false }), model: '转换图片',
-            prompt: rel, files: [rel], group: '' });
-        }
-        void api.genSaveHistory(next);
-        return next.slice(0, 200);
-      });
-      notifyHistoryChanged();
-      toast(`已恢复 ${files.length} 张转换图片索引`);
+      const res = await api.genConvertCommit();
+      const added = Number(res?.added) || 0;
+      if (!added) return toast('没有找到新的转换图片');
+      await refreshHistory(true);
+      toast(`已恢复 ${added} 张转换图片索引`);
     } catch (e: any) { toast(`恢复失败：${e?.message || e}`); }
   };
   // 所有点图入口都投递到看图窗并把它叫到最前：非对照切左图、对照切右图，由看图窗按模式决定。
@@ -1298,7 +1321,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       );
     }
     if (id === 'history') {
-      return <GenResult result={result} history={visibleHistory} genGroups={genGroups} favorites={favorites}
+      return <GenResult result={result} history={visibleHistory} loading={!historyState.loaded} genGroups={genGroups} favorites={favorites}
         onDelete={deleteRecord} onTrash={trashRecord} trash={trashHistory} onRestore={restoreRecord}
         onRestoreMany={ids => { void restoreRecords(ids); }} onDeleteMany={ids => { void deleteRecords(ids); }}
         onOpenFolder={() => { void api?.genOpenFolder(); }}
@@ -1652,10 +1675,6 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       <ArchiveDialog
         open={Boolean(archiveTarget)} record={archiveTarget?.record || null} image={archiveTarget?.image || null}
         onClose={() => setArchiveTarget(null)}
-        onArchived={() => {
-          if (!api) return;
-          void api.genHistory().then(list => setHistory(Array.isArray(list) ? list : [])).catch(() => {});
-        }}
       />
     </div>
   );

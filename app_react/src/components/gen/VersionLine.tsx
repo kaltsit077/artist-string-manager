@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { buildWork, versionDiff, worksOf } from '../../lib/lineage-view';
+import { GenThumb } from '../ui/GenThumb';
 
 /** 版本线：一条作品线一行，每版写相对上一版改了什么；不连线、不另写变更日志。 */
 export function VersionLine(props: {
@@ -37,7 +38,7 @@ export function VersionLine(props: {
               <article key={String(rec.id)} className={`version-row${active ? ' is-current' : ''}`}
                 onClick={() => onSelect(rec)}>
                 <span className="version-thumb">
-                  {img?.url ? <img src={img.url} alt="" /> : <span>—</span>}
+                  {img?.file ? <GenThumb rel={img.file} alt="" waitClassName="version-thumb-wait" /> : <span>—</span>}
                 </span>
                 <div className="version-main">
                   <strong>第 {Number(rec.number || index + 1)} 版</strong>

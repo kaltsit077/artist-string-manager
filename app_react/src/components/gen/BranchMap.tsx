@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { buildWork, worksOf } from '../../lib/lineage-view';
+import { GenThumb } from '../ui/GenThumb';
 import { Modal } from '../ui/Modal';
 
 const CARD_W = 132, CARD_H = 84, GAP = 28, ROW_H = 118, PAD = 16;
@@ -80,7 +81,7 @@ export function BranchMap(props: {
                   className={`branch-map-card${String(node.rec.id) === String(currentId) ? ' is-current' : ''}`}
                   style={{ left: PAD + node.col * (CARD_W + GAP), top: PAD + node.row * ROW_H }}
                   onClick={() => { onSelect(node.rec); onClose(); }}>
-                  <span className="branch-map-thumb">{img?.url ? <img src={img.url} alt="" /> : <span>—</span>}</span>
+                  <span className="branch-map-thumb">{img?.file ? <GenThumb rel={img.file} alt="" waitClassName="branch-map-wait" /> : <span>—</span>}</span>
                   <span>第 {Number(node.rec.number || node.col + 1)} 版</span>
                 </button>
               );
