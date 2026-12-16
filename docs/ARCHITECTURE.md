@@ -668,3 +668,20 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 - 词库 `useThumb` 的首图请求按 microtask 合并成一次 `images:first-many`（`lib/thumbs.ts`）；窗口聚焦时 `App` 调 `lib.reloadIfChanged()` 先比 `data:stamp`，词库 JSON 没变就不重读 snapshot、不重渲染网格。
 
 **仍保留的边界**：历史搜索仍只匹配 `prompt/group/id`（摘要不含 `negative`，打开弹层才看到全文）；`gen:history` 仍一次返回全部摘要（约 3.9MB / 1375 条，仅在首次加载或版本戳变化时拉取，DOM 由增量渲染限制）；`gen:save-history` 整表回写仅余脚本/兼容用途。
+
+
+### 所长 NovelAI 个人法典（顶部「法典」页签，2026-12-16）
+
+**数据来源与分发**：三套法典来自 nai4.top 的公开页面（所长常规NovalAI个人法典、所长色色NovalAI个人法典(上)(下)），原页面声明无偿免费分享；每条保留来源链接，提示词正文原样收录、不改写。用户 2026-12-16 拍板**不内置数据**：仓库不带快照文件，首次进入页签时才联网拉取；两套成人法典带「成人内容」标注，默认打开常规法典。数据模型与解析口径参考 novelai-image-desktop（MIT）的 prompt-codex 实现，按本仓库命名与校验收敛。
+
+**唯一实现**：`electron/lib/prompt-codex.ts`（纯模块，无 electron / fs / 网络）负责书单 `CODEX_BOOKS`、分类 `CODEX_CATEGORIES` / `CODEX_CATEGORY_LABELS`、正文解析 `parseCodexHtml`（Markdown 渲染后的 h2 章节 / h3 标题 / p 提示词；前言单独提取为 `introduction`）、去重 `dedupeCodexEntries` 与快照校验 `isCodexSnapshot`；渲染层 `src/lib/codex.ts` 直接再导出同一份实现与类型，不写第二份解析。单本解析条数 < 100（`CODEX_MIN_ENTRIES_PER_BOOK`）判定为页面改版，抛错且不写缓存。
+
+**拉取与缓存（`electron/ipc/codex.ts`）**：
+- 新增 2 个通道：`codex:load`（有有效缓存回 `{ ok:true, snapshot, source:'cache' }`；无缓存才拉取）与 `codex:update`（强制重新拉取）；统一回执 `{ ok:true, snapshot, source } | { ok:false, message }`，失败不抛异常。
+- 缓存位置 `rootDir/.cache/prompt-codex-v1.json`（与生成缩略图同属派生缓存），原子写（同目录临时文件 + rename）；更新失败不覆盖旧缓存，界面保留上一次快照。`rootDir` 沿用主进程 `data/` 解析（含 `ARTIST_DATA_DIR`），不写 `data/` 其它位置、不改既有数据契约。
+- 主进程经 `net.fetch` 拉三页（继承系统代理 / VPN，与 NAI 同栈；无 `net.fetch` 时退回全局 `fetch`），单页超时 90 秒；并发调用共用同一批 in-flight 请求（StrictMode 双调用不重复下载）。实测三页正文共约 21MB，解析后 14541 条、快照约 7.97MB。
+- `main.ts` 只负责 `registerCodexIpc({ getRootDir, fetch })`，不新增第二套设置或历史存储。
+
+**界面（`components/codex/CodexView.tsx` + `styles/codex.css`）**：顶部页签「法典」（`App.tsx` 的 `TabKey` 加 `codex`，沿用 `visited` 首访挂载，不打开不联网不读缓存）。首次进入显示拉取提示，失败显示错误与「重试」；就绪后按书（全部 / 三套，成人标注）、统一分类、原章节、关键词（名称 / 章节 / 提示词，全词匹配）筛选；「法典说明」折叠区展示前言与来源声明，不参与搜索与复制；每条卡片展示章节、标题、提示词正文（最高 260px 内滚动）、分类 / 成人标注、一键复制（`api.copy` 走主进程剪贴板）与打开来源；列表用 `useIncremental` 每批 60 条滚动续载，查询用 `useDeferredValue` 压低输入延迟；「访问原网站」与「打开来源」走既有 `openLink` 通道。`codex:load` 每会话只在首次挂载调用，切页签常驻内存不重拉。
+
+**已知限制**：筛选在渲染层对全量条目做（首次载入 14.5k 条只算一次，关键词用 `useDeferredValue`）；快照整包经 IPC（约 8MB），只在首次进入与手动更新时发生；只有复制，不提供「加入当前提示词」；更新只手动触发。

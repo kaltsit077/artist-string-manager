@@ -3,7 +3,7 @@
 > 当前工作快照，不是完整历史。保持短小、准确、可执行。每次实质性交付后更新本章「最近重要变更」与「当前验证状态」。
 
 - 最后更新：2026-12-16
-- 更新者：AI（生成历史/启动性能：共享 store、懒加载、乐观更新）
+- 更新者：AI（法典页：顶部「法典」页签、首次在线拉取与缓存）
 - 项目阶段：1.0.0 已发布形态，按用户需求迭代
 - 当前版本 / 分支：`app_react/package.json` 1.0.0 / `main`（本地有大量未提交改动，见风险 R-001）
 
@@ -27,6 +27,7 @@
 | AI 创作助手阶段 1 | `electron/ipc/ai.ts` + `components/ai/`；`verify:ai` | 2026-12 |
 | P0 项目审查与技术验证（只读，未改代码与 `data/`） | `docs/P0-ARCHITECTURE-REVIEW.md`（三态清单 / V5 能力核对 / 编号统一 / 接口边界）+ `docs/decisions/ADR-0007-comic-project-data.md`（`proposed`）；四项 V5 API 能力待有 Key 环境实测 | 2026-12-16 |
 | AI 创作助手 P3（REQ-017） | `docs/P3-TOOLS-PROPOSAL-PLAN.md`；`propose` 任务 + `sys_propose_v1`、提案解析/差异/修订号、`ai:proposal-apply` 按 `segmentId`+`before` 写回、一次性票据授权生图复用 `gen:run`；`typecheck`+`build` 通过，待用户目检与 `verify:ai`/`smoke:data` 回归 | 2026-12-16 |
+| 所长 NovelAI 个人法典（顶部「法典」页签） | `electron/lib/prompt-codex.ts`、`electron/ipc/codex.ts`（`codex:load` / `codex:update`）、`src/lib/codex.ts`、`src/components/codex/CodexView.tsx`、`src/styles/codex.css`；三套法典不内置，首次进入在线拉取并缓存 `data/.cache/prompt-codex-v1.json`，筛选/复制/来源/手动更新；通道 100 → 102；`typecheck`+`build` 通过，待用户目检与 `smoke:data` 回归 `[CONFIRMED]` | 2026-12-16 |
 | 生成历史/启动性能修复（共享摘要 store、懒加载、乐观更新） | `src/lib/gen-history-store.ts`、`lib/gen-thumb.ts`、`components/ui/GenThumb.tsx`、`lib/incremental.ts`、`lib/thumbs.ts`；主进程历史缓存/摘要/`gen:record`/单条 patch/`gen:history-remove-images`/`gen:convert-commit`/`images:first-many`/`data:stamp`；图片创作 `visited` 挂载与三工具共享一份历史；词库网格增量渲染与首图批量；通道 92 → 100；`docs/ARCHITECTURE.md`「生成历史与启动性能」；`typecheck`+`build` 通过，待用户目检与 `smoke:data` 回归 `[CONFIRMED]` | 2026-12-16 |
 
 > 「已完成」= 代码中有实现且本轮静态检查通过；**不含用户验收记录**，除注明者外不标 `verified`。P0 是文档交付（审查），非代码实现。
@@ -35,13 +36,14 @@
 
 | 事项 | 当前进度 | 执行者 | 阻塞 |
 |---|---|---|---|
+| 法典页（REQ-019，用户 2026-12-16 要求「接入 nai 法典」→ 拍板顶部「法典」页签、不内置首次在线拉取） | 已实现：纯模块解析 + `codex:load/update` 首次拉取/缓存/手动更新 + 顶部页签筛选复制页 `CodexView`；`typecheck`+`build` 通过，待用户目检首次拉取与 `smoke:data` 回归 | AI | 无 |
 | P3 实施（REQ-017） | 2026-12-16 已按 `docs/P3-TOOLS-PROPOSAL-PLAN.md` 完成代码：`propose` 任务与 `sys_propose_v1` 预设、工具清单注入、提案解析/diff/修订号（`proposals.ts`）、写回与冲突检测（`ai:proposal-apply/reject`）、一次性票据授权生图（`approval.ts` + `ai:action-*` 复用 `gen:run`）、提案卡与 `gen:changed` 重载；`typecheck`+`build` 通过，待用户目检与 `verify:ai`/`smoke:data` 回归 | AI | 无 |
 | P1/P2 实施（REQ-015/016） | 代码已完成、`typecheck`+`build` 通过；状态同前，待用户目检与 `verify:ai`/`smoke:data` 回归 | AI | 无（V5 API 实测不阻塞，仅为 P4 前置） |
 | 生成历史/启动性能修复（用户 2026-12-16 反馈「每次点击/启动很卡」→ 拍板「全修，懒加载，乐观更新」） | 已按审查结论全部落地：主进程历史缓存 + 摘要 + 按需全文 + 单条写回；渲染层共享 store + 乐观更新；列表增量渲染 + 缩略图；图片创作懒挂载；词库批量首图与 `data:stamp` 聚焦校验。`typecheck`+`build` 通过，待用户目检与 `smoke:data` 回归 | AI | 无 |
 
 ## 4. 下一步
 
-1. 用户目检 P1/P2/P3 并跑 `verify:ai`、`smoke:data` 回归；P4 需 V5 API 实测后单独立项确认。
+1. 用户目检 P1/P2/P3、生成历史性能改造与法典页，并跑 `verify:ai`、`smoke:data` 回归；P4 需 V5 API 实测后单独立项确认。
 2. 用户确认文档落地的形态（是否要拆 `docs/architecture/MOD-*` 独立模块文档）。
 2. 为 REQ-001…REQ-007 补验收记录，状态从 `implemented` 升到 `verified` 需要用户实际验收。
 3. 清理仓库根目录的一次性脚本 / 日志 / 截图目录（需用户授权，属删除操作）。
@@ -74,6 +76,7 @@
   ② 渲染层：新增 `lib/gen-history-store.ts`（`useSyncExternalStore` 共享摘要、版本戳校验节流、`loadGenRecord` 全文缓存、乐观写入失败回退并重拉校准）；生图页/历史页/图片创作/选择器/看图窗接入；`deleteHistoryImages`、`attachArchive` 改为 store 调用；看图窗对照差异与归档弹层按需拉全文。
   ③ 懒加载：`GenThumb`（420px 缓存）替换各网格/历史栏/选择器/版本线/分支总览的原图；`useIncremental`（IntersectionObserver + 48/60 一批）接入生图历史、回收站、图片创作历史、历史选择器、词库网格；图片创作改为 `visited` 首访挂载且只在 `active` 时校验/展开/渲染历史；词库首图按 microtask 合并 `images:first-many`；窗口聚焦 `lib.reloadIfChanged()` 先比 `data:stamp`。
   ④ 通道 92 → 100（此前 P3 文档记 90 少算 2 个，已校正 `smoke-data` 断言与架构文档）；`smoke-data` 新增摘要/全文/patch/remove-images 断言。同步 `docs/ARCHITECTURE.md`、本页。
+- 2026-12-16：**所长 NovelAI 个人法典接入为顶部「法典」页签（REQ-019）**。按用户要求参考 novelai-image-desktop 的法典功能，并按其拍板「不内置数据，首次进入在线拉取」：`electron/lib/prompt-codex.ts`（纯模块：三套书单、统一分类、`parseCodexHtml`、去重、`isCodexSnapshot` 校验），`electron/ipc/codex.ts`（`codex:load` / `codex:update`：无有效缓存时经 `net.fetch` 拉三页、解析后原子写入 `rootDir/.cache/prompt-codex-v1.json`，失败保留旧缓存；并发 in-flight 去重；单页 90 秒超时），`src/lib/codex.ts` 再导出同一份纯实现，`src/components/codex/CodexView.tsx` + `src/styles/codex.css`（书/统一分类/原章节/关键词筛选、法典说明折叠、60 条/批增量渲染、复制提示词、打开来源、手动更新、首次加载与失败重试），`App.tsx` 加「法典」页签（首次访问才挂载）、`main.tsx` 引入样式；通道 100 → 102，`smoke-data.cjs` 用 fetch 桩覆盖解析/写缓存/缓存命中/失败保留旧缓存；实测三页解析 14541 条、快照 7.97MB。同步 `docs/ARCHITECTURE.md`、`REQUIREMENTS.md`。
 - 2026-12-16：**P3：工具调用、修改提案与授权执行（REQ-017）**。新增 `propose` 任务与系统预设 `sys_propose_v1`，propose 任务只读注入当前分段/参数/画师串/词库/历史与工具清单（`tools.ts#AI_TOOLS`，不启用原生 function-calling）；`proposals.ts` 作为唯一纯实现负责提案解析、词条级 diff、修订号（双 FNV-1a）、写回计划与生图参数白名单，渲染层 `src/lib/proposal.ts` 直接再导出；`ai:proposal-apply` 按 `baseRevision`（发送时记在助手消息上）+ 逐段 `before` 双重校验后只改目标段目标字段，经 `main.ts#aiGenApply` 写回同一个 `genSettings` 并广播 `gen:changed`（`GenView` 取消分段防抖并重读设置/历史），冲突写 `conflict` 回执不改数据；`ai:action-issue/claim/result` 用内存一次性票据（`argsHash`、5 分钟过期、领取一次、回执比对实际参数 hash）让渲染层调用现有 `gen:run` 生成并写回 `session.actions` 回执；`ProposalCard` 展示逐段 diff/参数改动/画师串建议/授权条；通道 85 → 90。同步 `docs/P3-TOOLS-PROPOSAL-PLAN.md`、`docs/ARCHITECTURE.md`、`REQUIREMENTS.md`、`scripts/verify-ai.cjs`、`scripts/smoke-data.cjs`。
 - 2026-12-15：**修「已选图片」列表在左栏里被压成 0 高看不见**。`9e07161` 给 `.comic-bench-assets` 改成 `overflow: hidden` 弹性列后，「已选图片」区块写的是 `flex: 0 1 auto`，而历史列表的 flex 基准是上千项的总高度：收缩按比例分摊，历史几乎不吃亏，已选图片区块被压到不足 1px，用户只看到上传框（已选 2 张）和生成历史。改成 `flex: 0 0 auto`（不参与收缩，最多 45% 高、超出自己滚），上传框下面恢复「已选图片」竖排列表：第 1 张、第 2 张，可拖动/上移下移排序、裁剪、单独删除，拼接多图时每张有左右位移。
 - 2026-12-15：**中转账户不再先试流式**。用户截图显示生图条常驻「生成中 流式中断，重画中」+「处理中…」：活跃账户是 relay（中转站），`gen:run` 以前不分账户都先请求 `/ai/generate-image-stream`，中转不实现该接口必然失败再回退普通请求。`main.ts` 现在 `naiSettings().accountKind === 'relay'` 直接走 `nai.generateBuilt`，只有官方账户才尝试流式；官方接口中途断流仍推 `stage: 'retry'` 显示「流式中断，重画中」。同步 `docs/ARCHITECTURE.md`。

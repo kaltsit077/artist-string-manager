@@ -12,6 +12,7 @@
 ### 本项目包含
 
 - 词库：分组、侧栏目录（用户可编辑）、词条（含权重语法）、组合词、词典（Danbooru）导入与联想、目标分组单控件。
+- 法典：所长 NovelAI 个人法典（nai4.top 三套公开页面）的检索与复制；不内置数据，首次进入在线拉取并缓存到 `data/.cache/`，支持按书 / 统一分类 / 原章节 / 关键词筛选、一键复制、打开来源与手动更新。
 - 提示词：分段编辑、分段预设、词条清单（去重 / 加权 / 定位）、右键翻译（中英对照可编辑，改好点应用写回）、画师串抽卡。
 - 生图：NovelAI 文生图 / 图生图、采样参数、历史与版本线、回收站、加载参数。
 - 产出：漫画卡（图片区 + 评论区 + 点赞 + 打码 + 导出）、文字卡片、图片工具（裁剪 + 自由缩放 + 文字图层 + 打码）。三个工具共用同一套图片编辑，见 REQ-014；图片编辑的**长期形态是「在画面上直接操作」的编辑器**，见 REQ-008，后续按该需求继续收敛，不再做只在侧栏改数值的阉割版。
@@ -78,6 +79,7 @@ And：必须保持的约束
 | REQ-016 | Prompt Compiler（P2）：中文创作意图按 P1 预设规则编译为结构化 NAI V5 Prompt，独立需求、依赖 REQ-015 | implemented | `docs/P2-COMPILER-PLAN.md`；`electron/lib/ai/{types,providers,presets}.ts`、`electron/ipc/ai.ts`、`src/lib/compiled.ts`、`src/components/ai/{CompiledCard,MessageStream,TaskPanel,PresetDialog}.tsx`；见 `docs/ARCHITECTURE.md`「Prompt Compiler（P2）」 |
 | REQ-017 | AI 工具调用与授权（P3）：只读/提案/写回/执行四级工具，写回按 `segmentId`+`expectedRevision`，生图走一次性票据复用 `gen:run`；归属阶段 3 | implemented | `docs/P3-TOOLS-PROPOSAL-PLAN.md`；`electron/lib/ai/{types,providers,presets,sessions,proposals,tools,approval}.ts`、`electron/ipc/ai.ts`、`electron/main.ts`（gen 桥接）、`src/lib/proposal.ts`、`src/store/ai.tsx`、`src/components/ai/{ProposalCard,MessageStream,TaskPanel,AiView,PresetDialog}.tsx`、`src/components/gen/GenView.tsx`（`gen:changed` 重载）；见 `docs/ARCHITECTURE.md`「AI 工具调用、提案与授权执行（P3）」 |
 | REQ-018 | 漫画创作项目（P4/P5/P6）：独立漫画项目数据层，原生整页与独立分镜两种模式，保留 `ComicCardData` 作成品卡片；P4 开工前置 NAI V5 API 实测 | approved | `docs/decisions/ADR-0007-comic-project-data.md`（字段草案）；尚未开工 |
+| REQ-019 | 所长 NovelAI 个人法典（顶部「法典」页签）：三套法典（1 常规 + 2 成人带标注）不内置、首次进入在线拉取并缓存 `data/.cache/prompt-codex-v1.json`；按书 / 统一分类 / 原章节 / 关键词筛选，一键复制提示词、打开来源、手动更新（失败保留旧快照） | implemented | 用户 2026-12-16 提出「接入 nai 法典」并拍板「顶部『法典』页签 + 不内置，首次进入在线拉取」；`electron/lib/prompt-codex.ts`、`electron/ipc/codex.ts`（`codex:load` / `codex:update`）、`electron/main.ts`（注册）、`electron/preload.ts`、`src/lib/codex.ts`、`src/components/codex/CodexView.tsx`、`src/styles/codex.css`、`src/App.tsx`、`src/main.tsx`；见 `docs/ARCHITECTURE.md`「所长 NovelAI 个人法典」 |
 
 > REQ-015/016/017/018 由用户 2026-12-16 拍板登记（P 编号统一方案采纳、写回归阶段 3、P2 独立需求、ADR-0007 方案 B 原则批准）。`approved` 为用户明确批准；`in_progress` 表示已开工；`implemented` 只表示代码落地与静态检查通过，不等于用户验收（`verified`）。
 
