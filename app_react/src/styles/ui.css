@@ -129,31 +129,38 @@
 .settings-changelog p { margin: 0 0 var(--gap-1); font-size: var(--fs-sm); line-height: 1.6; }
 .settings-changelog .settings-change-item { padding-left: var(--gap-3); }
 
-/* ===== 提示词翻译浮层（右键「翻译选中内容 / 翻译这一段」） =====
-   中英对照可编辑，点「应用」才把英文行写回提示词；中文优先取离线词典、缺的走 Google。 */
-.xlate-card {
-  position: fixed; z-index: var(--z-popover); width: min(480px, calc(100vw - 16px)); max-height: 70vh;
-  display: flex; flex-direction: column;
-  background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-md);
-  box-shadow: 0 16px 40px rgba(42, 38, 32, .16);
+/* ===== 提示词翻译：输入框内原地双语编辑（右键「翻译选中内容 / 翻译这一段」） =====
+   一行一个词条、上中文下英文；英文行就是提示词正文（翻译即写回，改英文/删行立即改原文）；
+   中文优先取离线词典、缺的走 Google。中文行只是注释，不进 NAI 正文。 */
+.xlate-inline {
+  display: flex; flex-direction: column; min-width: 0; width: 100%;
+  border: 1px solid var(--accent-line); border-radius: var(--r-sm);
+  background: var(--panel-2); max-height: min(360px, 46vh); overflow: hidden;
 }
-.xlate-head {
-  display: flex; align-items: center; gap: var(--gap-2);
-  padding: var(--gap-2) var(--gap-3); border-bottom: 1px solid var(--border);
+.xlate-inline.is-off { opacity: .6; }
+.xlate-in-bar {
+  display: flex; align-items: center; gap: var(--gap-1) var(--gap-2); flex-wrap: wrap;
+  padding: 5px 8px; border-bottom: 1px solid var(--border); background: var(--surface);
   font-size: var(--fs-sm); color: var(--text-2);
 }
-.xlate-meta { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.xlate-in-title { font-weight: 600; white-space: nowrap; }
+.xlate-in-meta { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.xlate-in-tip { color: var(--faint); font-size: var(--fs-xs); min-width: 0; }
+.xlate-in-bar .grow { flex: 1 1 auto; }
+.xlate-in-bar .ghost.small { flex: none; height: 24px; padding: 0 9px; font-size: var(--fs-xs); }
+.xlate-spin { animation: xlate-spin 1s linear infinite; }
+@keyframes xlate-spin { to { transform: rotate(360deg); } }
 .xlate-error {
-  margin: 0; padding: var(--gap-2) var(--gap-3); border-bottom: 1px solid var(--border);
+  margin: 0; padding: var(--gap-1) var(--gap-3); border-bottom: 1px solid var(--border);
   color: var(--accent-down); font-size: var(--fs-sm);
 }
-.xlate-list { overflow: auto; padding: var(--gap-1) 0; }
+.xlate-in-list { overflow: auto; padding: 2px 0; min-height: 46px; }
 .xlate-empty { margin: 0; padding: var(--gap-3); color: var(--muted); font-size: var(--fs-sm); }
 /* 一个词条一块：上中文、下英文，两行颜色区分（像拼音注音），两行都可直接改。 */
-.xlate-row { display: flex; align-items: center; gap: var(--gap-2); padding: 3px var(--gap-3); border-bottom: 1px solid var(--border); }
-.xlate-row:last-child { border-bottom: 0; }
-.xlate-row:hover { background: var(--accent-softer); }
-.xlate-lines { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.xlate-in-row { display: flex; align-items: center; gap: var(--gap-2); padding: 3px 8px; border-bottom: 1px solid var(--border); }
+.xlate-in-row:last-child { border-bottom: 0; }
+.xlate-in-row:hover { background: var(--accent-softer); }
+.xlate-in-lines { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .xline {
   width: 100%; min-width: 0; padding: 1px 4px; border: 1px solid transparent; border-radius: 4px;
   background: transparent; color: var(--text); font-size: 12px; line-height: 1.35; overflow-wrap: anywhere;
@@ -162,15 +169,16 @@
 .xline:focus { border-color: var(--accent-line); outline: none; background: var(--panel-2); }
 .xline-zh { color: var(--accent-2); }
 .xline-en { color: var(--text-2); font-family: var(--font-mono); font-size: 11.5px; }
-.xlate-rowside { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.xlate-in-side { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .xlate-weight { padding: 0 4px; border: 1px solid var(--border); border-radius: 8px; color: var(--accent-2); font-size: var(--fs-xs); }
 .xlate-from { color: var(--faint); font-size: var(--fs-xs); }
 .xlate-busy { color: var(--accent); font-size: var(--fs-xs); }
-.xlate-foot {
-  display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-1) var(--gap-2);
-  padding: var(--gap-2) var(--gap-3); border-top: 1px solid var(--border);
+.xlate-in-del {
+  display: grid; place-items: center; width: 20px; height: 20px; padding: 0;
+  border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--faint); cursor: pointer;
 }
-.xlate-foot > button { flex: 0 0 auto; white-space: nowrap; }
+.xlate-in-del svg { display: block; }
+.xlate-in-del:hover:not(:disabled) { border-color: var(--border); background: var(--surface); color: var(--danger, var(--accent)); }
 
 /* 行拖动重排：手柄与 ↑↓ 并排；按住时该行淡化，落点行给一条左侧朱砂线。各列表共用一份。
    拖动途中不改 DOM 顺序（展开的分段有 textarea，逐帧重排会闪），所以这里只做静态标记。 */

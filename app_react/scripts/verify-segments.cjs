@@ -14,7 +14,7 @@ const js = ts.transpileModule(src, {
 const mod = { exports: {} };
 new Function('exports', 'module', js)(mod.exports, mod);
 const { mergeSegmentText, removeSegment, backfillSegments, buildPrompt,
-  parseTagWeight, reweightSelection, splitPromptTags, groupPromptTags, tagKey, countTags,
+  parseTagWeight, reweightSelection, splitPromptTags, groupPromptTags, tagKey, countTags, normalizePromptPunctuation,
   reweightTag, removeTag, dedupeTag } = mod.exports;
 
 // 词库纯逻辑（domain.ts）只 import 类型，可以单独转译：这里验「整串卡」的拼装规则。
@@ -233,6 +233,14 @@ check('越界权重钳到 [-10, 10]，非法值不写进提示词', () => {
 check('改写后的词条能被 splitPromptTags 原样读回', () => {
   const out = splitPromptTags(reweightSelection('tag a, tag b', 0.9));
   assert.deepEqual(out, [{ text: 'tag a', weight: 0.9 }, { text: 'tag b', weight: 0.9 }]);
+});
+
+check('中文标点一键转英文（1:1 替换，长度不变）', () => {
+  const cn = '红发，蓝眼。长发；微笑（柔和）【测试】“引号”、全角　空格';
+  const en = normalizePromptPunctuation(cn);
+  assert.equal(en, '红发,蓝眼.长发;微笑(柔和)[测试]"引号",全角 空格');
+  assert.equal(en.length, cn.length);
+  assert.equal(normalizePromptPunctuation('1girl, smile (soft:1.2)'), '1girl, smile (soft:1.2)');
 });
 
 check('花括号写法不折算权重，原样保留', () => {

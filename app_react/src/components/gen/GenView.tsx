@@ -12,7 +12,7 @@ import { useLibrary } from '../../store/library';
 import {
   DEFAULT_SEGMENTS, appendTags, backfillSegments, buildPrompt, cleanField, cloneSegments, countSegmentsTags,
   fillPresetSegments, groupPromptTags,
-  newPresetId, newSegment, normalizeNegativeSegments, normalizeSegmentPresets, normalizeSegments, removeSegment, splitPromptTags,
+  newPresetId, newSegment, normalizeNegativeSegments, normalizePromptPunctuation, normalizeSegmentPresets, normalizeSegments, removeSegment, splitPromptTags,
   parseTagWeight, tagKey,
   sizeKeysFromPixels, numericBackfill,
   type OutputMode, type PromptSegment, type PromptSegmentPreset
@@ -316,9 +316,9 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     appliedPrefill.current = prefill.at;
     // 历史图元数据「应用到生图」：整段替换，并把采样参数一起回填（只覆盖解析到的字段）。
     if (prefill.hint === 'replace') {
-      setSegments([{ id: `seg-hist-${prefill.at}`, name: '历史提示词', text: prefill.text, group: '' }]);
+      setSegments([{ id: `seg-hist-${prefill.at}`, name: '历史提示词', text: normalizePromptPunctuation(prefill.text), group: '' }]);
       if (typeof prefill.negative === 'string') {
-        setNegSegments([{ id: `neg-hist-${prefill.at}`, name: '负面提示词', text: prefill.negative, group: '' }]);
+        setNegSegments([{ id: `neg-hist-${prefill.at}`, name: '负面提示词', text: normalizePromptPunctuation(prefill.negative), group: '' }]);
       }
       if (prefill.params) {
         const patch = Object.fromEntries(Object.entries(prefill.params).filter(([, value]) => value !== undefined && value !== null && value !== ''));
@@ -334,11 +334,11 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
         ? list.findIndex(item => item.group === '画师串' || /画师/i.test(item.name))
         : -1;
       const at = artistAt >= 0 ? artistAt : Math.max(0, list.length - 1);
-      return list.map((item, index) => index === at ? { ...item, text: appendTags(item.text, [prefill.text]) } : item);
+      return list.map((item, index) => index === at ? { ...item, text: appendTags(item.text, [normalizePromptPunctuation(prefill.text)]) } : item);
     });
     // 整串卡带负面时一并落到负向分段：与正面同一条规则——追加到最后一个启用中的段，不覆盖用户已写的负面。
     if (prefill.hint === 'artist' && String(prefill.negative || '').trim()) {
-      const append = String(prefill.negative || '').trim();
+      const append = normalizePromptPunctuation(String(prefill.negative || '').trim());
       setNegSegments(prev => {
         const list = prev.length ? prev : EMPTY_SEGMENTS();
         const enabled = list.map((item, index) => (item.enabled === false ? -1 : index)).filter(index => index >= 0);

@@ -467,6 +467,26 @@ export function tagKey(text: string): string {
   return String(text || '').trim().toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ');
 }
 
+/** 中文 / 全角标点 → 英文半角标点：提示词内部用 ASCII 标点，避免中文逗号、括号被当成正文。 */
+const PROMPT_PUNCT_MAP: Record<string, string> = {
+  '，': ',', '。': '.', '、': ',', '；': ';', '：': ':', '！': '!', '？': '?',
+  '（': '(', '）': ')', '【': '[', '】': ']', '［': '[', '］': ']', '｛': '{', '｝': '}',
+  '＜': '<', '＞': '>', '《': '<', '》': '>', '“': '"', '”': '"', '‘': "'", '’': "'",
+  '～': '~', '－': '-', '＋': '+', '＝': '=', '／': '/', '＼': '\\', '｜': '|',
+  '＃': '#', '＆': '&', '＊': '*', '＠': '@', '＄': '$', '％': '%', '＾': '^',
+  '＿': '_', '｀': '`', '＂': '"', '＇': "'", '　': ' '
+};
+const PROMPT_PUNCT_RE = /[\u3000\u2018\u2019\u201C\u201D\u3001\u3002\u3010\u3011\uFF01-\uFF5E]/g;
+
+/**
+ * 提示词里的中文标点一键转英文：只做 1:1 字符替换（长度不变），
+ * 失焦自动规范化或右键转换时，光标 / 选区与右键菜单捕获的偏移都不会错位。
+ * 全角字母数字不在映射表里，原样保留（不是标点）。
+ */
+export function normalizePromptPunctuation(text: string): string {
+  return String(text || '').replace(PROMPT_PUNCT_RE, ch => PROMPT_PUNCT_MAP[ch] ?? ch);
+}
+
 /** 一条词条在正文里的出现位置（指向去权重后的正文，不含前后空白）。 */
 export type PromptTagOccurrence = { start: number; end: number; weight: number };
 

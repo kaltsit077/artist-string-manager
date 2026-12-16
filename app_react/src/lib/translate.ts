@@ -1,27 +1,39 @@
-// 提示词翻译：把一段正文按词条拆开，每个词条给出中英对照两行。
+// 提示词翻译：把提示词拆成一行一个词条，每个词条给出中英两行（上中文、下英文）。
 // 英文词条先查离线词典拿中文、缺的走 Google（zh-CN）；中文词条走本地 en 词典、
-// 缺的走 Google（en）。结果用于界面展示、编辑与应用回原文，绝不自动写回。
+// 缺的走 Google（en）。结果供输入框内原地双语编辑（ui/TranslateInline）直接写回提示词：
+// 英文行就是提示词正文，中文行只是注释、不写进 NAI 正文。
 
 import type { ArtistApi } from './api';
-import { splitPromptTags, formatTagWeight } from './format';
+import { formatTagWeight, mapPromptTags, normalizePromptPunctuation } from './format';
 
-export type TranslatedTag = {
-  /** 去掉权重与 artist: 前缀后的原始词条，与提示词里的词条一一对应；编辑不改写它。 */
-  text: string;
-  weight: number;
-  /** 中文行。 */
-  zh: string;
-  /** 英文行。 */
-  en: string;
-  /** 翻译来源（针对原本缺的那一侧）：字典命中 / Google 补译 / 没查到。 */
-  from: 'dict' | 'google' | '';
-};
-
-export type TranslateResult = { rows: TranslatedTag[]; error: string };
-/** 失焦后要重翻的方向：改了中文行就翻成英文，改了英文行就翻成中文。 */
 export type TranslateSide = 'zh' | 'en';
 
+export type TranslateRow = {
+  /** 行标识：删除 / 重翻时用来对齐，不随下标变化。 */
+  id: string;
+  /** 去掉权重与 `artist:` 前缀后的词条正文（查词、翻译用）。 */
+  text: string;
+  weight: number;
+  /** 原文带的 `artist:` 前缀：写回时仍排在正文前，不丢前缀。 */
+  prefix: string;
+  /** 中文行（注释，不写进提示词）。 */
+  zh: string;
+  /** 英文行：写回提示词的正文。 */
+  en: string;
+  /** 翻译来源（针对原本缺的那一侧）：缺省词典或 Google。 */
+  from: 'dict' | 'google' | '';
+  /** 该词条前的原始分隔符（首条为空）；写回时含换行保留换行，其余归一为 `, `。 */
+  sep: string;
+  /** 在原文里的起止位置（指向去权重后的正文），用来判断「翻译选中内容」覆盖哪些行。 */
+  start: number;
+  end: number;
+};
+
+/** 写回提示词时的分隔符：词条之间用逗号隔开，与提示词正文的写法一致。 */
+export const PROMPT_TAG_SEPARATOR = ', ';
+
 const HAS_ZH = /[\u4e00-\u9fff]/;
+const ARTIST_PREFIX = /^artist\s*[:：]\s*/i;
 
 /** 主进程抛回的错误前缀去掉，界面上只留人话。 */
 function cleanError(error: unknown): string {
@@ -39,29 +51,70 @@ async function batchGoogle(api: ArtistApi, texts: string[], target: 'zh-CN' | 'e
 }
 
 /**
- * 翻译一段提示词：按逗号/换行拆成一行一个词条（splitPromptTags 自带同项去重），
- * 每个词条都尽量给出中英两行——原文是哪一侧，另一侧就是翻译结果。
- * 某批失败只记错误，已拿到的译文照常返回。
+ * 把一段提示词按词条拆成内联双语行：一条一行（重复项各自成行，不合并，删哪行就删哪条）。
+ * 切分只走 `mapPromptTags`（同一套逗号 / 换行 / 权重语法），每行额外记下：
+ * - 原文的 `artist:` 前缀（写回保留）；
+ * - 该行前面的分隔符（写回时换行仍换行，其余逗号归一为 `, `）；
+ * - 在原文里的起止位置（选区翻译时判断命中）。
  */
-export async function translatePrompt(api: ArtistApi, text: string): Promise<TranslateResult> {
-  const entries = splitPromptTags(text);
-  if (!entries.length) return { rows: [], error: '' };
-
-  const rows: TranslatedTag[] = entries.map(entry => {
-    const hasZh = HAS_ZH.test(entry.text);
-    return {
-      text: entry.text,
-      weight: entry.weight,
-      zh: hasZh ? entry.text : '',
-      en: hasZh ? '' : entry.text,
-      from: ''
-    };
+export function parseTranslateRows(text: string): TranslateRow[] {
+  const source = String(text || '');
+  const rows: TranslateRow[] = [];
+  let lastEnd: number | null = null;
+  mapPromptTags(source, chunk => {
+    const match = chunk.text.match(ARTIST_PREFIX);
+    const prefix = match ? match[0] : '';
+    const bare = prefix ? chunk.text.slice(prefix.length).trim() : chunk.text;
+    const sep = lastEnd == null ? '' : source.slice(lastEnd, chunk.start);
+    lastEnd = chunk.end + chunk.trail.length;
+    const body = bare || chunk.text;
+    const hasZh = HAS_ZH.test(body);
+    rows.push({
+      id: `row-${rows.length}`,
+      text: body,
+      weight: chunk.weight,
+      prefix: bare ? prefix : '',
+      zh: hasZh ? body : '',
+      en: hasZh ? '' : body,
+      from: '',
+      sep,
+      start: chunk.start,
+      end: chunk.end
+    });
+    return chunk.body;
   });
-  const needZh = rows.filter(row => !row.zh); // 英文词条 → 补中文
-  const needEn = rows.filter(row => !row.en); // 中文词条 → 补英文
+  return rows;
+}
+
+/**
+ * 把当前对照表写成可覆盖原文的正文：英文行（没译出时用原词条兜底）原样保留权重与前缀。
+ * 首条不带分隔符；后续行若原文在该行前含换行则仍换行，否则统一用 `, `。
+ */
+export function rowsToPrompt(rows: TranslateRow[]): string {
+  const parts: string[] = [];
+  rows.forEach(row => {
+    const body = formatTagWeight(
+      normalizePromptPunctuation(`${row.prefix}${row.en.trim() || row.text}`),
+      row.weight
+    );
+    if (!body) return;
+    const sep = parts.length === 0 ? '' : (/[\r\n]/.test(row.sep) ? '\n' : PROMPT_TAG_SEPARATOR);
+    parts.push(`${sep}${body}`);
+  });
+  return parts.join('');
+}
+
+/**
+ * 给传入的行补齐缺失的一侧译文（原地改写 zh / en / from）：
+ * 英文行缺中文 → 离线词典优先、缺的走 Google（zh-CN）；
+ * 中文行缺英文 → Google（en），没配 Key / 失败时用本地 en 词典逐条兜底。
+ * 某批失败只记错误，已拿到的译文照常留下。
+ */
+export async function fillTranslations(api: ArtistApi, rows: TranslateRow[]): Promise<{ error: string }> {
+  const needZh = rows.filter(row => !row.zh);
+  const needEn = rows.filter(row => !row.en);
   let error = '';
 
-  // 英文 → 中文：离线词典批量优先。
   if (needZh.length) {
     let dict: string[] = [];
     try { dict = (await api.dictLookup(needZh.map(row => row.en))) || []; } catch { dict = []; }
@@ -75,13 +128,12 @@ export async function translatePrompt(api: ArtistApi, text: string): Promise<Tra
         const out = await batchGoogle(api, missing.map(row => row.en), 'zh-CN');
         missing.forEach((row, index) => {
           const zh = String(out[index] || '').trim();
-          if (zh && HAS_ZH.test(zh)) { row.zh = zh; row.from = 'google'; }
+          if (zh && HAS_ZH.test(zh)) { row.zh = zh; row.from = row.from || 'google'; }
         });
       } catch (e) { error = cleanError(e); }
     }
   }
 
-  // 中文 → 英文：Google（en）；没配 Key 时用本地 en 词典逐条兜底。
   if (needEn.length) {
     try {
       const out = await batchGoogle(api, needEn.map(row => row.zh), 'en');
@@ -100,7 +152,7 @@ export async function translatePrompt(api: ArtistApi, text: string): Promise<Tra
     }
   }
 
-  return { rows, error };
+  return { error };
 }
 
 /**
@@ -125,19 +177,4 @@ export async function retranslateLine(api: ArtistApi, source: string, side: Tran
   } catch { /* 落到 Google */ }
   const out = await api.translateGoogle([text], 'zh-CN');
   return String(out[0] || '').trim();
-}
-
-/** 应用回提示词时的分隔符：词条之间用逗号隔开，与提示词正文的写法一致。 */
-export const PROMPT_TAG_SEPARATOR = ', ';
-
-/**
- * 把当前对照表写成可覆盖原文的正文：每个词条用逗号连接（一行一个对应表里的行，
- * 写进正文时用 `, ` 分隔），沿用 splitPromptTags 已做的同项去重；写的是英文行，
- * 某行没译出时用原词条兜底，避免漏词。权重原样保留。
- */
-export function rowsToPrompt(rows: TranslatedTag[]): string {
-  return rows
-    .map(row => formatTagWeight(row.en.trim() || row.text, row.weight))
-    .filter(Boolean)
-    .join(PROMPT_TAG_SEPARATOR);
 }
