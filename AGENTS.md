@@ -11,7 +11,7 @@
 - **预览里看得见的视觉层必须由 canvas 绘制**：图片区的成像只认 `paintScene`；CSS 伪元素 / `filter` 只在 DOM 上成立，导出拿不到（漫画卡底部渐隐曾写在 `.comic-image-wrap::before`，导出图因此丢过渡）。渐隐走 `paint.ts#fadeBottom` + `render.ts#FRAME_FADE_H`，预览与导出同一个值。
 - **选词库目标分组只用 `components/library/GroupSelect.tsx`**（表单里写 `type: 'group'`，选项来自 `lib/domain.ts#groupTargets`）；禁止再写「目标目录 + 目标文件夹」两段下拉或另拼一份分组选项（导入确认表每行也算，列窄也用它）。明细见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)「写入词库的目标分组」。
 - **生图页词库入口只有两处**：坞里一个「词库」项 + 每段一个取词图标（存词在选择器页脚）。坞里这一项打开的是**词库小窗**（置顶浮窗，内部词库 / 词典页签），画布上不再有词库窗口；顶栏「小窗」按钮与词库页「打开小窗」按钮都已删除，不要加回来。小窗只有一套实现：`src/QuickApp.tsx` 复用 `LibraryModule`，与主窗共用 `preload.ts` / `groups:save`，禁止再写第二套词条列表或第二条写盘路径。旧布局里的 `dict` / `library` 窗口读回时丢弃。见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)「生图页的词库入口」「词库小窗 = 词库本体」。
-- **提示词翻译只读**：右键翻译的结果是浮层（`ui/TranslateCard.tsx`），只展示与复制，禁止回写提示词正文。
+- **提示词翻译在输入框内原地双语行**：右键「翻译选中内容 / 翻译这一段」由 `TagSuggestTextarea` 原地切成 `ui/TranslateInline.tsx`（上中文、下英文，一行一个词条）；英文行即提示词正文，译文 / 改英文 / 删行立即写回原文，原文不再有「应用」弹窗。拆词与写回只走 `lib/translate.ts`，中文标点规范化只走 `lib/format.ts#normalizePromptPunctuation`（失焦自动 + 右键一键）。细节见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)「提示词翻译」。
 - **浮层层级只从 `styles/tokens.css` 的 `--z-*` 阶梯取**（panel 40 / drawer 50 / modal 60 / popover 70 / suggest 75 / viewer 80 / menu 90 / toast 100 / confirm 120），样式里不写数字；上下文菜单必须高于触发它的浮层与遮罩。
 - 提交信息必须用 `feat: / fix: / refactor: / perf: / docs: / style: / test: / build:` 前缀，`chore:` 与 merge 不进入更新说明；`npm run changelog` 生成 `docs/CHANGELOG.md` 与渲染层导入文件。
 - **完成一项工作就提交一次**（2026-12-13 用户定的规矩）：每完成一个需求 / 一个 bug / 一次文档落地，就在本地提交一次，不攒几天；提交粒度是「一项工作」不是「一次会话」。提交前 `git status` 看范围，**按路径 `git add`**，不要 `git add -A`（根目录临时脚本/截图/日志没被全量忽略）。推送由每天 11:00 的自动化统一 `git push`，本地提交在先、推送在后；没提交的改动永远不会被推。细则见 [CONTRIBUTING.md](CONTRIBUTING.md)「完成一项工作就提交一次」。

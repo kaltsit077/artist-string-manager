@@ -371,16 +371,16 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 - 因为不覆盖内容，应用不再弹确认框；下拉只改选中态，「应用」按钮在没选中时禁用，应用完保留选中值（想再应用一次直接再点）。
 - `onApplyPreset` 回传 `boolean`（是否真的应用）：预设已被删掉时返回 `false`，`PromptSegments` 保持当前内容与选中值不动。
 
-### 提示词翻译：中英对照可编辑，改好后应用回原文（2026-12）
+### 提示词翻译：输入框内原地双语行，翻译即写回（2026-12；2026-12-17 改为内联）
 
-提示词框右键「翻译选中内容 / 翻译这一段」（有选中就翻选中，没选中翻整框），结果是一张浮层（`ui/TranslateCard.tsx`）：每个词条中英两行、两行都可改；**改好的英文行点「应用」才写回原文，未点应用前正文不变**（中文不进 NAI 正文，所以应用写的是英文行）。
+提示词框（`ui/TagSuggestTextarea.tsx`：生图分段与角色提示词共用）右键「翻译选中内容 / 翻译这一段」不再弹浮层，而是把该输入框原地换成 `ui/TranslateInline.tsx` 的双语行：一条词条一行、上中文下英文，两行都可改；**英文行就是提示词正文**——中文行译出英文、改英文行（每按一字）都会立即写回原文，点某行右侧的 × 会立即从原文删掉该词条；原文改动实时反映到分段数据（生图页 800ms 防抖落盘照旧）。点「完成」或 Esc 先让聚焦格子失焦并等所有在飞重翻落地，再回到普通输入框。原 `ui/TranslateCard.tsx` 浮层与 `.xlate-card` 样式已删除。
 
-- 拆分只走 `lib/format.ts#splitPromptTags`（同一套权重语法与 `artist:` 前缀规则），每条词条一行；重复词条只翻一次。
-- 中文来源两级：先 `api.dictLookup`（离线 Danbooru 词典），词典没覆盖的再走 `api.translateGoogle`（密钥在「词典 → Google 翻译设置」，落盘 `data/translation.json`）。单批上限 128 条，`lib/translate.ts` 负责分批；某批失败只记错误，已拿到的中文照常显示。
-- **手改优先于自动重翻**：一格失焦触发另一侧重翻，但另一侧若已被手改就不再覆盖（`touchedRef` 按格子记）；同一格后发起的重翻覆盖先发起的，晚到的旧结果丢弃（`seqRef`）。
-- **应用写的是「改好后的最新文本」**：`TranslateCard` 用 `rowsRef` 同步镜像对照表；点「应用」时先让聚焦的格子失焦、等所有在飞的重翻落地（`pendingRef`），再用 `rowsToPrompt` 生成正文——英文行逐个用 `, ` 连接（`PROMPT_TAG_SEPARATOR`），权重原样保留。「复制英文」同一写法。
-- 写回范围在右键触发时定死：有选区是选区，没选区是整框 `0..长度`（不是光标位置），走 `InputContextMenu#replaceRange`。
-- 浮层层级取 `--z-popover`，位置按实测尺寸夹回视口，Esc / 点空白关闭。
+- **触发与范围**：`InputContextMenu` 的翻译项只在输入框上派发 `prompt-translate` 事件（detail `{ from, to }`），由 `TagSuggestTextarea` 自己切入内联模式，不新增全局状态或第二套入口。有选区时只翻与选区相交的行，其它行保持原文（写回也不改它们的正文）；没选中翻整框。
+- **拆行 / 写回**：只在 `lib/translate.ts#parseTranslateRows` / `rowsToPrompt`，底层复用 `lib/format.ts#mapPromptTags` 与 `formatTagWeight`（同一套逗号 / 换行 / 权重语法）。每行保留 `artist:` 前缀、权重、前面原始分隔符的位置与在原文里的起止偏移；写回时英文行（没译出时回落原词条）`artist:` 前缀原样保留、权重原样保留，原文该行前含换行则保留换行，其余分隔统一为 `, `（`PROMPT_TAG_SEPARATOR`）。重复项各自成行，不合并。
+- **中文来源两级**：先 `api.dictLookup`（离线 Danbooru 词典），词典没覆盖的再走 `api.translateGoogle`（密钥在「词典 → Google 翻译设置」，落盘 `data/translation.json`）；单批上限 128 条，某批失败只记错误，已拿到译文照常留下；中译英失败时逐条用本地 en 词典兜底。纯英文提示词只补中文注释、不改写正文。
+- **手改优先于自动重翻**：一格失焦触发另一侧重翻，但另一侧若已被手改就不再覆盖（`touchedRef` 按 `行 id:侧` 记）；同一格后发起的重翻覆盖先发起的，晚到的旧结果丢弃（`seqRef`）。改中文行失焦重翻英文并写回提示词；改英文行失焦重翻中文（仅注释）。删除行作废该行在飞的重翻（`seqRef` 自增），避免晚到译文把已删行写回来。
+- **退出前等重翻落地**：`pendingRef` 记录所有在飞重翻，「完成」/ Esc 会先 `blur()` 聚焦格子（可能触发一次重翻）再等它们全部落地后退出；StrictMode 双调用用 `startedRef` 挡住重复翻译，`mountedRef` 保证第二次 effect 后仍能写回。
+- **中文标点规范化**：`lib/format.ts#normalizePromptPunctuation` 把中文 / 全角标点（，。、；：！？（）【】“”‘’～等）映射为英文半角标点，只做 1:1 字符替换（长度不变，失焦自动转换不改光标 / 选区偏移）。所有提示词输入框失焦自动规范化（`TagSuggestTextarea#onBlur`）；右键菜单另有「规范化标点（中文 → 英文）」一键处理选区或整框（已规范时置灰，`InputContextMenu`）；加权前也先规范化选中文本；从历史加载参数、词库 / 组合应用到生图的回填（`GenView` prefill）同样先规范化。全角字母数字不在映射表里、原样保留。
 
 ## 写入词库的目标分组：只有一个控件（2026-12）
 
