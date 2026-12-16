@@ -36,6 +36,21 @@ const clampNum = (value: any, min: number, max: number, fallback: number): numbe
 // NAI 要求边长为 64 的倍数。
 const clampSize = (value: any): number => Math.min(2048, Math.max(64, Math.round((Number(value) || 832) / 64) * 64));
 
+/**
+ * 把超时信号与调用方传入的中止信号合并：生图队列「停止」时由主进程 abort 在飞请求。
+ * 没有外部信号时与原逻辑一致（仍是 AbortSignal.timeout）；旧运行时没有 AbortSignal.any 时退回外部信号。
+ */
+function requestSignal(timeoutMs: number, external?: any): any {
+  if (typeof AbortSignal === 'undefined') return external;
+  const signals: any[] = [];
+  if (AbortSignal.timeout) signals.push(AbortSignal.timeout(timeoutMs));
+  if (external) signals.push(external);
+  if (!signals.length) return undefined;
+  if (signals.length === 1) return signals[0];
+  const anySignal = (AbortSignal as any).any;
+  return typeof anySignal === 'function' ? anySignal(signals) : external;
+}
+
 function buildPayload(options: any = {}): any {
   const model = MODELS.some(m => m.key === options.model) ? options.model : 'nai-diffusion-5-full';
   const prompt = String(options.prompt || '').trim();
@@ -152,7 +167,8 @@ async function callApi(path: string, settings: any, body?: any, baseUrl?: string
   const request: any = { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${apiKey}`, Accept: body ? 'application/zip' : 'application/json' } };
   if (body) { request.headers['Content-Type'] = 'application/json'; request.body = JSON.stringify(body); }
   const timeout = Number(settings.timeout) || 180000;
-  if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) request.signal = AbortSignal.timeout(timeout);
+  const signal = requestSignal(timeout, settings.signal);
+  if (signal) request.signal = signal;
   // 代理由调用方注入：主进程传 net.fetch（继承系统代理/VPN），纯模块默认仍用全局 fetch。
   const loader = typeof settings.fetcher === 'function' ? settings.fetcher : fetch;
   const url = `${baseUrl || endpointOf(settings)}${path}`;
@@ -160,6 +176,7 @@ async function callApi(path: string, settings: any, body?: any, baseUrl?: string
   try {
     response = await loader(url, request);
   } catch (error: any) {
+    if (settings.signal?.aborted) throw new Error('已停止生成');
     const cause = error?.cause?.code || error?.cause?.message || error?.message || '';
     throw new Error(`连接 NovelAI 失败（${cause || '网络不可达'}）。若在国内网络，请在「账户管理 → 代理」启用系统代理或填本地代理地址后重试。`);
   }
@@ -190,13 +207,15 @@ async function generateBuiltStream(payload: any, settings: any, onFrame: (frame:
     body: JSON.stringify(payload)
   };
   const timeout = Number(settings.timeout) || 180000;
-  if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) request.signal = AbortSignal.timeout(timeout);
+  const signal = requestSignal(timeout, settings.signal);
+  if (signal) request.signal = signal;
   const loader = typeof settings.fetcher === 'function' ? settings.fetcher : fetch;
   const url = `${imageEndpointOf(settings)}/ai/generate-image-stream`;
   let response: any;
   try {
     response = await loader(url, request);
   } catch (error: any) {
+    if (settings.signal?.aborted) throw new Error('已停止生成');
     const cause = error?.cause?.code || error?.cause?.message || error?.message || '';
     throw new Error(`连接 NovelAI 流式接口失败（${cause || '网络不可达'}）`);
   }
@@ -209,6 +228,7 @@ async function generateBuiltStream(payload: any, settings: any, onFrame: (frame:
     throw new Error('流式接口没有返回可读响应体');
   }
   for await (const chunk of body) {
+    if (settings.signal?.aborted) throw new Error('已停止生成');
     for (const frame of parser.push(Buffer.from(chunk))) {
       onFrame(frame);
       if (frame.eventType === 'final') finals.push({ name: 'final', data: frame.image });

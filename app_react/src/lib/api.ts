@@ -198,7 +198,11 @@ export type ArtistApi = {
   genSettings: () => Promise<{ hasKey: boolean; model: string; groups?: string[]; favorites?: string[]; stylePresets?: any[]; charCaptions?: any[]; charPromptPresets?: any[]; generationGroup?: string; fileNamePrefix?: string; steps?: number; batchCount?: number; batchInterval?: number; keyTail?: string; endpoint?: string; accounts?: Array<{ id: string; name: string; tail: string; kind?: 'official' | 'relay'; endpoint?: string; imageEndpoint?: string; hasKey?: boolean }>; activeId?: string; proxy?: { mode: string; url: string }; subscription?: { anlas: number | null; tier: string; expiresAt: string; active: boolean }; canvasMode?: boolean; canvasLayout?: any; textView?: 'bench' | 'canvas'; promptSegments?: Array<{ id: string; name: string; text: string; negative?: string; group?: string; enabled?: boolean }>; negativeSegments?: Array<{ id: string; name: string; text: string; negative?: string; group?: string; enabled?: boolean }>; promptSegmentPresets?: Array<{ id: string; name: string; segments: Array<{ id: string; name: string; text: string; negative?: string; group?: string; enabled?: boolean }> }> }>;
   genSave: (payload: any) => Promise<any>;
   genTest: () => Promise<{ ok: boolean; subscription?: any }>;
-  genRun: (payload: any) => Promise<{ record: any; records?: any[]; summary?: any; total: number; subscription?: any }>;
+  genRun: (payload: any) => Promise<{ record: any; records?: any[]; summary?: any; total: number; subscription?: any; cancelled?: boolean }>;
+  /** 生图队列：取消在飞生成；已落盘的张仍保留为一条记录（返回结果带 cancelled: true）。 */
+  genCancel: () => Promise<{ ok: boolean; cancelled: boolean }>;
+  /** 生图队列：暂停 / 继续当前批量在张与张之间的推进（不打断正在采样的一帧）。 */
+  genPause: (paused: boolean) => Promise<{ ok: boolean; paused: boolean; running?: boolean }>;
   onGenProgress: (cb: (event: GenProgressEvent) => void) => () => void;
   /** 历史摘要列表（不含 fields / charCaptions / negative 整段快照）；全文按需 genRecord。 */
   genHistory: () => Promise<any[]>;

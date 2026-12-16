@@ -735,6 +735,10 @@ function writeGenSettings() {
 const DEFAULT_PROXY: any = { mode: 'auto', url: '' };
 let genSettings: any = { apiKey: '', model: 'nai-diffusion-5-full', endpoint: '', groups: [], accounts: [], activeId: '', steps: 14, proxy: { ...DEFAULT_PROXY }, subscription: null };
 let genBusy = false;
+// 生图队列的当前运行控制：暂停只在「张与张之间」生效（不打断正在采样的一帧）；
+// 取消会中止在飞请求（AbortController）；已落盘的张仍作为一条记录返回。
+type GenRunControl = { cancelled: boolean; paused: boolean; abort: AbortController };
+let genControl: GenRunControl | null = null;
 const accountTail = (key: any) => String(key || '').trim().slice(-6);
 // 接口地址规范化：补协议、去尾斜杠；路径前缀原样保留（部分中转要求 /v1 之类的前缀）。
 function normalizeEndpoint(value: any): string {
@@ -1127,6 +1131,23 @@ ipcMain.handle('gen:show-in-folder', (_e, rel) => {
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const safeFilePart = (value: any) => String(value || '').replace(/[\\/:*?"<>|\r\n]/g, '_').trim().slice(0, 60);
 
+/**
+ * 生图队列的等待闸门：毫秒等待拆成 250ms 小片，随时可暂停（暂停不计时）也可取消。
+ * 返回 false = 已取消，调用方应立刻结束本轮；true = 等待完成（或无需等待）。
+ */
+async function waitGenTurn(control: GenRunControl, ms: number): Promise<boolean> {
+  let remaining = Math.max(0, Number(ms) || 0);
+  while (true) {
+    if (control.cancelled) return false;
+    if (control.paused) { await sleep(100); continue; }
+    if (remaining <= 0) return true;
+    const slice = Math.min(250, remaining);
+    await sleep(slice);
+    if (control.cancelled) return false;
+    if (!control.paused) remaining -= slice;
+  }
+}
+
 ipcMain.handle('gen:run', async (event, payload = {}) => {
   if (genBusy) throw new Error('上一张还在生成，稍等一下');
   if (!activeKey()) throw new Error('先在「账户管理」里添加 NovelAI API Key');
@@ -1139,6 +1160,8 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
   // 接在哪一版后面；不传就是新开一条作品线。
   const parentId = typeof payload.parentId === 'string' ? payload.parentId.trim() : '';
   genBusy = true;
+  const control: GenRunControl = { cancelled: false, paused: false, abort: new AbortController() };
+  genControl = control;
   try {
     // 一次点击 = 一个版本：批量出的 N 张同属一版（files + seeds 一一对应），不再拆成 N 条记录。
     const now = new Date();
@@ -1158,7 +1181,12 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
     const seeds: number[] = [];
     let model = String(payload.model || genSettings.model || '');
     for (let batch = 0; batch < batchCount; batch++) {
-      if (batch > 0 && intervalMs > 0) await sleep(intervalMs);
+      if (control.cancelled) break;
+      // 张与张之间（batch > 0）：间隔等待、暂停、取消都在这里生效；暂停不计入间隔时间。
+      if (batch > 0) {
+        const turn = await waitGenTurn(control, intervalMs);
+        if (!turn) break;
+      }
       const seed = genExtras.batchSeed(payload.seed, batch, randomSeed || batch > 0);
       const userOptions = { ...payload, prompt, model: payload.model || genSettings.model, seed, count: 1 };
       const options = nai.applyEffort(userOptions);
@@ -1171,7 +1199,7 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
       // final 帧没有步号（或缺成 0），统一按「最后一步」推：进度只能往前走，不许倒回第 1 步。
       const lastStep = Math.max(0, Number(options.steps) - 1);
       let images: any[];
-      const naiOpts = naiSettings();
+      const naiOpts = { ...naiSettings(), signal: control.abort.signal };
       const canStream = naiOpts.accountKind !== 'relay';
       // 流帧是整张图的 base64：一张 2~4MB，20 多步全发会在渲染层堆出几百 MB 垃圾。
       // 逐帧预览保留观感（约 4 帧/秒），final 永远发，进度条仍按真实步号走。
@@ -1179,6 +1207,7 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
       if (canStream) {
         try {
           images = await nai.generateBuiltStream(built, naiOpts, (frame: any) => {
+            if (control.cancelled) throw new Error('已停止生成');
             const isFinal = frame.eventType === 'final';
             const now = Date.now();
             if (!isFinal && now - lastFrameSentAt < 250) return;
@@ -1195,7 +1224,9 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
               frame: { dataUrl: `data:${mime};base64,${frame.image.toString('base64')}`, seed: Number(seed) }
             });
           });
-        } catch {
+        } catch (error) {
+          // 用户点了停止：不要补普通请求，直接结束本轮（已落盘的张会在后面保留成记录）。
+          if (control.cancelled) throw error;
           // 官方接口流式中断（被掐断 SSE）时补一次普通请求：这一下可能要等几十秒，
           // 先推一个 retry 让界面把「采样步数」换成「重画中」，否则进度停在上一步看着像卡死。
           sendProgress({ stage: 'retry', runId: id, done: files.length, total: batchCount, batch });
@@ -1204,6 +1235,7 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
       } else {
         images = await nai.generateBuilt(built, naiOpts);
       }
+      if (control.cancelled) break;
       fs.mkdirSync(genImages(), { recursive: true });
       const prefix = safeFilePart(payload.fileNamePrefix);
       images.forEach((image: any) => {
@@ -1219,11 +1251,13 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
           image: { file: rel, url: pathToFileURL(abs).href, seed: Number(seed) } });
       });
     }
+    if (control.cancelled && !files.length) throw new Error('已停止生成');
     if (!files.length) throw new Error('没有返回图片');
 
     // 生成完成后同步余额并持久化缓存；与生成前的余额相减得到这次真实扣费。
     // 有订阅免费/电量抵扣时差值可能是 0，这也是有效的实测值，只有任一侧缺数才记 null。
-    const afterSub = await refreshSubscription();
+    // 取消时跳过余额刷新（尽快把已落盘的张交回渲染层），本次扣费记 null。
+    const afterSub = control.cancelled ? null : await refreshSubscription();
     const afterAnlas = afterSub?.anlas != null ? Number(afterSub.anlas) : null;
     const actualCost = beforeAnlas != null && afterAnlas != null && afterAnlas <= beforeAnlas
       ? Math.max(0, Math.round((beforeAnlas - afterAnlas) * 100) / 100)
@@ -1263,10 +1297,28 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
     const kept = lineage.trimHistory(history);
     writeGenHistory(kept);
     const withUrls = genHistoryWithUrls([record])[0];
-    return { record: withUrls, records: [withUrls], summary: genHistorySummary(record), total: kept.length, subscription: genSettings.subscription };
+    return {
+      record: withUrls, records: [withUrls], summary: genHistorySummary(record), total: kept.length,
+      subscription: genSettings.subscription,
+      ...(control.cancelled ? { cancelled: true } : {})
+    };
   } finally {
+    if (genControl === control) genControl = null;
     genBusy = false;
   }
+});
+// 生图队列控制：pause 只在当前批量的张与张之间生效（不打断正在采样的一帧，暂停不计入间隔）；
+// cancel 中止在飞请求并唤醒暂停中的等待；已落盘的张由 gen:run 正常写成一条记录（带 cancelled: true）。
+ipcMain.handle('gen:cancel', () => {
+  const control = genControl;
+  if (!control) return { ok: true, cancelled: false };
+  control.cancelled = true;
+  try { control.abort.abort(); } catch { /* 已结束 */ }
+  return { ok: true, cancelled: true };
+});
+ipcMain.handle('gen:pause', (_e, paused) => {
+  if (genControl) genControl.paused = Boolean(paused);
+  return { ok: true, paused: Boolean(genControl?.paused), running: Boolean(genControl) };
 });
 ipcMain.handle('gen:quote', (_e, payload = {}) => genExtras.estimateAnlas(payload));
 ipcMain.handle('gen:export-zip', async (_e, ids: string[]) => {

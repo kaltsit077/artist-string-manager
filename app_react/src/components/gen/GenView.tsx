@@ -7,6 +7,10 @@ import {
   setHistoryTrashed, useGenHistory
 } from '../../lib/gen-history-store';
 import { replaceArtistSpan } from '../../lib/artist-draw';
+import {
+  inheritLineage, isBusyGenerationError, isFatalGenerationError, isStoppedMessage, makeGenQueueJob, queueProgress,
+  type GenQueueJob
+} from '../../lib/gen-queue';
 import { confirmAction } from '../ui/Confirm';
 import { useLibrary } from '../../store/library';
 import {
@@ -143,6 +147,19 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   // 下一次生成接在哪一版后面；null = 新开一条作品线。
   const [lineageParent, setLineageParent] = useState<{ id: string; number: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  // 生图队列：点击生成先入队、串行执行；队列活跃时主按钮变成「加入排队」，把当前提示词与参数快照排到队尾。
+  // 队列状态用 ref 做调度真源（异步循环里读），React state 只负责把同一份内容画出来。
+  const [queueJobs, setQueueJobs] = useState<GenQueueJob[]>([]);
+  const [currentJob, setCurrentJob] = useState<GenQueueJob | null>(null);
+  const [queuePaused, setQueuePaused] = useState(false);
+  const [queueCollapsed, setQueueCollapsed] = useState(false);
+  const [queueStats, setQueueStats] = useState({ done: 0, failed: 0 });
+  const queueJobsRef = useRef<GenQueueJob[]>([]);
+  const currentJobRef = useRef<GenQueueJob | null>(null);
+  const queuePausedRef = useRef(false);
+  const queueRunningRef = useRef(false);
+  const queueStoppingRef = useRef(false);
+  const queueStatsRef = useRef({ done: 0, failed: 0 });
   // 每张落盘的进度与已到的图；runId 用来丢弃上一次生成的残留事件。
   // finishing=最后一帧已到、在等解码落盘；retry=流式断了、主进程正补一次普通请求。
   const [genProgress, setGenProgress] = useState<{
@@ -387,7 +404,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     : genProgress
       ? { phase: 'sampling', step: genProgress.step || 0, totalSteps: genProgress.totalSteps || 0,
           done: genProgress.done, total: genProgress.total }
-      : busy
+      : busy || currentJob
         ? { phase: 'preparing', step: 0, totalSteps: 0, done: 0, total: 1 }
         : null;
   const promptTags = useMemo(() => countSegmentsTags(segments), [segments]);
@@ -727,42 +744,203 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     ...overrides
   });
 
-  const generate = async () => {
+  // 队列异步流程里要用到「最新一次渲染」的参数与界面回调：都从 ref 取，避免闭包停在点击那一刻。
+  const latestRef = useRef<any>({});
+  latestRef.current = { params, settings, doQuote, revealPreview, toast };
+
+  const syncQueueState = () => {
+    setQueueJobs([...queueJobsRef.current]);
+    setCurrentJob(currentJobRef.current);
+    setQueueStats({ ...queueStatsRef.current });
+  };
+
+  /** 一个队列任务成功后的收尾：与原来单次生成完全同一套（结果、种子、版本线、历史摘要、看图窗、偏好落盘）。 */
+  const applyGenerationResult = (res: any) => {
+    const cur = latestRef.current;
+    if (res?.subscription) setSettings((prev: any) => ({ ...prev, subscription: res.subscription }));
+    const first = res?.record || res?.records?.[0] || null;
+    setResult(first);
+    if (cur.params.seedMode === 'random') {
+      const usedSeed = first?.params?.seeds?.[0] ?? first?.params?.seed;
+      if (usedSeed != null && Number.isFinite(Number(usedSeed))) setParams((prev: any) => ({ ...prev, seed: Number(usedSeed) }));
+    }
+    // 一次点击是一个版本，批量 N 张同属这条记录。
+    const count = first?.images?.length || first?.files?.length || 1;
+    if (res?.cancelled) toast(`已停止生成，已保留 ${count} 张`);
+    else toast(`已生成 ${count} 张（第 ${Number(first?.number) || 1} 版，共 ${res?.total ?? 0} 版）`);
+    // 生成完把「接续点」挪到新版本，下一次改动才会继续长在同一条线上。
+    if (first?.id) {
+      setLineageParent({ id: String(first.id), number: Number(first.number) || 1 });
+      // 后面还排着的任务接到刚生成的这一版：排队（连点生成），整条队列保持同一条作品线，不岔开。
+      const nextJobs = inheritLineage(queueJobsRef.current, String(first.id));
+      if (nextJobs !== queueJobsRef.current) {
+        queueJobsRef.current = nextJobs;
+        setQueueJobs(nextJobs);
+      }
+    }
+    if (res?.summary) applyRunSummary(res.summary);
+    else void refreshHistoryIfStale(0);
+    // 出图后把结果交回画布里的看图窗（左图），不再另弹大图；窗口自适应由图片 onLoad 接手。
+    if (first?.images?.[0]?.url) cur.revealPreview();
+    // 并把左图切到这张新图：新记录插到历史头部时，看图窗的稳定标识仍指向旧图，不主动投递就会停在旧图上。
+    // 复用「加载参数」的同一套 focus 投递（按 at 去重、只动左图），对照模式的右图不受影响。
+    if (first?.id) setPreviewFocus({ id: String(first.id), index: 0, at: Date.now() });
+    void cur.doQuote();
+    // 生成时把与这次出图相关的偏好一起落盘：步数即使没等到防抖计时器也不会丢。
+    void saveSettings({ fileNamePrefix: cur.params.fileNamePrefix, generationGroup: cur.params.group,
+      batchCount: cur.params.batchCount, batchInterval: cur.params.batchInterval, steps: cur.params.steps });
+  };
+
+  /** 调主生成接口；若被 AI 授权生图 / 抽卡短暂占用（「上一张还在生成」），等锁释放再重试，不算失败。 */
+  const callGenRun = async (job: GenQueueJob): Promise<any> => {
+    if (!api) throw new Error('接口未就绪');
+    let waits = 0;
+    while (true) {
+      if (queueStoppingRef.current) return null;
+      try {
+        return await api.genRun(job.payload);
+      } catch (err: any) {
+        const message = String(err?.message || err);
+        // 停止途中被中止：调用方按「已停止」处理，不当作失败。
+        if (queueStoppingRef.current) return null;
+        if (isBusyGenerationError(message) && waits < 120) {
+          waits += 1;
+          await new Promise<void>(resolve => { window.setTimeout(resolve, 500); });
+          continue;
+        }
+        throw err;
+      }
+    }
+  };
+
+  /** 队列泵：一次只跑一个 gen:run；暂停在任务之间生效，停止会清空等待并取消当前任务。 */
+  const pumpQueue = async () => {
+    if (queueRunningRef.current) return;
+    queueRunningRef.current = true;
+    try {
+      while (!queueStoppingRef.current) {
+        if (!queueJobsRef.current.length) break;
+        // 暂停：当前任务不改，后续任务等「继续」再出队；暂停中也可以直接停止 / 清空排队。
+        while (queuePausedRef.current && !queueStoppingRef.current && queueJobsRef.current.length > 0) {
+          await new Promise<void>(resolve => { window.setTimeout(resolve, 120); });
+        }
+        if (queueStoppingRef.current) break;
+        const next = queueJobsRef.current[0];
+        if (!next) break;
+        queueJobsRef.current = queueJobsRef.current.slice(1);
+        currentJobRef.current = next;
+        syncQueueState();
+        progressRunId.current = ''; streamRevealed.current = '';
+        setGenProgress(null); setLiveFrame(null);
+        latestRef.current.revealPreview(); // 准备阶段就把看图窗叫到最前，让「正在准备生成」卡片可见
+        let ok = false;
+        let fatal = false;
+        try {
+          const res = await callGenRun(next);
+          if (res) {
+            applyGenerationResult(res);
+            ok = true;
+          } else if (queueStoppingRef.current) {
+            // 停止时主进程没有产出任何图（请求被中止）：给一个明确的收尾提示。
+            toast('已停止生成');
+          }
+        } catch (err: any) {
+          const message = String(err?.message || err);
+          if (queueStoppingRef.current || isStoppedMessage(message)) {
+            toast('已停止生成');
+          } else {
+            fatal = isFatalGenerationError(message);
+            const cleared = fatal ? queueJobsRef.current.length : 0;
+            toast(fatal && cleared > 0
+              ? `生成失败：${message}。已清空剩余 ${cleared} 个排队任务`
+              : `生成失败：${message}`);
+          }
+        } finally {
+          currentJobRef.current = null;
+          setGenProgress(null); setLiveFrame(null); progressRunId.current = ''; streamRevealed.current = '';
+          if (ok) queueStatsRef.current = { ...queueStatsRef.current, done: queueStatsRef.current.done + 1 };
+          else if (!queueStoppingRef.current) queueStatsRef.current = { ...queueStatsRef.current, failed: queueStatsRef.current.failed + 1 };
+          syncQueueState();
+        }
+        if (fatal) {
+          // 鉴权 / Key / 空提示词这类确定性错误：后续任务同样会失败，清空排队并结束本轮队列。
+          if (queueJobsRef.current.length > 0) {
+            queueJobsRef.current = [];
+            syncQueueState();
+          }
+          break;
+        }
+      }
+    } finally {
+      queueRunningRef.current = false;
+      currentJobRef.current = null;
+      queueStoppingRef.current = false;
+      if (queuePausedRef.current) {
+        queuePausedRef.current = false;
+        setQueuePaused(false);
+        void api?.genPause(false);
+      }
+      if (queueJobsRef.current.length === 0) queueStatsRef.current = { done: 0, failed: 0 };
+      syncQueueState();
+      // 停止的一瞬间如果又点了生成，重新拉起循环，避免任务停在等待列表里没人跑。
+      if (queueJobsRef.current.length > 0) queueMicrotask(() => { void pumpQueue(); });
+    }
+  };
+
+  /** 点击「生成 / 加入排队」：把当前提示词与参数定格成一个队列任务；空闲时立即开跑。 */
+  const generate = () => {
     if (!api) return;
     const text = cleanField(prompt);
     if (!text) return toast('提示词还是空的，先在分段里填内容');
     if (!settings?.hasKey) return toast('请先填写并保存 NovelAI API Key');
-    setBusy(true); progressRunId.current = ''; streamRevealed.current = ''; setGenProgress(null); setLiveFrame(null);
-    revealPreview(); // 准备阶段就把看图窗叫到最前，让「正在准备生成」卡片可见
-    toast('生成中…');
-    try {
-      const res = await api.genRun(buildGenerationPayload({ prompt: text }));
-      if (res?.subscription) setSettings((prev: any) => ({ ...prev, subscription: res.subscription }));
-      const first = res?.record || res?.records?.[0] || null;
-      setResult(first);
-      if (params.seedMode === 'random') {
-        const usedSeed = first?.params?.seeds?.[0] ?? first?.params?.seed;
-        if (usedSeed != null && Number.isFinite(Number(usedSeed))) setParams((prev: any) => ({ ...prev, seed: Number(usedSeed) }));
-      }
-      // 一次点击是一个版本，批量 N 张同属这条记录。
-      const count = first?.images?.length || first?.files?.length || 1;
-      toast(`已生成 ${count} 张（第 ${Number(first?.number) || 1} 版，共 ${res?.total ?? 0} 版）`);
-      // 生成完把「接续点」挪到新版本，下一次改动才会继续长在同一条线上。
-      if (first?.id) setLineageParent({ id: String(first.id), number: Number(first.number) || 1 });
-      if (res?.summary) applyRunSummary(res.summary);
-      else void refreshHistoryIfStale(0);
-      // 出图后把结果交回画布里的看图窗（左图），不再另弹大图；窗口自适应由图片 onLoad 接手。
-      if (first?.images?.[0]?.url) revealPreview();
-      // 并把左图切到这张新图：新记录插到历史头部时，看图窗的稳定标识仍指向旧图，不主动投递就会停在旧图上。
-      // 复用「加载参数」的同一套 focus 投递（按 at 去重、只动左图），对照模式的右图不受影响。
-      if (first?.id) setPreviewFocus({ id: String(first.id), index: 0, at: Date.now() });
-      void doQuote();
-      // 生成时把与这次出图相关的偏好一起落盘：步数即使没等到防抖计时器也不会丢。
-      void saveSettings({ fileNamePrefix: params.fileNamePrefix, generationGroup: params.group,
-        batchCount: params.batchCount, batchInterval: params.batchInterval, steps: params.steps });
-    } catch (e: any) {
-      toast(`生成失败：${e?.message || e}`);
-    } finally { setBusy(false); progressRunId.current = ''; setGenProgress(null); setLiveFrame(null); }
+    const payload = buildGenerationPayload({ prompt: text });
+    const modelKey = String(payload.model || '');
+    const modelLabel = options.models.find((item: any) => item.key === modelKey)?.label || modelKey;
+    const job = makeGenQueueJob(payload, { modelLabel });
+    queueJobsRef.current = [...queueJobsRef.current, job];
+    syncQueueState();
+    toast(queueRunningRef.current ? `已加入排队（等待 ${queueJobsRef.current.length} 个）` : '生成中…');
+    void pumpQueue();
+  };
+
+  /** 暂停 / 继续：当前这一张（或多张批量的当前张）不打断，后续等「继续」再出队。 */
+  const toggleQueuePause = async () => {
+    if (!queueRunningRef.current) return;
+    const next = !queuePausedRef.current;
+    queuePausedRef.current = next;
+    setQueuePaused(next);
+    try { await api?.genPause(next); } catch { /* 主进程已结束/未在跑：渲染层暂停仍然生效 */ }
+  };
+
+  /** 清空排队：只移除等待中的任务，正在跑的那张继续。 */
+  const clearQueueWaiting = () => {
+    if (!queueJobsRef.current.length) return;
+    queueJobsRef.current = [];
+    syncQueueState();
+    toast(currentJobRef.current ? '已清空排队，当前这张继续' : '已清空排队');
+  };
+
+  /** 移出等待中的某一个任务。 */
+  const removeQueueJob = (id: string) => {
+    const before = queueJobsRef.current.length;
+    queueJobsRef.current = queueJobsRef.current.filter(job => job.id !== id);
+    if (queueJobsRef.current.length === before) return;
+    syncQueueState();
+    toast('已移出排队');
+  };
+
+  /** 停止：清空等待并取消当前任务；已经落盘的张由主进程保留成一条记录（带 cancelled 标记）。 */
+  const stopQueue = async () => {
+    if (!queueRunningRef.current && !queueJobsRef.current.length) return;
+    queueStoppingRef.current = true;
+    queuePausedRef.current = false;
+    setQueuePaused(false);
+    if (queueJobsRef.current.length) {
+      queueJobsRef.current = [];
+      syncQueueState();
+    }
+    if (currentJobRef.current) toast('正在停止生成…');
+    try { await api?.genCancel(); } catch { /* 主进程已结束就无需再取消 */ }
   };
 
   // 抽卡候选逐张走主生成接口：参数来自模块内的独立设置，提示词是固定正文 + 这版画师串。
@@ -1524,6 +1702,9 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     </aside>
   );
 
+  const queueActive = Boolean(currentJob) || queueJobs.length > 0;
+  const queueCounts = queueProgress(queueStats, queueJobs.length, Boolean(currentJob));
+
   return (
     <div className="gen-view">
       <div className="gen-bar">
@@ -1589,9 +1770,68 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
             ? <span className="cost-remaining"> · 订阅条件内免费</span>
             : quote.remainingCount != null && <span className="cost-remaining"> · 还够约 {quote.remainingCount} 张</span>}
         </span>}
-        {genProgress && <span className="gen-progress" role="status" aria-live="polite">{progressLabel(genProgress)}</span>}
-        <button type="button" className="primary" onClick={generate} disabled={busy}>{busy ? '处理中…' : '生成'}</button>
+        {currentJob && (
+          <span className="gen-progress" role="status" aria-live="polite">
+            {queueCounts.total > 1 ? `队列 ${queueCounts.done + queueCounts.failed + 1}/${queueCounts.total} · ` : ''}
+            {queuePaused ? '已暂停 · ' : ''}
+            {genProgress ? progressLabel(genProgress) : '准备中…'}
+          </span>
+        )}
+        <button type="button" className="primary" onClick={generate} disabled={busy}>
+          {busy ? '处理中…' : queueActive ? '加入排队' : '生成'}
+        </button>
       </div>
+      {queueActive && (
+        <div className="gen-queue-panel" role="region" aria-label="生图队列">
+          <div className="gen-queue-head">
+            <strong className="gen-queue-title">生图队列</strong>
+            <span className="gen-queue-stat">
+              {queueCounts.finished}/{queueCounts.total}
+              {queueCounts.failed > 0 ? ` · 失败 ${queueCounts.failed}` : ''}
+              {queueCounts.waiting > 0 ? ` · 等待 ${queueCounts.waiting}` : ''}
+              {queuePaused ? ' · 已暂停' : ''}
+            </span>
+            <span className="grow" />
+            <button type="button" className="quiet xs" onClick={() => void toggleQueuePause()}
+              title="暂停：当前这张继续，后续任务等「继续」再开始；多张批量在两张之间暂停">
+              {queuePaused ? '继续' : '暂停'}
+            </button>
+            {queueJobs.length > 0 && (
+              <button type="button" className="quiet xs" onClick={clearQueueWaiting}>清空排队</button>
+            )}
+            <button type="button" className="quiet xs" onClick={() => setQueueCollapsed(value => !value)}>
+              {queueCollapsed ? '展开' : '收起'}
+            </button>
+            <button type="button" className="danger xs" onClick={() => void stopQueue()} title="停止当前任务并清空排队">停止</button>
+          </div>
+          <div className="gen-queue-progress" role="progressbar" aria-label="队列进度"
+            aria-valuemin={0} aria-valuemax={100} aria-valuenow={queueCounts.pct}>
+            <div className="gen-queue-progress-fill" style={{ width: `${queueCounts.pct}%` }} />
+          </div>
+          {!queueCollapsed && (
+            <ul className="gen-queue-list">
+              {currentJob && (
+                <li className="gen-queue-item is-running">
+                  <span className="gen-queue-spinner" aria-hidden="true" />
+                  <span className="gen-queue-label" title={currentJob.prompt}>{currentJob.label}</span>
+                  <span className="gen-queue-meta">{currentJob.meta}</span>
+                  <span className="gen-queue-state" role="status" aria-live="polite">
+                    {queuePaused ? '已暂停 · 当前张完成后停' : genProgress ? progressLabel(genProgress) : '准备中…'}
+                  </span>
+                </li>
+              )}
+              {queueJobs.map(job => (
+                <li key={job.id} className="gen-queue-item">
+                  <span className="gen-queue-label" title={job.prompt}>{job.label}</span>
+                  <span className="gen-queue-meta">{job.meta}</span>
+                  <button type="button" className="gen-queue-remove" onClick={() => removeQueueJob(job.id)}
+                    title="移出队列" aria-label="移出队列">×</button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       {tab === 'image' ? renderImg2imgBench()
         : tab === 'text' && BENCH_ENABLED && textView === 'bench' ? renderTextBench()

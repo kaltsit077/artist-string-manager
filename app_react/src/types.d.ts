@@ -13,6 +13,8 @@ declare global {
       genSave: (payload: any) => Promise<any>;
       genTest: () => Promise<any>;
       genRun: (payload: any) => Promise<any>;
+      genCancel: () => Promise<any>;
+      genPause: (paused: boolean) => Promise<any>;
       genHistory: () => Promise<any>;
       genDelete: (id: any) => Promise<any>;
       genOpenFolder: () => Promise<any>;

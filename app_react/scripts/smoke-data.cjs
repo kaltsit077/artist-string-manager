@@ -100,10 +100,11 @@ finally { Module._load = origLoad; }
   // + 8 个性能通道（data:stamp / images:first-many / gen:history-stamp / gen:record / gen:history-patch /
   //   gen:history-patch-many / gen:history-remove-images / gen:convert-commit，懒加载与乐观更新）
   // + 2 个法典通道（codex:load / codex:update，所长 NovelAI 个人法典：不内置数据，首次拉取并缓存）
-  // 实测口径（隔离副本探测）：主进程 76 + AI 26 = 102；此前注释按 90 计漏了 2 个主进程通道，一并校正。
+  // + 2 个生图队列通道（gen:cancel / gen:pause：停止在飞生成、暂停张与张之间的推进）
+  // 实测口径（隔离副本探测）：主进程 78 + AI 26 = 104；此前注释按 90 计漏了 2 个主进程通道，一并校正。
   // − 2 个小窗通道（quick:groups-save / window:quick-topmost）：小窗并入词库本体后，
   //   两个窗口共用 groups:save 与 window:topmost，不再有独立写盘与置顶通道。
-  check('注册 IPC 通道 = 102（主进程 76 + AI 26；含法典 2 个）', () => assert.equal(handlers.size, 102));
+  check('注册 IPC 通道 = 104（主进程 78 + AI 26；含法典 2 个 + 生图队列 2 个）', () => assert.equal(handlers.size, 104));
   check('store:root 指向副本目录', () => {
     const root = handlers.get('store:root')();
     assert.equal(path.resolve(root), path.resolve(COPY_DIR));
@@ -264,6 +265,19 @@ finally { Module._load = origLoad; }
     });
   } finally {
     globalThis.fetch = realFetch;
+  }
+
+  // 生图队列控制：没有在跑的生成时，pause / cancel 都应安全返回（不抛异常、不改变状态）。
+  {
+    const paused = await handlers.get('gen:pause')({}, true);
+    const cancelled = await handlers.get('gen:cancel')({});
+    check('gen:pause / gen:cancel 无活动生成时安全返回', () => {
+      assert.equal(paused.ok, true);
+      assert.equal(paused.paused, false);
+      assert.equal(paused.running, false);
+      assert.equal(cancelled.ok, true);
+      assert.equal(cancelled.cancelled, false);
+    });
   }
 
   check('真实 data 三个核心 JSON 哈希不变', () => {

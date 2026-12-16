@@ -91,3 +91,51 @@ button.xs { height: var(--h-xs); padding: 0 9px; font-size: var(--fs-sm); border
 .gen-bar .prompt-mode { flex: 0 0 auto; }
 .gen-bar .prompt-mode button { flex: 0 0 auto; height: 24px; padding: 0 9px; white-space: nowrap; }
 .gen-bar .primary { min-width: 104px; height: var(--h-md); padding: 0 16px; font-size: 13px; }
+
+/* ===== 生图队列：操作条下方的可折叠面板（点击生成入队、串行执行） =====
+   只在队列活跃（有当前任务或等待任务）时出现；列表最高 120px 内滚动，收起点进度条仍可见。 */
+.gen-queue-panel {
+  flex: none; margin: 8px 12px 0; padding: 6px 10px 8px;
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
+  box-shadow: var(--sh-1); font-size: var(--fs-sm);
+}
+.gen-queue-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.gen-queue-title { color: var(--text); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.gen-queue-stat {
+  color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+.gen-queue-head button { flex: none; height: var(--h-xs); padding: 0 8px; font-size: var(--fs-xs); }
+.gen-queue-progress { height: 3px; margin: 6px 0; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
+.gen-queue-progress-fill { height: 100%; border-radius: 99px; background: var(--accent); transition: width .2s ease; }
+.gen-queue-list {
+  list-style: none; margin: 0; padding: 0; max-height: 120px; overflow: auto;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.gen-queue-item { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 3px 4px; border-radius: 4px; }
+.gen-queue-item.is-running { background: var(--accent-softer); }
+.gen-queue-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.gen-queue-item.is-running .gen-queue-label { font-weight: 600; }
+.gen-queue-meta, .gen-queue-state {
+  flex: none; color: var(--muted); font-size: var(--fs-xs);
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.gen-queue-state { color: var(--accent-down); }
+.gen-queue-spinner {
+  flex: none; width: 10px; height: 10px; border: 1.5px solid var(--accent-line); border-top-color: var(--accent);
+  border-radius: 50%; animation: gen-queue-spin .9s linear infinite;
+}
+@keyframes gen-queue-spin { to { transform: rotate(360deg); } }
+.gen-queue-remove {
+  flex: none; display: grid; place-items: center; width: 18px; height: 18px; padding: 0;
+  border: 0; border-radius: 4px; background: transparent; color: var(--faint);
+  cursor: pointer; font-size: 13px; line-height: 1;
+}
+.gen-queue-remove:hover { background: var(--surface-3); color: var(--danger); }
+@media (max-width: 760px) {
+  .gen-queue-meta { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gen-queue-spinner { animation: none; }
+  .gen-queue-progress-fill { transition: none; }
+}

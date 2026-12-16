@@ -54,6 +54,9 @@ contextBridge.exposeInMainWorld('artistApp', {
   genSave: (p: any) => ipcRenderer.invoke('gen:save', p),
   genTest: () => ipcRenderer.invoke('gen:test'),
   genRun: (p: any) => ipcRenderer.invoke('gen:run', p),
+  // 生图队列控制：取消在飞生成 / 暂停张与张之间的推进（不是打断单张采样）。
+  genCancel: () => ipcRenderer.invoke('gen:cancel'),
+  genPause: (paused: any) => ipcRenderer.invoke('gen:pause', paused),
   // 生成进度回推：返回取消订阅函数，渲染层卸载/换页时不会留下监听器。
   onGenProgress: (cb: (evt: any) => void) => {
     const listener = (_e: unknown, evt: any) => cb(evt);
