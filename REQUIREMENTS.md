@@ -28,7 +28,7 @@
 ### 暂缓事项
 
 - 文生图三栏工作台：`GenView#BENCH_ENABLED = false` 暂停，恢复时改回 `true`，不要另写一套三栏。
-- AI 创作助手阶段 2 及以后：设计见 `docs/AI-PHASE2-PLAN.md`，未批准实施。AI 助手与漫画工作流的总纲策划见 `docs/NOVELAI-AGENT-MANGA-PLAN.md`（`proposed`，未批准），差距与文件速查见 `docs/VIBE-MANGA-AGENT-BRIEF.md`。
+- AI 创作助手阶段 2 及以后：设计见 `docs/AI-PHASE2-PLAN.md`，未批准实施。AI 助手与漫画工作流的总纲策划见 `docs/NOVELAI-AGENT-MANGA-PLAN.md`（`proposed`，未批准），差距与文件速查见 `docs/VIBE-MANGA-AGENT-BRIEF.md`。P0 项目审查已完成（只读、未改代码）：结论见 `docs/P0-ARCHITECTURE-REVIEW.md`，漫画数据结构方案见 `docs/decisions/ADR-0007-comic-project-data.md`（均 `proposed`）；编号统一与阶段 3 收口待用户拍板后方可开工 P1。
 - macOS / Linux 发布形态：`[UNKNOWN]` 是否需要，当前只按 Windows 开发。
 
 ## 3. 需求管理规则
