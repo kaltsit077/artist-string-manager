@@ -1,8 +1,8 @@
 # Vibe Manga × AI 助手：差距与文件改动速查
 
-> 状态：`proposed`（**未批准，不改代码**）。2026-12-16。
+> 状态：速查索引（总纲 `proposed`）；**P0 原则上通过、P1 已批准开工**（2026-12-16 用户拍板）。
 > 本文是**速查索引**，不是策划正文。完整策划（目标、P0–P8 阶段、MVP、数据原则、验收、流程）见 [NOVELAI-AGENT-MANGA-PLAN.md](NOVELAI-AGENT-MANGA-PLAN.md)。
-> 两份文档都是 `proposed`，不得据此直接写代码；P1 的详细实施另见 [AI-PHASE2-PLAN.md](AI-PHASE2-PLAN.md)。
+> P1 实施以 [AI-PHASE2-PLAN.md](AI-PHASE2-PLAN.md) 为准；P0 审查见 [P0-ARCHITECTURE-REVIEW.md](P0-ARCHITECTURE-REVIEW.md)。不得据本索引扩大需求范围。
 
 ## 1. 用户工作流（来源：用户 2026-12-16 自述）
 
@@ -22,7 +22,7 @@
 ## 2. 现状三条硬事实 `[CONFIRMED]`
 
 - AI 助手：阶段 1 完成（能连、能聊、能停、能存）；`systemText` 一直空，无预设、无工具、无视觉、无写回、无生图触发。`data/ai/presets.json` 是 `{"version":1,"presets":[]}`。
-- 生图与漫画：NAI 链路、历史、分段、词库都已实现；漫画卡是**单图** `ComicPicture={src,original?,crop?}`，没有项目/分镜/版式数据。
+- 生图与漫画：NAI 链路、历史、分段、词库都已实现；漫画卡是**多图拼接的单卡** `ComicCardData.images: ComicPicture[]`（`ComicPicture={src,original?,crop?,offsetX?}`），没有项目/分镜/版式数据。
 - 角色位置并非全无：`gen-extras.ts:159` 已写 `centers:[{x:0.5,y:0.5}]`，`nai-api.ts:91` 有 `use_coords:false/use_order:true`，V5 上限 22 已实现。`CompiledPrompt.position` 应在其上扩展，不另起坐标系统。
 
 ## 3. 差距归属（详见总纲 §3）
@@ -58,13 +58,11 @@
 - 系统预设含编译契约的输出槽位；用户可克隆不可改原件；阶段 P1 不允许 AI 自动改生图页。
 - 写回按 `segmentId` + `expectedRevision`，保留停用段与注释行，未确认前正文一字不变。
 - 生图走一次性票据 + 现有 `gen:run`，无第二套 NAI 客户端与写盘路径。
-- 视觉走 `ai:ref-add`，不开放任意路径读图；`vision:false` 时禁止加图。
+- 视觉走 P1 **新建**的 `ai:ref-add`/`ai:ref-remove`（阶段 1 没有、`ai:image` 按方案 §8.1 吸收掉），不开放任意路径读图、不复用有绝对路径分支的 `image:base64`；`vision:false` 时禁止加图。
 - 漫画整页**默认无字**；原始整页图不可被拆分图覆盖。
 
-## 6. 待拍板
+## 6. 拍板状态（2026-12-16）
 
-1. 写回 / 提案 / 授权生图是阶段 3 还是阶段 4（两份方案文档不一致）。
-2. 编译契约与分镜规则是否作为系统预设随包发布。
-3. P1（AI 助手阶段 2）是否解冻。
-4. 漫画扩展确认独立立项，顺序 P4 → P6 → P5。
-5. 工作流库放 `docs/` 还是独立目录。
+已拍板：① 写回 / 提案 / 授权生图归属**阶段 3**；② P2 Prompt Compiler **独立正式需求**、不并入 P1；③ P1 已解冻开工（REQ-015）；④ ADR-0007 方案 B 原则批准（字段草案）；⑤ NAI V5 API 实测「待验证」，不阻塞 P1/P2/P3，为 P4 开工前置。
+
+仍待定（不阻塞 P1）：编译契约/分镜规则是否随包发布；漫画扩展立项顺序（P4→P6→P5）与 V5 实测；工作流库放 `docs/` 还是独立目录。
