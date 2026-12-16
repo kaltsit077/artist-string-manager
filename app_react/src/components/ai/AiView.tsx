@@ -50,7 +50,7 @@ export function AiView() {
   const currentModel = models.find(model => model.id === current?.modelId) || null;
   const provider = currentModel ? providers?.providers.find(item => item.id === currentModel.providerId) : null;
   const task = current?.task || 'chat';
-  const taskLabel = ({ chat: '对话', reverse: '反推', optimize: '优化', diagnose: '诊断', style: '风格', batch: '批量' } as Record<string, string>)[task] || task;
+  const taskLabel = ({ chat: '对话', reverse: '反推', optimize: '优化', compile: '提示词编译', propose: '修改提案', diagnose: '诊断', style: '风格', batch: '批量' } as Record<string, string>)[task] || task;
   const activePreset = presets?.presets.find(item => item.id === current?.presetId)
     || presets?.system.find(item => item.id === current?.presetId);
 

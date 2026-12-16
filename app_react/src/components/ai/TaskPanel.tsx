@@ -12,6 +12,7 @@ const TASKS: Array<{ id: AiTask; label: string; ready: boolean; hint?: string }>
   { id: 'reverse', label: '图片反推', ready: true },
   { id: 'optimize', label: '提示词优化', ready: true },
   { id: 'compile', label: '提示词编译', ready: true },
+  { id: 'propose', label: '修改提案', ready: true },
   { id: 'diagnose', label: '诊断', ready: false, hint: '阶段 5' },
   { id: 'style', label: '风格', ready: false, hint: '阶段 5' },
   { id: 'batch', label: '批量', ready: false, hint: '阶段 6' }
@@ -98,6 +99,25 @@ export function TaskPanel() {
           ))}
         </select>
         <small className="muted small-text">不选则回落对话路由的模型；编译会把当前分段、画师串候选与词库只读带给模型。</small>
+      </label>
+
+      <label className="ai-field-block">
+        <span>提案模型（全局路由）</span>
+        <select className="ai-field small" value={String(routes.propose || '')}
+          onChange={event => {
+            const api = getApi();
+            if (!api) return;
+            void api.aiRouteSave({ ...routes, propose: event.target.value }).then(result => {
+              if (!result.ok) setNotice(result.message);
+              else void refreshProviders();
+            });
+          }}>
+          <option value="">{routes.chat ? `回落：${models.find(m => m.id === routes.chat)?.displayName || routes.chat}` : '未设置'}</option>
+          {models.map(model => (
+            <option key={model.id} value={model.id}>{model.displayName}</option>
+          ))}
+        </select>
+        <small className="muted small-text">修改提案会只读带上当前分段、参数与词库；写回要你在提案卡上点「应用」，模型自己改不了数据。</small>
       </label>
 
       <label className="ai-field-block">

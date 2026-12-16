@@ -3,7 +3,9 @@ import { Check, Copy, Loader2, Square } from 'lucide-react';
 import { getApi } from '../../lib/api';
 import { messageText } from '../../store/ai';
 import { parseCompiledPrompt } from '../../lib/compiled';
+import { parseProposal } from '../../lib/proposal';
 import { CompiledCard } from './CompiledCard';
+import { ProposalCard } from './ProposalCard';
 import type { AiMessage, AiSession, AiTask } from '../../../electron/lib/ai/types';
 
 // 消息流：用户消息靠右窄块，助手消息占满；流式时显示光标，停止/失败各自留痕。
@@ -19,7 +21,7 @@ function UsageLine({ message }: { message: AiMessage }) {
   );
 }
 
-function MessageBlock({ message, task }: { message: AiMessage; task: AiTask }) {
+function MessageBlock({ message, task, session }: { message: AiMessage; task: AiTask; session: AiSession }) {
   const api = getApi();
   const [copied, setCopied] = useState(false);
   const text = messageText(message);
@@ -27,6 +29,12 @@ function MessageBlock({ message, task }: { message: AiMessage; task: AiTask }) {
   const isUser = message.role === 'user';
   // P2：compile 任务的回答若可解析成 CompiledPrompt，就渲染结构卡片；否则回落原文。
   const compiled = !isUser && !streaming && task === 'compile' ? parseCompiledPrompt(text) : null;
+  // P3：propose 任务的回答解析成修改提案卡片；回执（应用/忽略/冲突、授权生成）来自会话。
+  const proposal = !isUser && !streaming && task === 'propose' ? parseProposal(text) : null;
+  const record = proposal ? (session.proposals || []).find(item => item.messageId === message.id) : undefined;
+  const receipt = proposal
+    ? [...(session.actions || [])].reverse().find(item => item.messageId === message.id)
+    : undefined;
 
   const copy = async () => {
     if (!text) return;
@@ -54,6 +62,8 @@ function MessageBlock({ message, task }: { message: AiMessage; task: AiTask }) {
       )}
       {compiled ? (
         <CompiledCard result={compiled} />
+      ) : proposal ? (
+        <ProposalCard messageId={message.id} proposal={proposal} record={record} receipt={receipt} />
       ) : (
         <div className="ai-msg-body">
           {text || (streaming ? <span className="ai-caret" aria-label="正在输入" /> : <span className="muted small-text">（空）</span>)}
@@ -109,14 +119,16 @@ export function MessageStream({ session, sending }: { session: AiSession | null;
     return (
       <div className="ai-stream ai-empty">
         <p className="muted">这个会话还没开始。</p>
-        <p className="muted small-text">下面写第一句就行——阶段 1 只有纯对话，图片反推与提示词提案在后续阶段接入。</p>
+        <p className="muted small-text">下面写第一句就行；图片反推、提示词编译与修改提案可在右栏「任务模式」里切换。</p>
       </div>
     );
   }
 
   return (
     <div className="ai-stream" ref={boxRef} onScroll={onScroll}>
-      {session.messages.map(message => <MessageBlock key={message.id} message={message} task={session.task} />)}
+      {session.messages.map(message => (
+        <MessageBlock key={message.id} message={message} task={session.task} session={session} />
+      ))}
       {sending && !session.messages.some(message => message.status === 'streaming') && (
         <p className="ai-waiting"><Loader2 size={13} className="ai-spin" /> 正在等待响应…</p>
       )}

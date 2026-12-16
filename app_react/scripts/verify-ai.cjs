@@ -52,6 +52,10 @@ const context = loadModule('electron/lib/ai/context.ts');
 const presets = loadModule('electron/lib/ai/presets.ts');
 const vision = loadModule('electron/lib/ai/vision.ts');
 const compiled = loadModule('src/lib/compiled.ts');
+const proposals = loadModule('electron/lib/ai/proposals.ts');
+const tools = loadModule('electron/lib/ai/tools.ts');
+const approval = loadModule('electron/lib/ai/approval.ts');
+const proposalReexport = loadModule('src/lib/proposal.ts');
 
 let pass = 0;
 let fail = 0;
@@ -773,6 +777,158 @@ const jsonFetcher = (status, body) => async () => ({
     }));
     assert.equal(clamped.characterPrompts.length, 22);
     assert.deepEqual(clamped.characterPrompts[0].position, { x: 1, y: 0 });
+  });
+
+  // ===== P3：工具 / 提案 / 授权执行 =====
+  check('P3：系统预设含修改提案；工具清单仅 propose 任务可见', () => {
+    const proposePreset = presets.SYSTEM_PRESETS.find(item => item.id === 'sys_propose_v1');
+    assert.ok(proposePreset);
+    assert.equal(proposePreset.task, 'propose');
+    assert.equal(proposePreset.output.format, 'json');
+    assert.equal(presets.normalizeTask('propose'), 'propose');
+    assert.equal(providers.normalizeRoutes({ propose: 'm1' }, [{ id: 'm1', caps: { vision: false } }]).propose, 'm1');
+    assert.ok(tools.toolsForTask('propose').length >= 5);
+    assert.equal(tools.toolsForTask('chat').length, 0);
+    const text = presets.composeSystemPrompt({
+      task: 'propose', preset: null,
+      vars: { tools: tools.toolsForTask('propose') }
+    });
+    assert.ok(text.includes('【可用工具】'));
+    assert.ok(text.includes('propose_edits'));
+    assert.ok(text.includes('由用户确认后由应用层执行'));
+  });
+
+  check('P3：parseProposal 解析代码块/裸 JSON/非法文本，渲染层与主进程共用实现', () => {
+    const draft = {
+      summary: '收紧构图段',
+      edits: [{ target: 'prompt', segmentId: 'seg-1', field: 'text', before: '1girl, solo', after: '1girl, solo, upper body' }],
+      paramEdits: [{ key: 'steps', before: 14, after: 20 }],
+      artistSuggestions: [{ name: '美观写实', reason: '更贴近描述' }],
+      action: { tool: 'generate', args: { prompt: '1girl, upper body', steps: 20, width: 832, height: 1216 } }
+    };
+    const parsed = proposals.parseProposal('```json\n' + JSON.stringify(draft) + '\n```');
+    assert.equal(parsed.summary, '收紧构图段');
+    assert.equal(parsed.edits[0].segmentId, 'seg-1');
+    assert.equal(parsed.paramEdits[0].after, 20);
+    assert.equal(parsed.action.tool, 'generate');
+    assert.equal(parsed.action.args.steps, 20);
+    assert.equal(proposals.parseProposal('不是 JSON'), null);
+    assert.equal(proposals.parseProposal('{"summary":"只有摘要"}'), null);
+    const enabled = proposals.parseProposal(JSON.stringify({ summary: '停用', edits: [{ target: 'negative', segmentId: 'neg-1', field: 'enabled', before: true, after: false }] }));
+    assert.equal(enabled.edits[0].field, 'enabled');
+    assert.equal(enabled.edits[0].after, false);
+    assert.equal(enabled.edits[0].target, 'negative');
+    assert.equal(proposalReexport.parseProposal, proposals.parseProposal);
+  });
+
+  check('P3：diffTags 与修订号只覆盖可改范围', () => {
+    const diff = proposals.diffTags('1girl, solo, smile', '1girl, solo, upper body, smile');
+    assert.deepEqual(diff.removed, []);
+    assert.deepEqual(diff.added, ['upper body']);
+    const diff2 = proposals.diffTags('a, b, c', 'a, c, d');
+    assert.deepEqual(diff2.removed, ['b']);
+    assert.deepEqual(diff2.added, ['d']);
+    const base = { promptSegments: [{ id: 's1', name: '主体', text: '1girl', group: '', enabled: true }], negativeSegments: [], steps: 14, model: 'nai-diffusion-5-full' };
+    const rev = proposals.proposalRevision(base);
+    assert.equal(proposals.proposalRevision({ ...base, promptSegments: [{ ...base.promptSegments[0] }] }), rev);
+    assert.notEqual(proposals.proposalRevision({ ...base, steps: 20 }), rev);
+    assert.notEqual(proposals.proposalRevision({ ...base, promptSegments: [{ ...base.promptSegments[0], text: '1girl, solo' }] }), rev);
+  });
+
+  check('P3：applyProposalEdits 只改目标段目标字段并保留其它分段/停用段', () => {
+    const snapshot = {
+      promptSegments: [
+        { id: 's1', name: '主体', text: '1girl, solo', negative: '', group: '人物', enabled: true, locked: true },
+        { id: 's2', name: '停用段', text: 'old', negative: '', group: '画师串', enabled: false, locked: false },
+        { id: 's3', name: '画质', text: 'masterpiece', negative: 'lowres', group: '', enabled: true, locked: false }
+      ],
+      negativeSegments: [{ id: 'n1', name: '负面', text: 'bad', negative: '', group: '', enabled: true, locked: false }],
+      steps: 14,
+      model: 'nai-diffusion-5-full'
+    };
+    const plan = proposals.applyProposalEdits(snapshot, {
+      edits: [
+        { target: 'prompt', segmentId: 's1', field: 'text', before: '1girl, solo', after: '1girl, solo, upper body' },
+        { target: 'negative', segmentId: 'n1', field: 'text', before: 'bad', after: 'bad, lowres' }
+      ],
+      paramEdits: [{ key: 'steps', before: 14, after: 20 }]
+    }, { modelKeys: ['nai-diffusion-5-full', 'nai-diffusion-4-5-full'] });
+    assert.equal(plan.ok, true);
+    assert.equal(plan.next.promptSegments.length, 3);
+    assert.equal(plan.next.promptSegments[0].text, '1girl, solo, upper body');
+    assert.equal(plan.next.promptSegments[0].locked, true);
+    assert.equal(plan.next.promptSegments[0].group, '人物');
+    assert.equal(plan.next.promptSegments[1].text, 'old');
+    assert.equal(plan.next.promptSegments[1].enabled, false);
+    assert.equal(plan.next.promptSegments[2].text, 'masterpiece');
+    assert.equal(plan.next.negativeSegments[0].text, 'bad, lowres');
+    assert.equal(plan.next.steps, 20);
+    assert.equal(plan.applied.length, 2);
+    assert.deepEqual(plan.paramKeys, ['steps']);
+    assert.equal(snapshot.promptSegments[0].text, '1girl, solo');
+    const conflict = proposals.applyProposalEdits(snapshot, { edits: [{ target: 'prompt', segmentId: 's1', field: 'text', before: '1girl', after: 'x' }] });
+    assert.equal(conflict.ok, false);
+    assert.equal(conflict.code, 'conflict');
+    const missing = proposals.applyProposalEdits(snapshot, { edits: [{ target: 'prompt', segmentId: 'nope', field: 'text', before: '', after: 'x' }] });
+    assert.equal(missing.ok, false);
+    assert.equal(missing.code, 'conflict');
+    const badModel = proposals.applyProposalEdits(snapshot, { edits: [], paramEdits: [{ key: 'model', before: 'nai-diffusion-5-full', after: 'gpt-4o' }] }, { modelKeys: ['nai-diffusion-5-full'] });
+    assert.equal(badModel.ok, false);
+    assert.equal(badModel.code, 'invalid_input');
+  });
+
+  check('P3：生图参数白名单与票据一次性/过期/篡改', () => {
+    const normalized = proposals.normalizeGenerateArgs({ prompt: '1girl', steps: 999, width: 99999, model: 'nai-diffusion-5-full', evil: 'x' }, { modelKeys: ['nai-diffusion-5-full'] });
+    assert.equal(normalized.ok, true);
+    assert.equal(normalized.args.prompt, '1girl');
+    assert.equal(normalized.args.steps, 50);
+    assert.equal(normalized.args.width, 2048);
+    assert.equal(normalized.args.evil, undefined);
+    assert.equal(proposals.normalizeGenerateArgs({ negative: 'lowres' }).ok, false);
+    assert.equal(proposals.normalizeGenerateArgs({ prompt: 'x', model: 'nope' }, { modelKeys: ['nai-diffusion-5-full'] }).ok, false);
+
+    let now = 1000000;
+    const ticketStore = approval.createTicketStore(() => now);
+    const issued = ticketStore.issue({ sessionId: 's', messageId: 'm1', tool: 'generate', args: { prompt: '1girl' } });
+    assert.equal(issued.ticket.status, 'issued');
+    const first = ticketStore.claim(issued.ticket.actionId);
+    assert.equal(first.ok, true);
+    assert.equal(ticketStore.claim(issued.ticket.actionId).ok, false);
+    const done = ticketStore.complete(issued.ticket.actionId, { status: 'ok', argsUsed: { prompt: '1girl' } });
+    assert.equal(done.ok, true);
+    assert.equal(done.match, true);
+    assert.equal(ticketStore.complete(issued.ticket.actionId, { status: 'ok', argsUsed: { prompt: '1girl' } }).ok, false);
+
+    const second = ticketStore.issue({ sessionId: 's', messageId: 'm2', tool: 'generate', args: { prompt: '1girl', steps: 20 } });
+    assert.equal(ticketStore.claim(second.ticket.actionId).ok, true);
+    const tampered = ticketStore.complete(second.ticket.actionId, { status: 'ok', argsUsed: { prompt: '1girl', steps: 30 } });
+    assert.equal(tampered.ok, true);
+    assert.equal(tampered.match, false);
+
+    const third = ticketStore.issue({ sessionId: 's', messageId: 'm3', tool: 'generate', args: { prompt: '1girl' } });
+    now += approval.TICKET_TTL_MS + 1;
+    const expired = ticketStore.claim(third.ticket.actionId);
+    assert.equal(expired.ok, false);
+    assert.equal(expired.code, 'conflict');
+
+    const fourth = ticketStore.issue({ sessionId: 's', messageId: 'm4', tool: 'generate', args: { prompt: '1girl' } });
+    const fifth = ticketStore.issue({ sessionId: 's', messageId: 'm4', tool: 'generate', args: { prompt: '1girl' } });
+    assert.equal(fifth.replaced, 1);
+    assert.equal(ticketStore.claim(fourth.ticket.actionId).ok, false);
+  });
+
+  check('P3：会话归一化保留提案/回执与 baseRevision', () => {
+    const session = sessions.normalizeSession({
+      id: 'cs1', title: 't', createdAt: 'x', updatedAt: 'x', modelId: '', task: 'propose',
+      messages: [{ id: 'm1', role: 'assistant', parts: [{ type: 'text', text: 'hi' }], baseRevision: 'abc' }],
+      proposals: [{ id: 'p1', messageId: 'm1', status: 'applied', at: 'x', summary: 's', baseRevision: 'abc', applied: [{ target: 'negative', segmentId: 'n1', field: 'text' }] }],
+      actions: [{ actionId: 'a1', messageId: 'm1', status: 'ok', at: 'x', argsHash: 'h', match: true, tool: 'generate' }]
+    });
+    assert.equal(session.messages[0].baseRevision, 'abc');
+    assert.equal(session.proposals.length, 1);
+    assert.equal(session.proposals[0].applied[0].target, 'negative');
+    assert.equal(session.actions.length, 1);
+    assert.equal(session.actions[0].match, true);
   });
 
   // 清理临时目录（只在全部用例跑完后删，避免中途失败看不清现场）。

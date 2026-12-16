@@ -271,6 +271,7 @@ export function normalizeRoutes(
     reverse: pick('reverse', next?.reverse ?? previous?.reverse),
     optimize: pick('optimize', next?.optimize ?? previous?.optimize),
     compile: pick('compile', next?.compile ?? previous?.compile),
+    propose: pick('propose', next?.propose ?? previous?.propose),
     diagnose: pick('diagnose', next?.diagnose ?? previous?.diagnose),
     style: pick('style', next?.style ?? previous?.style),
     batch: pick('batch', next?.batch ?? previous?.batch)

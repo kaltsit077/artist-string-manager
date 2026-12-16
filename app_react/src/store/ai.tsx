@@ -7,7 +7,7 @@
 import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode
 } from 'react';
-import { getApi, type AiEvent, type AiPresetsPayload, type AiProvidersPayload } from '../lib/api';
+import { getApi, type AiActionResultPayload, type AiEvent, type AiPresetsPayload, type AiProvidersPayload } from '../lib/api';
 import type { AiMessage, AiPreset, AiRef, AiSession, AiSessionMeta, AiTask } from '../../electron/lib/ai/types';
 
 export function messageText(message: AiMessage): string {
@@ -81,6 +81,8 @@ type AiStoreValue = {
   providers: AiProvidersPayload | null;
   presets: AiPresetsPayload | null;
   sending: boolean;
+  /** P3：授权生图正在执行（防重复点击，按钮据此禁用）。 */
+  acting: boolean;
   loading: boolean;
   error: string;
   notice: string;
@@ -97,6 +99,10 @@ type AiStoreValue = {
   removeRef: (refId: string) => Promise<void>;
   send: (text: string, refIds?: string[]) => Promise<void>;
   stop: () => Promise<void>;
+  /** P3：应用/忽略提案，或按提案里的生图请求签发一次性票据并调用现有 gen:run。 */
+  applyProposal: (messageId: string) => Promise<{ ok: boolean; message?: string }>;
+  rejectProposal: (messageId: string) => Promise<void>;
+  runAction: (messageId: string) => Promise<void>;
 };
 
 const AiStoreContext = createContext<AiStoreValue | null>(null);
@@ -108,10 +114,12 @@ export function AiStoreProvider({ children }: { children: ReactNode }) {
   const [providers, setProviders] = useState<AiProvidersPayload | null>(null);
   const [presets, setPresets] = useState<AiPresetsPayload | null>(null);
   const [sending, setSending] = useState(false);
+  const [acting, setActing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
+  const actingRef = useRef(false);
   const pending = useRef(new Map<string, Pending>());
   const lastSeq = useRef(new Map<string, number>());
   const currentId = useRef('');
@@ -253,6 +261,97 @@ export function AiStoreProvider({ children }: { children: ReactNode }) {
     catch (err: any) { setError(String(err?.message || err)); }
   }, [api, current]);
 
+  const applyProposal = useCallback(async (messageId: string) => {
+    if (!api || !current) return { ok: false, message: '没有当前会话' };
+    setError('');
+    try {
+      const result = await api.aiProposalApply({ sessionId: current.id, messageId });
+      if (result.session) {
+        const next = result.session;
+        setCurrent(prev => (prev && prev.id === next.id ? next : prev));
+      }
+      if (!result.ok) {
+        // 冲突：主进程已把冲突回执写进 session，卡片会变成「已失效」；不再额外弹错误条打断。
+        if (result.code !== 'conflict') setError(result.message);
+        return { ok: false, message: result.message };
+      }
+      if (result.already) setNotice('这张提案已经应用过了');
+      else if (result.appliedCount > 0) setNotice(`已应用 ${result.appliedCount} 处修改到生图设置`);
+      else setNotice('提案内容与当前数据一致，没有需要写回的改动');
+      return { ok: true };
+    } catch (err: any) {
+      const message = String(err?.message || err);
+      setError(message);
+      return { ok: false, message };
+    }
+  }, [api, current]);
+
+  const rejectProposal = useCallback(async (messageId: string) => {
+    if (!api || !current) return;
+    setError('');
+    try {
+      const result = await api.aiProposalReject({ sessionId: current.id, messageId });
+      if (!result.ok) { setError(result.message); return; }
+      setCurrent(prev => (prev && prev.id === result.session.id ? result.session : prev));
+      setNotice('已忽略这张提案，数据没有改动');
+    } catch (err: any) { setError(String(err?.message || err)); }
+  }, [api, current]);
+
+  const runAction = useCallback(async (messageId: string) => {
+    if (!api || !current || actingRef.current) return;
+    setError('');
+    actingRef.current = true;
+    setActing(true);
+    try {
+      // 1) 签发一次性票据（主进程校验 action 参数并算 argsHash）
+      const issued = await api.aiActionIssue({ sessionId: current.id, messageId });
+      if (!issued.ok) { setError(issued.message); return; }
+      // 2) 一次性领取：拿到与票据绑定的参数（之后 gen:run 用同一份 args）
+      const claimed = await api.aiActionClaim({ actionId: issued.ticket.actionId });
+      if (!claimed.ok) { setError(claimed.message); return; }
+      const args = claimed.ticket.args;
+      let payload: AiActionResultPayload;
+      try {
+        // 3) 走现有生图链路：历史、写盘、进度事件全部由 gen:run 自己处理，这里不写第二套。
+        const res = await api.genRun({
+          prompt: args.prompt || '',
+          negative: args.negative || '',
+          ...(args.model ? { model: args.model } : {}),
+          ...(args.steps != null ? { steps: args.steps } : {}),
+          ...(args.width != null ? { width: args.width } : {}),
+          ...(args.height != null ? { height: args.height } : {}),
+          ...(args.scale != null ? { scale: args.scale } : {}),
+          ...(args.sampler ? { sampler: args.sampler } : {}),
+          ...(args.seed != null ? { seed: args.seed } : {}),
+          seedMode: args.seedMode || 'fixed',
+          count: 1,
+          batchCount: 1
+        });
+        const record = res?.record || res?.records?.[0] || {};
+        payload = {
+          actionId: claimed.ticket.actionId,
+          status: 'ok',
+          argsUsed: args,
+          record: { id: record.id, files: record.files, model: record.model }
+        };
+        setNotice(`已授权并完成生成${record.id ? `（记录 ${record.id}）` : ''}`);
+      } catch (runError: any) {
+        const message = String(runError?.message || runError);
+        payload = { actionId: claimed.ticket.actionId, status: 'error', argsUsed: args, error: message };
+        setError(`生图失败：${message}`);
+      }
+      // 4) 回执：无论成功失败都记入会话；成功但参数 hash 不符时主进程会记 match:false 并按失败处理。
+      const recorded = await api.aiActionResult(payload);
+      if (recorded.ok) setCurrent(prev => (prev && prev.id === recorded.session.id ? recorded.session : prev));
+      else setError(recorded.message);
+    } catch (err: any) {
+      setError(String(err?.message || err));
+    } finally {
+      actingRef.current = false;
+      setActing(false);
+    }
+  }, [api, current]);
+
   // 事件订阅：只挂一次；用函数式更新，避免闭包拿到旧会话。
   useEffect(() => {
     if (!api) return;
@@ -310,13 +409,15 @@ export function AiStoreProvider({ children }: { children: ReactNode }) {
 
   // 会话列表变化时，若当前会话被别处改过（标题、状态），刷新它的元数据但不覆盖正在流式的正文。
   const value = useMemo<AiStoreValue>(() => ({
-    sessions, current, providers, presets, sending, loading, error, notice,
+    sessions, current, providers, presets, sending, acting, loading, error, notice,
     setNotice, refreshProviders, refreshSessions, refreshPresets, openSession, createSession, deleteSession,
-    switchModel, patchSession, addRef, removeRef, send, stop
+    switchModel, patchSession, addRef, removeRef, send, stop,
+    applyProposal, rejectProposal, runAction
   }), [
-    sessions, current, providers, presets, sending, loading, error, notice,
+    sessions, current, providers, presets, sending, acting, loading, error, notice,
     refreshProviders, refreshSessions, refreshPresets, openSession, createSession, deleteSession,
-    switchModel, patchSession, addRef, removeRef, send, stop
+    switchModel, patchSession, addRef, removeRef, send, stop,
+    applyProposal, rejectProposal, runAction
   ]);
 
   return <AiStoreContext.Provider value={value}>{children}</AiStoreContext.Provider>;

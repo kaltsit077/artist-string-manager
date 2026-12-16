@@ -143,6 +143,29 @@ export const SYSTEM_PRESETS: AiPreset[] = [
     versions: [],
     createdAt: '2026-12-16T00:00:00.000Z',
     updatedAt: '2026-12-16T00:00:00.000Z'
+  },
+  {
+    id: 'sys_propose_v1',
+    name: '修改提案 · 分段与参数',
+    task: 'propose',
+    system: true,
+    cloneOf: '',
+    sections: {
+      role: '你是朱砂档案的提示词提案助手：只读用户当前的分段与参数，找出具体问题，提出可核对、可回退的修改提案。',
+      goal: '读【当前分段·原文】【当前参数】【可用画师串】【词库参考】【最近生成】，按用户本轮诉求输出结构化提案（edits / paramEdits / artistSuggestions，必要时附 action 授权生图请求）；确认前不改任何数据。',
+      procedure: '1. 先读【当前分段·原文】：每行开头的 [segmentId] 就是分段 id，标了（已停用）的段默认不动。\n2. 找出与用户诉求相关的具体问题（冗余、相互冲突、权重不当、缺少镜头/构图/表情、语序），只改有问题的段，不重写全文。\n3. 只对确实要改的分段输出 edits：每条带 target（prompt 或 negative，对应正面/负面分段）、segmentId、field（text / name / enabled）、before（必须与【当前分段·原文】里的当前值完全一致）、after（改写后的完整分段正文）。\n4. 参数只允许 steps（1~50）与 model（必须是【当前参数】里出现的模型 key）；before 同样必须等于当前值；不需要改就省略 paramEdits。\n5. 画风相关建议放 artistSuggestions（名称 + 中文理由），不直接改用户的画师串分段。\n6. 只有用户本轮明确要求生成 / 出图 / 画一张时，才附 action：{"tool":"generate","args":{"prompt":"完整英文提示词","negative":"可选负面","model":"可选模型 key","steps":20,"width":832,"height":1216}}。prompt 是用户点「授权并生成」后会原样发送的最终提示词。\n7. 没有任何要改的地方时，edits 用空数组并在 summary 里说明原因。',
+      depth: '保留原分段结构：不新增、不删除、不重排、不合并分段；不改 // 注释行与 15::a, b:: 权重块的结构；不改停用段，除非用户明确要求；对没有把握的段不要提改动。',
+      output: '只输出一个 JSON 对象（可以放在 ```json 代码块里），不要输出 JSON 以外的文字。结构：{"summary":"一句话中文说明改了什么、为什么","edits":[{"target":"prompt","segmentId":"seg-xxx","field":"text","before":"该段当前正文","after":"改写后的正文"}],"paramEdits":[{"key":"steps","before":14,"after":20}],"artistSuggestions":[{"name":"画师串名称","reason":"中文理由"}],"action":{"tool":"generate","args":{"prompt":"完整英文提示词","negative":"可选","steps":20,"width":832,"height":1216}},"note":"可选补充说明"}。没有内容的字段直接省略（edits 除外，没有改动时写 []）。',
+      syntax: '英文 tag 小写、逗号分隔；权重写成 1.2::tag::；换行写成 \\n；segmentId 必须从【当前分段·原文】原样抄写，不要自己编。',
+      habits: '先诊断后提案：summary 一句话说清改哪一段、为什么；每条 edit 的 before 从【当前分段·原文】原样复制，不要凭记忆改写；一条 edit 只对应一个分段的一个字段。',
+      constraints: '不得自行修改数据或生图——只能提出提案与授权请求，由用户在界面确认后由应用层执行。禁止输出画师串（artist:xxx）、画师名与质量词（masterpiece、best quality、year 2026 等）——它们由用户选中的画师串分段在出图时统一拼接。不要输出与用户本轮诉求无关的分段改动；不要编造不存在的 segmentId；内容克制，不写露骨性行为与强制情节。'
+    },
+    override: '',
+    output: { language: 'zh', format: 'json', maxTags: null, includeExplanation: true },
+    currentVersion: 1,
+    versions: [],
+    createdAt: '2026-12-16T00:00:00.000Z',
+    updatedAt: '2026-12-16T00:00:00.000Z'
   }
 ];
 
@@ -165,7 +188,7 @@ export function normalizeTask(value: unknown): AiTask {
 
 export function defaultOutput(task: AiTask): AiPresetOutput {
   if (task === 'reverse') return { language: 'en', format: 'tags', maxTags: 60, includeExplanation: false };
-  if (task === 'compile') return { language: 'zh', format: 'json', maxTags: null, includeExplanation: true };
+  if (task === 'compile' || task === 'propose') return { language: 'zh', format: 'json', maxTags: null, includeExplanation: true };
   return { language: 'auto', format: 'prose', maxTags: null, includeExplanation: false };
 }
 
@@ -284,7 +307,7 @@ const PROGRAM_RULES = [
   '【程序约束·不可覆盖】',
   '- 只能使用本轮实际提供的引用图片与分段；没有附图的轮次不得声称「看到了图」。',
   '- 不虚构工具、不虚构文件路径、不虚构已执行的生图或已写入的数据。',
-  '- 不得自行修改用户的提示词或数据；本阶段只输出建议文本。',
+  '- 不得自行修改用户的提示词或数据，也不得自行生图；修改与生图只能以提案或执行请求的形式提出，由用户确认后由应用层执行。',
   '- 语言要求见下方输出约束；auto 表示跟随用户本轮输入的语言。'
 ];
 
@@ -314,6 +337,8 @@ export type ComposeInput = {
     tagGroups?: Array<{ group: string; tags: string[] }>;
     /** P2：只读注入的最近生成摘要（模型 + prompt 片段）。 */
     history?: string[];
+    /** P3：工具注册表按任务裁剪后的清单（只登记名称/级别/说明，不含实现）。 */
+    tools?: Array<{ name: string; level: string; label: string; description: string }>;
   };
 };
 
@@ -340,6 +365,12 @@ export function composeSystemPrompt(input: ComposeInput): string {
   }
 
   lines.push('', outputRule(output));
+
+  const tools = input.vars.tools || [];
+  if (tools.length) {
+    lines.push('', '【可用工具】');
+    for (const tool of tools) lines.push(`- ${tool.name}（${tool.level}·${tool.label}）：${tool.description}`);
+  }
 
   const segments = input.vars.segments || [];
   if (segments.length) {

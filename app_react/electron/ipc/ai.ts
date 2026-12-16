@@ -15,14 +15,38 @@ import { measureBudget, toChatTurns, trimToBudget } from '../lib/ai/context';
 import { streamChat } from '../lib/ai/turn';
 import { estimateImageTokens, checkImagePath, createImageCache, fitWithin, resolveImageDataUrl, sha1Of, type ImageEncoder } from '../lib/ai/vision';
 import * as presetLib from '../lib/ai/presets';
+import { applyProposalEdits, normalizeGenerateArgs, parseProposal, proposalRevision } from '../lib/ai/proposals';
+import { createTicketStore } from '../lib/ai/approval';
+import { toolsForTask } from '../lib/ai/tools';
 import type {
-  AiErrorCode, AiMessage, AiPreset, AiPresetsFile, AiProvider, AiProvidersFile, AiProviderView,
-  AiRef, AiSession, AiSessionMeta, AiTask
+  AiActionReceipt, AiErrorCode, AiGenerateArgs, AiMessage, AiPreset, AiPresetsFile, AiProposal,
+  AiProposalRecord, AiProvider, AiProvidersFile, AiProviderView, AiRef, AiSession, AiSessionMeta, AiTask
 } from '../lib/ai/types';
+
+/** 主进程注入的生图桥接：只暴露快照与窄补丁，写回仍走 main.ts 同一个 genSettings 与 writeGenSettings。 */
+export type AiGenSnapshot = {
+  promptSegments: any[];
+  negativeSegments: any[];
+  steps: number;
+  model: string;
+  modelKeys: string[];
+};
+export type AiGenPatch = {
+  promptSegments?: any[];
+  negativeSegments?: any[];
+  steps?: number;
+  model?: string;
+};
+export type AiGenBridge = {
+  snapshot: () => AiGenSnapshot;
+  apply: (patch: AiGenPatch) => { ok: true; snapshot: AiGenSnapshot } | { ok: false; message: string };
+};
 
 export type AiIpcOptions = {
   /** main.ts 里的 rootDir 在 app.whenReady 之后才赋值，必须延迟取。 */
   getRootDir: () => string;
+  /** P3：提案写回与参数校验用的生图设置桥接；缺省时提案应用会明确报错。 */
+  gen?: AiGenBridge;
 };
 
 type Ok<T> = { ok: true } & T;
@@ -434,12 +458,37 @@ function saveRoute(store: AiStore, payload: any): Ok<{ routes: AiProvidersFile['
   return { ok: true, routes: file.routes };
 }
 
+// ---------- P3：提案与授权执行的纯助手 ----------
+
+let proposalSeq = 0;
+function newProposalRecordId(): string {
+  proposalSeq += 1;
+  return `prop_${Date.now().toString(36)}_${proposalSeq.toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+}
+
+function messageTextOf(message: AiMessage): string {
+  return (message.parts || [])
+    .filter(part => part.type === 'text')
+    .map(part => String((part as { type: 'text'; text: string }).text ?? ''))
+    .join('');
+}
+
+function findAssistantMessage(session: AiSession, messageId: string): AiMessage | null {
+  if (!messageId) return null;
+  return session.messages.find(item => item.id === messageId && item.role === 'assistant') || null;
+}
+
 export function registerAiIpc(options: AiIpcOptions) {
   const store = () => {
     const target = storeFor(options.getRootDir());
     bootstrap(target);
     return target;
   };
+
+  // P3：生图设置快照与授权票据（票据只存内存，重启即失效）。
+  const genSnapshot = (): AiGenSnapshot => options.gen?.snapshot()
+    || { promptSegments: [], negativeSegments: [], steps: 0, model: '', modelKeys: [] };
+  const tickets = createTicketStore();
 
   const repos = new Map<string, SessionRepo>();
   const repo = () => {
@@ -530,8 +579,9 @@ export function registerAiIpc(options: AiIpcOptions) {
         unavailable: omittedRefIds.has(ref.id) ? '超出预算，本轮未发送' : undefined
       }))
     };
-    // P2：只有 compile 任务读取项目上下文（分段/参数/画师串/词库/历史），其它任务 prompt 保持 P1 形态。
-    if (session.task === 'compile') Object.assign(vars, loadCompileVars(options.getRootDir()));
+    // P2：compile 任务读取项目上下文（分段/参数/画师串/词库/历史）；P3：propose 任务同样只读读取并附工具清单。
+    if (session.task === 'compile' || session.task === 'propose') Object.assign(vars, loadCompileVars(options.getRootDir()));
+    if (session.task === 'propose') vars.tools = toolsForTask('propose');
     const systemText = presetLib.composeSystemPrompt({
       task: session.task,
       preset,
@@ -670,6 +720,10 @@ export function registerAiIpc(options: AiIpcOptions) {
     const userMessage = newMessage('user', text);
     for (const refId of refIds) userMessage.parts.push({ type: 'image', refId });
     const assistant = newMessage('assistant', '');
+    // P3：提案写回要对比「发送那一刻」的创作数据，修订号记在助手消息上。
+    if (session.task === 'propose') {
+      try { assistant.baseRevision = proposalRevision(genSnapshot()); } catch {}
+    }
     session.messages.push(userMessage, assistant);
     session.status = 'running';
 
@@ -915,6 +969,168 @@ export function registerAiIpc(options: AiIpcOptions) {
     if (session.refs.length === before) return { ok: false as const, code: 'not_found' as AiErrorCode, message: '引用不存在' };
     try { repo().save(session); } catch (error: any) { return { ok: false as const, code: 'unknown' as AiErrorCode, message: String(error?.message || error) }; }
     return { ok: true as const, session: sessionView(session) };
+  });
+
+  // ---------- P3：提案写回（L3）与授权执行（L4）----------
+  // 模型只能提提案/请求；写回与生图都由用户在界面上点击后走这里，主进程校验 revision 与逐段 before。
+  ipcMain.handle('ai:proposal-apply', (_e, payload: any) => {
+    const session = repo().get(String(payload?.sessionId ?? ''));
+    if (!session) return { ok: false as const, code: 'not_found' as AiErrorCode, message: '会话不存在' };
+    const message = findAssistantMessage(session, String(payload?.messageId ?? ''));
+    if (!message) return { ok: false as const, code: 'not_found' as AiErrorCode, message: '找不到这条回答' };
+    if (message.status !== 'complete') return { ok: false as const, code: 'invalid_input' as AiErrorCode, message: '这条回答还没完成，不能应用提案' };
+    const proposal = parseProposal(messageTextOf(message));
+    if (!proposal) return { ok: false as const, code: 'invalid_input' as AiErrorCode, message: '这条回答里没有可应用的提案' };
+
+    const proposals = session.proposals || [];
+    const existing = proposals.find(item => item.messageId === message.id);
+    if (existing?.status === 'applied') {
+      return { ok: true as const, session: sessionView(session), record: existing, appliedCount: 0, already: true };
+    }
+    if (existing?.status === 'rejected') {
+      return { ok: false as const, code: 'invalid_input' as AiErrorCode, message: '这条提案已被忽略，请让模型重新生成' };
+    }
+    if (!options.gen) return { ok: false as const, code: 'invalid_input' as AiErrorCode, message: '生图设置不可用，无法写回' };
+
+    const recordConflict = (reason: string) => {
+      const record: AiProposalRecord = {
+        id: newProposalRecordId(), messageId: message.id, at: new Date().toISOString(),
+        status: 'conflict', summary: proposal.summary, baseRevision: String(message.baseRevision || ''), reason
+      };
+      session.proposals = [...proposals.filter(item => item.messageId !== message.id), record].slice(-50);
+      try { repo().save(session); } catch (error) { console.warn('[ai] 会话落盘失败', error); }
+      return { ok: false as const, code: 'conflict' as AiErrorCode, message: reason, session: sessionView(session) };
+    };
+
+    const snapshot = genSnapshot();
+    if (!message.baseRevision) return recordConflict('这条消息没有修订基线，无法确认数据未被改动');
+    if (proposalRevision(snapshot) !== message.baseRevision) {
+      return recordConflict('提示词在确认前已改动，这张提案已失效，请让 AI 重新生成');
+    }
+    const plan = applyProposalEdits(snapshot, proposal, { modelKeys: snapshot.modelKeys });
+    if (!plan.ok) {
+      if (plan.code === 'conflict') return recordConflict(plan.message);
+      return { ok: false as const, code: 'invalid_input' as AiErrorCode, message: plan.message };
+    }
+    if (!plan.applied.length && !plan.paramKeys.length) {
+      return { ok: true as const, session: sessionView(session), record: null, appliedCount: 0, already: false };
+    }
+
+    const patch: AiGenPatch = { promptSegments: plan.next.promptSegments, negativeSegments: plan.next.negativeSegments };
+    if (plan.next.steps !== undefined) patch.steps = plan.next.steps;
+    if (plan.next.model !== undefined) patch.model = plan.next.model;
+    const applied = options.gen.apply(patch);
+    if (!applied.ok) return { ok: false as const, code: 'invalid_input' as AiErrorCode, message: applied.message };
+
+    const record: AiProposalRecord = {
+      id: newProposalRecordId(), messageId: message.id, at: new Date().toISOString(),
+      status: 'applied', summary: proposal.summary, baseRevision: String(message.baseRevision),
+      revisionAfter: proposalRevision(applied.snapshot), applied: plan.applied, paramKeys: plan.paramKeys
+    };
+    session.proposals = [...proposals.filter(item => item.messageId !== message.id), record].slice(-50);
+    session.revision = (Number(session.revision) || 0) + 1;
+    try { repo().save(session); }
+    catch (error: any) { return { ok: false as const, code: 'unknown' as AiErrorCode, message: String(error?.message || error) }; }
+    return { ok: true as const, session: sessionView(session), record, appliedCount: plan.applied.length + plan.paramKeys.length, already: false };
+  });
+
+  ipcMain.handle('ai:proposal-reject', (_e, payload: any) => {
+    const session = repo().get(String(payload?.sessionId ?? ''));
+    if (!session) return { ok: false as const, code: 'not_found' as AiErrorCode, message: '会话不存在' };
+    const message = findAssistantMessage(session, String(payload?.messageId ?? ''));
+    if (!message) return { ok: false as const, code: 'not_found' as AiErrorCode, message: '找不到这条回答' };
+    const proposal = parseProposal(messageTextOf(message));
+    if (!proposal) return { ok: false as const, code: 'invalid_input' as AiErrorCode, message: '这条回答里没有提案' };
+    const proposals = session.proposals || [];
+    const existing = proposals.find(item => item.messageId === message.id);
+    if (existing?.status === 'applied') {
+      return { ok: false as const, code: 'invalid_input' as AiErrorCode, message: '已经应用过的提案不能忽略' };
+    }
+    if (existing?.status === 'rejected') {
+      return { ok: true as const, session: sessionView(session), record: existing };
+    }
+    const record: AiProposalRecord = {
+      id: newProposalRecordId(), messageId: message.id, at: new Date().toISOString(),
+      status: 'rejected', summary: proposal.summary, baseRevision: String(message.baseRevision || ''), reason: '用户忽略'
+    };
+    session.proposals = [...proposals.filter(item => item.messageId !== message.id), record].slice(-50);
+    try { repo().save(session); }
+    catch (error: any) { return { ok: false as const, code: 'unknown' as AiErrorCode, message: String(error?.message || error) }; }
+    return { ok: true as const, session: sessionView(session), record };
+  });
+
+  ipcMain.handle('ai:action-issue', (_e, payload: any) => {
+    const session = repo().get(String(payload?.sessionId ?? ''));
+    if (!session) return { ok: false as const, code: 'not_found' as AiErrorCode, message: '会话不存在' };
+    const message = findAssistantMessage(session, String(payload?.messageId ?? ''));
+    if (!message) return { ok: false as const, code: 'not_found' as AiErrorCode, message: '找不到这条回答' };
+    if (message.status !== 'complete') return { ok: false as const, code: 'invalid_input' as AiErrorCode, message: '这条回答还没完成，不能授权执行' };
+    const proposal = parseProposal(messageTextOf(message));
+    if (!proposal?.action || proposal.action.tool !== 'generate') {
+      return { ok: false as const, code: 'invalid_input' as AiErrorCode, message: '这条回答里没有生图请求' };
+    }
+    const normalized = normalizeGenerateArgs(proposal.action.args, { modelKeys: genSnapshot().modelKeys });
+    if (!normalized.ok) return { ok: false as const, code: 'invalid_input' as AiErrorCode, message: normalized.message };
+    const done = (session.actions || []).find(item => item.messageId === message.id && item.status === 'ok');
+    if (done) {
+      return { ok: false as const, code: 'conflict' as AiErrorCode, message: '这条请求已经生成过了；需要再生成请让 AI 重新提案' };
+    }
+    const { ticket } = tickets.issue({ sessionId: session.id, messageId: message.id, tool: 'generate', args: normalized.args });
+    return {
+      ok: true as const,
+      ticket: {
+        actionId: ticket.actionId, tool: ticket.tool, args: ticket.args,
+        argsHash: ticket.argsHash, issuedAt: ticket.issuedAt, expiresAt: ticket.expiresAt
+      }
+    };
+  });
+
+  ipcMain.handle('ai:action-claim', (_e, payload: any) => {
+    const claimed = tickets.claim(String(payload?.actionId ?? ''));
+    if (!claimed.ok) return claimed;
+    const ticket = claimed.ticket;
+    return {
+      ok: true as const,
+      ticket: {
+        actionId: ticket.actionId, tool: ticket.tool, args: ticket.args,
+        argsHash: ticket.argsHash, expiresAt: ticket.expiresAt
+      }
+    };
+  });
+
+  ipcMain.handle('ai:action-result', (_e, payload: any) => {
+    const status = payload?.status === 'ok' || payload?.status === 'cancelled' ? payload.status : 'error';
+    const argsUsed = payload?.argsUsed && typeof payload.argsUsed === 'object' ? payload.argsUsed as AiGenerateArgs : undefined;
+    const done = tickets.complete(String(payload?.actionId ?? ''), { status, argsUsed });
+    if (!done.ok) return done;
+    const ticket = done.ticket;
+    const session = repo().get(ticket.sessionId);
+    if (!session) return { ok: false as const, code: 'not_found' as AiErrorCode, message: '会话不存在或已删除，无法记录回执' };
+    const record = payload?.record && typeof payload.record === 'object' ? payload.record : {};
+    const receipt: AiActionReceipt = {
+      actionId: ticket.actionId,
+      messageId: ticket.messageId,
+      at: new Date().toISOString(),
+      tool: 'generate',
+      argsHash: ticket.argsHash,
+      match: done.match,
+      status: status === 'ok' && !done.match ? 'error' : status,
+      ...(record.id ? { recordId: String(record.id).slice(0, 80) } : {}),
+      ...(Array.isArray(record.files) ? { files: record.files.map(String).slice(0, 100) } : {}),
+      ...(record.model ? { model: String(record.model).slice(0, 80) } : {}),
+      ...(status === 'ok' && !done.match
+        ? { error: '实际执行参数与授权参数不一致' }
+        : (payload?.error ? { error: String(payload.error).slice(0, 500) } : {}))
+    };
+    session.actions = [...(session.actions || []), receipt].slice(-50);
+    try { repo().save(session); }
+    catch (error: any) { return { ok: false as const, code: 'unknown' as AiErrorCode, message: String(error?.message || error) }; }
+    // 授权生图经 gen:run 写了新历史：通知生成页重读历史（与写回的 gen:changed 同一个事件）。
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win.isDestroyed()) continue;
+      try { win.webContents.send('gen:changed', { source: 'ai-action' }); } catch { /* 窗口关掉不影响回执 */ }
+    }
+    return { ok: true as const, receipt, session: sessionView(session) };
   });
 
   // 对话（S1.5 + S1.6）

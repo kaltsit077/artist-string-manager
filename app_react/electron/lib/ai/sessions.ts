@@ -4,7 +4,7 @@
 // 本文件不 import fs：落盘一律交给 AiStore，便于单测与「损坏不覆盖」的统一处理。
 
 import { normalizeTask } from './presets';
-import type { AiMessage, AiRef, AiSession, AiSessionMeta } from './types';
+import type { AiActionReceipt, AiMessage, AiProposalRecord, AiRef, AiSession, AiSessionMeta } from './types';
 import type { AiStore } from './store';
 
 const FILE_VERSION = 1;
@@ -84,9 +84,48 @@ export function normalizeSession(raw: any): AiSession | null {
         ? { input: Number(m.usage.input) || 0, output: Number(m.usage.output) || 0, estimated: Boolean(m.usage.estimated) }
         : undefined,
       modelId: m.modelId == null ? undefined : String(m.modelId),
+      baseRevision: m.baseRevision == null ? undefined : String(m.baseRevision),
       createdAt: String(m.createdAt ?? new Date().toISOString()),
       completedAt: m.completedAt == null ? undefined : String(m.completedAt)
     })).slice(-MAX_MESSAGES)
+    : [];
+
+  const proposals: AiProposalRecord[] = Array.isArray(raw.proposals)
+    ? raw.proposals.filter((item: any) => item && typeof item === 'object' && item.id && item.messageId).map((item: any): AiProposalRecord => ({
+      id: String(item.id),
+      messageId: String(item.messageId),
+      at: String(item.at ?? new Date().toISOString()),
+      status: item.status === 'applied' || item.status === 'rejected' || item.status === 'conflict'
+        ? item.status : 'rejected',
+      summary: String(item.summary ?? '').slice(0, 500),
+      baseRevision: String(item.baseRevision ?? ''),
+      revisionAfter: item.revisionAfter == null ? undefined : String(item.revisionAfter),
+      applied: Array.isArray(item.applied)
+        ? item.applied.filter((a: any) => a && typeof a === 'object' && a.segmentId).map((a: any) => ({
+          target: a.target === 'negative' ? 'negative' as const : 'prompt' as const,
+          segmentId: String(a.segmentId),
+          field: a.field === 'name' || a.field === 'enabled' ? a.field : 'text' as const
+        })).slice(0, 40)
+        : undefined,
+      paramKeys: Array.isArray(item.paramKeys) ? item.paramKeys.map(String).slice(0, 10) : undefined,
+      reason: item.reason == null ? undefined : String(item.reason).slice(0, 500)
+    })).slice(-SESSION_LIMITS.maxProposals)
+    : [];
+
+  const actions: AiActionReceipt[] = Array.isArray(raw.actions)
+    ? raw.actions.filter((item: any) => item && typeof item === 'object' && item.actionId).map((item: any): AiActionReceipt => ({
+      actionId: String(item.actionId),
+      messageId: String(item.messageId ?? ''),
+      at: String(item.at ?? new Date().toISOString()),
+      tool: 'generate',
+      argsHash: String(item.argsHash ?? ''),
+      match: item.match === true,
+      status: item.status === 'ok' || item.status === 'cancelled' ? item.status : 'error',
+      recordId: item.recordId == null ? undefined : String(item.recordId),
+      files: Array.isArray(item.files) ? item.files.map(String).slice(0, 100) : undefined,
+      model: item.model == null ? undefined : String(item.model),
+      error: item.error == null ? undefined : String(item.error).slice(0, 500)
+    })).slice(-SESSION_LIMITS.maxActions)
     : [];
 
   const refs: AiRef[] = Array.isArray(raw.refs)
@@ -114,6 +153,8 @@ export function normalizeSession(raw: any): AiSession | null {
     presetVersion: raw.presetVersion == null ? undefined : Math.max(1, Math.round(Number(raw.presetVersion) || 1)),
     instruction: raw.instruction == null ? undefined : String(raw.instruction),
     refs,
+    proposals,
+    actions,
     messages,
     context: {
       used: Number(raw.context?.used) || 0,
@@ -213,4 +254,4 @@ export function createSessionRepo(store: AiStore): SessionRepo {
   };
 }
 
-export const SESSION_LIMITS = { maxMessages: MAX_MESSAGES, maxTotalChars: MAX_TOTAL_CHARS };
+export const SESSION_LIMITS = { maxMessages: MAX_MESSAGES, maxTotalChars: MAX_TOTAL_CHARS, maxProposals: 50, maxActions: 50 };

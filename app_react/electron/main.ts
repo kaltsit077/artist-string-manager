@@ -1693,4 +1693,51 @@ ipcMain.handle('prompt:imports', () => readImports());
 
 // AI 创作（阶段 1）：通道与逻辑都在 ipc/ai.ts，这里只把「当前数据目录」交出去。
 // rootDir 在 app.whenReady 内才赋值，所以传函数而不是值。
-registerAiIpc({ getRootDir: () => rootDir });
+//
+// P3：提案写回的生图桥接。只暴露「快照」与「窄补丁写回」两件事，复用同一个 genSettings 对象与
+// writeGenSettings()，不让 AI 模块自己读写 settings.json，也不新建第二套设置存储。
+function aiGenSnapshot() {
+  return {
+    promptSegments: Array.isArray(genSettings.promptSegments) ? genSettings.promptSegments : [],
+    negativeSegments: Array.isArray(genSettings.negativeSegments) ? genSettings.negativeSegments : [],
+    steps: Number(genSettings.steps) || 14,
+    model: String(genSettings.model || ''),
+    modelKeys: nai.MODELS.map((item: any) => String(item.key))
+  };
+}
+function aiGenApply(patch: any) {
+  if (!patch || typeof patch !== 'object') return { ok: false as const, message: '写回内容无效' };
+  // 先校验再改内存，避免校验失败时留下半截改动。
+  const nextPrompt = Array.isArray(patch.promptSegments) ? normalizeSegmentList(patch.promptSegments) : null;
+  const nextNegative = Array.isArray(patch.negativeSegments) ? normalizeSegmentList(patch.negativeSegments) : null;
+  let nextSteps: number | null = null;
+  if (patch.steps != null) {
+    const steps = Math.round(Number(patch.steps));
+    if (!Number.isFinite(steps)) return { ok: false as const, message: '步数不是有效数字' };
+    nextSteps = Math.min(50, Math.max(1, steps));
+  }
+  let nextModel: string | null = null;
+  if (typeof patch.model === 'string' && patch.model.trim()) {
+    const model = patch.model.trim();
+    if (!nai.MODELS.some((item: any) => item.key === model)) {
+      return { ok: false as const, message: `模型 ${model} 不在 NAI 模型清单内` };
+    }
+    nextModel = model;
+  }
+  if (nextPrompt) genSettings.promptSegments = nextPrompt;
+  if (nextNegative) genSettings.negativeSegments = nextNegative;
+  if (nextSteps != null) genSettings.steps = nextSteps;
+  if (nextModel) genSettings.model = nextModel;
+  fs.mkdirSync(genRoot(), { recursive: true });
+  writeGenSettings();
+  // 通知所有窗口重新读取设置与历史：生成页据此刷新分段/参数，避免旧状态回写覆盖 AI 写回。
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed()) continue;
+    try { win.webContents.send('gen:changed', { source: 'ai' }); } catch { /* 窗口关掉不影响写回结果 */ }
+  }
+  return { ok: true as const, snapshot: aiGenSnapshot() };
+}
+registerAiIpc({
+  getRootDir: () => rootDir,
+  gen: { snapshot: aiGenSnapshot, apply: aiGenApply }
+});

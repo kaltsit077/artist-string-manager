@@ -169,6 +169,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   const appliedDrop = useRef(0);
   // 上一次落盘的分段快照：内容没变就不再写文件，避免「读回来 → 立刻写回去」把磁盘当草稿纸。
   const savedSegments = useRef('');
+  // 分段落盘的防抖计时器：AI 写回后要能立刻取消它，避免旧状态回写覆盖（P3）。
+  const segSaveTimer = useRef(0);
   // 设置读回后才算启动完成：prefill 必须等它，否则刚填进去的段会被读回的旧段覆盖。
   const [booted, setBooted] = useState(false);
   // 用户在设置读回前就点过收藏：读回的旧列表不能再覆盖刚做的这一次操作。
@@ -255,17 +257,52 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     const snapshot = JSON.stringify(payload);
     // 与磁盘内容一致就不写：读回、切预设这类「没有实际改动」不该产生一次写盘。
     if (snapshot === savedSegments.current) return;
-    const timer = window.setTimeout(() => {
+    segSaveTimer.current = window.setTimeout(() => {
+      segSaveTimer.current = 0;
       savedSegments.current = snapshot;
       void api.genSave(payload);
     }, 800);
-    return () => window.clearTimeout(timer);
+    return () => {
+      if (segSaveTimer.current) { window.clearTimeout(segSaveTimer.current); segSaveTimer.current = 0; }
+    };
   }, [api, segments, negSegments, presets]);
   useEffect(() => {
     if (!api || !segmentsLoaded.current) return;
     const timer = window.setTimeout(() => { void api.genSave({ charCaptions: params.charCaptions || [] }); }, 800);
     return () => window.clearTimeout(timer);
   }, [api, params.charCaptions]);
+
+  // P3：主进程（AI 提案写回）改了分段/参数，或 AI 授权生图新增了历史：立刻取消未落盘的分段防抖并重读磁盘，
+  // 避免生图页手里的旧状态在下一次 800ms 回写时把 AI 的改动盖掉。
+  useEffect(() => {
+    if (!api || typeof api.onGenChanged !== 'function') return;
+    const off = api.onGenChanged(() => {
+      void (async () => {
+        try {
+          if (segSaveTimer.current) { window.clearTimeout(segSaveTimer.current); segSaveTimer.current = 0; }
+          const [st, hist] = await Promise.all([api.genSettings(), api.genHistory()]);
+          if (Array.isArray(hist)) setHistory(hist);
+          if (!st) return;
+          const nextSegments = normalizeSegments((st as any).promptSegments);
+          const nextNeg = normalizeNegativeSegments((st as any).negativeSegments, nextSegments);
+          const nextPresets = normalizeSegmentPresets((st as any).promptSegmentPresets);
+          // 先记快照再 setState：effect 比对到同一份内容就不会触发一次无意义的回写。
+          savedSegments.current = JSON.stringify({ promptSegments: nextSegments, negativeSegments: nextNeg, promptSegmentPresets: nextPresets });
+          setSegments(nextSegments);
+          setNegSegments(nextNeg);
+          setPresets(nextPresets);
+          setSettings(st as any);
+          setParams((prev: any) => ({
+            ...prev,
+            ...(Number((st as any).steps) > 0 ? { steps: Number((st as any).steps) } : {}),
+            ...((st as any).model ? { model: (st as any).model } : {}),
+            ...(Array.isArray((st as any).charCaptions) ? { charCaptions: (st as any).charCaptions } : {})
+          }));
+        } catch { /* 重读失败不打断当前页面；下一次进入页面仍会从磁盘读回 */ }
+      })();
+    });
+    return off;
+  }, [api]);
 
   useEffect(() => {
     if (!prefill?.text || !booted) return;

@@ -396,3 +396,72 @@ select.ai-field.small { padding-right: calc(var(--gap-5) + 12px); }
 @media (min-width: 1280px) {
   .ai-task-toggle { display: none; }
 }
+
+/* ===== P3：修改提案卡片与授权条 ===== */
+.ai-badge.is-warn { color: var(--warn); background: var(--warn-soft); border-color: var(--warn); }
+.ai-badge.is-muted { color: var(--faint); background: var(--surface-2); border-color: var(--border); }
+
+.ai-proposal { display: flex; flex-direction: column; gap: var(--gap-3); min-width: 0; }
+.ai-proposal-head { display: flex; align-items: center; gap: var(--gap-2); min-width: 0; flex-wrap: wrap; }
+.ai-proposal-head strong { font-size: var(--fs-sm); font-weight: 600; }
+.ai-proposal-head .grow { flex: 1 1 auto; }
+.ai-proposal-summary { margin: 0; font-size: var(--fs-base); line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-proposal.is-conflict .ai-proposal-summary { color: var(--muted); }
+.ai-proposal-edits { display: flex; flex-direction: column; gap: var(--gap-3); }
+.ai-proposal-edit {
+  display: flex; flex-direction: column; gap: var(--gap-2);
+  padding: var(--gap-3); min-width: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+.ai-proposal-edit header { display: flex; align-items: center; gap: var(--gap-2); min-width: 0; }
+.ai-proposal-edit header strong {
+  font-size: var(--fs-sm); font-weight: 600; color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.ai-proposal-edit ul { margin: 0; padding-left: 1.2em; font-size: var(--fs-sm); line-height: 1.7; }
+.ai-proposal-diff { display: flex; flex-wrap: wrap; gap: var(--gap-2); min-width: 0; }
+.ai-proposal-line { display: flex; flex-wrap: wrap; gap: var(--gap-2); margin: 0; }
+.ai-diff-chip {
+  display: inline-flex; align-items: center; max-width: 100%;
+  padding: 1px var(--gap-2);
+  font-size: var(--fs-xs); line-height: 1.6; overflow-wrap: anywhere;
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.ai-diff-chip.is-del { color: var(--danger); background: var(--danger-soft); border-color: var(--danger); }
+.ai-diff-chip.is-add { color: var(--ok); background: var(--ok-soft); border-color: var(--ok); }
+.ai-diff-chip.is-param { color: var(--text-2); background: var(--surface); border-color: var(--border); }
+.ai-proposal-more { font-size: var(--fs-sm); color: var(--muted); min-width: 0; }
+.ai-proposal-more summary { cursor: pointer; user-select: none; }
+.ai-proposal-before, .ai-proposal-after {
+  margin: var(--gap-2) 0 0; padding: var(--gap-2);
+  font-size: var(--fs-sm); line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  border-left: 3px solid var(--border);
+}
+.ai-proposal-after { border-left-color: var(--ok); }
+.ai-proposal-note { margin: 0; }
+.ai-proposal-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-2); }
+.ai-proposal-actions .small-text { flex: 1 1 220px; min-width: 0; }
+
+.ai-approval {
+  display: flex; flex-direction: column; gap: var(--gap-2);
+  padding: var(--gap-3); min-width: 0;
+  background: var(--accent-softer);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-sm);
+}
+.ai-approval.is-done { background: var(--ok-soft); border-color: var(--ok); }
+.ai-approval-head { display: flex; align-items: center; gap: var(--gap-2); }
+.ai-approval-head strong { font-size: var(--fs-sm); font-weight: 600; }
+.ai-approval-head .grow { flex: 1 1 auto; }
+.ai-approval-args { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--gap-1) var(--gap-3); margin: 0; font-size: var(--fs-sm); }
+.ai-approval-args dt { color: var(--faint); white-space: nowrap; }
+.ai-approval-args dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ai-approval-prompt { white-space: pre-wrap; line-height: 1.65; max-height: 120px; overflow: auto; }
+.ai-proposal-receipt { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
+.ai-proposal-receipt.is-ok { color: var(--ok); }
+.ai-proposal-receipt.is-error { color: var(--danger); }

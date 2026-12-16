@@ -92,6 +92,17 @@ contextBridge.exposeInMainWorld('artistApp', {
   aiRefRemove: (p: any) => ipcRenderer.invoke('ai:ref-remove', p),
   aiSend: (p: any) => ipcRenderer.invoke('ai:send', p),
   aiCancel: (p: any) => ipcRenderer.invoke('ai:cancel', p),
+  // P3：提案写回与授权生图（一次性票据）。gen:changed 用于生成页重读设置/历史。
+  aiProposalApply: (p: any) => ipcRenderer.invoke('ai:proposal-apply', p),
+  aiProposalReject: (p: any) => ipcRenderer.invoke('ai:proposal-reject', p),
+  aiActionIssue: (p: any) => ipcRenderer.invoke('ai:action-issue', p),
+  aiActionClaim: (p: any) => ipcRenderer.invoke('ai:action-claim', p),
+  aiActionResult: (p: any) => ipcRenderer.invoke('ai:action-result', p),
+  onGenChanged: (cb: (evt: any) => void) => {
+    const listener = (_e: unknown, evt: any) => cb(evt);
+    ipcRenderer.on('gen:changed', listener);
+    return () => ipcRenderer.removeListener('gen:changed', listener);
+  },
   onAiEvent: (cb: (evt: any) => void) => {
     const listener = (_e: unknown, evt: any) => cb(evt);
     ipcRenderer.on('ai:event', listener);

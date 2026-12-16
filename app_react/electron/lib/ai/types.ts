@@ -22,6 +22,7 @@ export type AiErrorCode =
   | 'provider'
   | 'corrupt_data'
   | 'invalid_input'
+  | 'conflict'
   | 'unknown';
 
 /**
@@ -95,11 +96,11 @@ export type AiModel = {
   params: AiModelParams;
 };
 
-/** 任务类型：chat/reverse/optimize 可用（P1），compile 在 P2 启用；diagnose/style/batch 只建枚举预留路由。 */
-export type AiTask = 'chat' | 'reverse' | 'optimize' | 'compile' | 'diagnose' | 'style' | 'batch';
-export const AI_TASKS: AiTask[] = ['chat', 'reverse', 'optimize', 'compile', 'diagnose', 'style', 'batch'];
-/** 已可用的任务（P1：三任务；P2 增加提示词编译）；其余只留路由与 UI 标注。 */
-export const READY_TASKS: AiTask[] = ['chat', 'reverse', 'optimize', 'compile'];
+/** 任务类型：chat/reverse/optimize/compile/propose 可用（P1/P2/P3）；diagnose/style/batch 只建枚举预留路由。 */
+export type AiTask = 'chat' | 'reverse' | 'optimize' | 'compile' | 'propose' | 'diagnose' | 'style' | 'batch';
+export const AI_TASKS: AiTask[] = ['chat', 'reverse', 'optimize', 'compile', 'propose', 'diagnose', 'style', 'batch'];
+/** 已可用的任务（P1：三任务；P2 增加提示词编译；P3 增加修改提案）；其余只留路由与 UI 标注。 */
+export const READY_TASKS: AiTask[] = ['chat', 'reverse', 'optimize', 'compile', 'propose'];
 
 /** 任务 -> 模型。chat 必填且语义不变；其余键缺省为空串表示回落 chat。 */
 export type AiRoutes = {
@@ -107,6 +108,7 @@ export type AiRoutes = {
   reverse?: string;
   optimize?: string;
   compile?: string;
+  propose?: string;
   diagnose?: string;
   style?: string;
   batch?: string;
@@ -138,6 +140,81 @@ export type CompiledPrompt = {
   /** 基于【可用画师串】的推荐（只给名称与理由，不自动改动画师串）。 */
   artistSuggestions?: Array<{ name: string; reason: string }>;
   explanation?: string;
+};
+
+// ---------- 提案与授权执行（P3）----------
+
+/** 单条分段修改：只认已有 segmentId，before 用于校验模型没有读错当前内容。 */
+export type AiProposalEdit = {
+  target: 'prompt' | 'negative';
+  segmentId: string;
+  field: 'text' | 'name' | 'enabled';
+  before: string | boolean;
+  after: string | boolean;
+};
+
+/** 参数改动：只放行 steps 与 model（模型必须在 NAI 模型清单内）。 */
+export type AiProposalParamEdit = {
+  key: 'steps' | 'model';
+  before: string | number;
+  after: string | number;
+};
+
+/** 生图请求参数：白名单见 proposals.ts#normalizeGenerateArgs；prompt 由票据签发时校验必填。 */
+export type AiGenerateArgs = {
+  prompt?: string;
+  negative?: string;
+  model?: string;
+  steps?: number;
+  width?: number;
+  height?: number;
+  scale?: number;
+  sampler?: string;
+  seed?: number;
+  seedMode?: 'fixed' | 'random';
+};
+
+export type AiProposalAction = {
+  tool: 'generate';
+  args: AiGenerateArgs;
+};
+
+/** 模型输出的结构化提案（确认前不写任何数据）。 */
+export type AiProposal = {
+  summary: string;
+  edits: AiProposalEdit[];
+  paramEdits?: AiProposalParamEdit[];
+  artistSuggestions?: Array<{ name: string; reason: string }>;
+  action?: AiProposalAction;
+  note?: string;
+};
+
+/** 提案/执行回执：写回与生图完成后追加到会话，作为「所有执行有回执」的落点。 */
+export type AiProposalRecord = {
+  id: string;
+  messageId: string;
+  at: string;
+  status: 'applied' | 'rejected' | 'conflict';
+  summary: string;
+  baseRevision: string;
+  revisionAfter?: string;
+  applied?: Array<{ target: 'prompt' | 'negative'; segmentId: string; field: AiProposalEdit['field'] }>;
+  paramKeys?: string[];
+  reason?: string;
+};
+
+export type AiActionReceipt = {
+  actionId: string;
+  messageId: string;
+  at: string;
+  tool: 'generate';
+  argsHash: string;
+  match: boolean;
+  status: 'ok' | 'error' | 'cancelled';
+  recordId?: string;
+  files?: string[];
+  model?: string;
+  error?: string;
 };
 
 /** 预设的九区块（数据形状，不是界面结构；空字段不拼）。 */
@@ -239,6 +316,8 @@ export type AiMessage = {
   usage?: AiUsage;
   /** 这条回答实际用的模型（会话切模型时，历史消息各自保留自己的模型）。 */
   modelId?: string;
+  /** P3：发送那一刻的创作数据修订号；提案写回时用它检测「确认前数据已变」。 */
+  baseRevision?: string;
   createdAt: string;
   completedAt?: string;
 };
@@ -282,6 +361,10 @@ export type AiSession = {
   instruction?: string;
   /** 图片登记表；parts.image.refId 是引用关系，删登记不改历史消息。 */
   refs?: AiRef[];
+  /** P3：提案回执（应用/忽略/冲突）；旧会话没有此字段。 */
+  proposals?: AiProposalRecord[];
+  /** P3：授权生图回执；旧会话没有此字段。 */
+  actions?: AiActionReceipt[];
   messages: AiMessage[];
   context: AiContextState;
   status: 'idle' | 'running' | 'error';

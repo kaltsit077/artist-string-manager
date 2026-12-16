@@ -6,8 +6,8 @@ import type {
 } from '../types';
 // AI 模块的类型定义在主进程侧（electron/lib/ai/types.ts），只有 type、不含运行时代码，可以安全跨引。
 import type {
-  AiCaps, AiContextState, AiErrorCode, AiMessage, AiModel, AiPreset, AiProviderInput, AiProviderView,
-  AiRef, AiRoutes, AiSession, AiSessionMeta, AiTask, AiUsage
+  AiActionReceipt, AiCaps, AiContextState, AiErrorCode, AiGenerateArgs, AiMessage, AiModel, AiPreset,
+  AiProposalRecord, AiProviderInput, AiProviderView, AiRef, AiRoutes, AiSession, AiSessionMeta, AiTask, AiUsage
 } from '../../electron/lib/ai/types';
 
 type Unwrap<T> = T extends (...args: any[]) => Promise<infer R> ? R : never;
@@ -87,6 +87,37 @@ export type AiPresetsPayload = {
   system: AiPreset[];
   routes: AiRoutes;
 };
+
+/** P3：提案应用结果；冲突时主进程会把冲突回执写进 session 一并返回，界面据此把卡片标成已失效。 */
+export type AiProposalApplyResult =
+  | { ok: true; session: AiSession; record: AiProposalRecord | null; appliedCount: number; already: boolean }
+  | { ok: false; code: AiErrorCode; message: string; session?: AiSession };
+
+export type AiProposalRejectResult =
+  | { ok: true; session: AiSession; record: AiProposalRecord }
+  | AiFail;
+
+/** 授权生图票据：一次性、argsHash 绑定参数、5 分钟过期。 */
+export type AiActionTicketView = {
+  actionId: string;
+  tool: 'generate';
+  args: AiGenerateArgs;
+  argsHash: string;
+  expiresAt: number;
+  issuedAt?: number;
+};
+
+export type AiActionResultPayload = {
+  actionId: string;
+  status: 'ok' | 'error' | 'cancelled';
+  argsUsed?: AiGenerateArgs;
+  record?: { id?: string; files?: string[]; model?: string };
+  error?: string;
+};
+
+export type AiActionResultResponse =
+  | { ok: true; receipt: AiActionReceipt; session: AiSession }
+  | AiFail;
 
 export type ArtistApi = {
   snapshot: () => Promise<Snapshot>;
@@ -206,6 +237,15 @@ export type ArtistApi = {
     Promise<{ ok: true; session: AiSession; messageId: string } | AiFail>;
   aiCancel: (payload: { sessionId: string }) => Promise<{ ok: true; cancelled: boolean } | AiFail>;
   onAiEvent: (cb: (event: AiEvent) => void) => () => void;
+  /** P3：提案写回（主进程校验 revision + 逐段 before 后改 genSettings）与忽略。 */
+  aiProposalApply: (payload: { sessionId: string; messageId: string }) => Promise<AiProposalApplyResult>;
+  aiProposalReject: (payload: { sessionId: string; messageId: string }) => Promise<AiProposalRejectResult>;
+  /** P3：授权生图三步——签发票据 → 一次性领取 → 调现有 gen:run → 回执。 */
+  aiActionIssue: (payload: { sessionId: string; messageId: string }) => Promise<{ ok: true; ticket: AiActionTicketView } | AiFail>;
+  aiActionClaim: (payload: { actionId: string }) => Promise<{ ok: true; ticket: AiActionTicketView } | AiFail>;
+  aiActionResult: (payload: AiActionResultPayload) => Promise<AiActionResultResponse>;
+  /** 主进程写回生图设置或新增生成记录后通知渲染层重读（非 invoke 通道）。 */
+  onGenChanged: (cb: (event: { source?: string }) => void) => () => void;
 
   filePath: (file: File) => string;
 };

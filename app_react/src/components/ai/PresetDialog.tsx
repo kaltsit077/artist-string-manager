@@ -16,7 +16,7 @@ const SECTIONS: Array<{ key: keyof AiPresetSections; label: string }> = [
 ];
 
 const TASK_LABEL: Record<AiTask, string> = {
-  chat: '创作对话', reverse: '图片反推', optimize: '提示词优化', compile: '提示词编译',
+  chat: '创作对话', reverse: '图片反推', optimize: '提示词优化', compile: '提示词编译', propose: '修改提案',
   diagnose: '诊断', style: '风格', batch: '批量'
 };
 
@@ -174,7 +174,7 @@ export function PresetDialog({ open, onClose }: { open: boolean; onClose: () => 
               onChange={event => setName(event.target.value)} /></label>
             <label><span>任务</span><select className="ai-field" value={editTask} disabled={isSystem}
               onChange={event => setEditTask(event.target.value as AiTask)}>
-              {(['chat', 'reverse', 'optimize', 'compile'] as AiTask[]).map(task => (
+              {(['chat', 'reverse', 'optimize', 'compile', 'propose'] as AiTask[]).map(task => (
                 <option key={task} value={task}>{TASK_LABEL[task]}</option>
               ))}
             </select></label>

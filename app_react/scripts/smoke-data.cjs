@@ -96,9 +96,10 @@ finally { Module._load = origLoad; }
   // + 7 个 AI 会话/对话通道（ai:sessions / session / session-new / session-patch / session-delete / send / cancel，S2.3 起 session-model → session-patch）
   // + 8 个 AI 阶段 2 通道（ai:presets / preset-save / preset-delete / preset-clone / preset-restore / session-patch / ref-add / ref-remove）
   //   —— 其中 session-patch 顶替 session-model，所以净增 7：14 AI → 21 AI。
+  // + 5 个 AI 阶段 3 通道（ai:proposal-apply / proposal-reject / action-issue / action-claim / action-result，P3 提案与授权票据）
   // − 2 个小窗通道（quick:groups-save / window:quick-topmost）：小窗并入词库本体后，
   //   两个窗口共用 groups:save 与 window:topmost，不再有独立写盘与置顶通道。
-  check('注册 IPC 通道 = 85（55 基线 − 2 小窗 + 11 新增 + 21 AI）', () => assert.equal(handlers.size, 85));
+  check('注册 IPC 通道 = 90（55 基线 − 2 小窗 + 11 新增 + 21 AI + 5 P3）', () => assert.equal(handlers.size, 90));
   check('store:root 指向副本目录', () => {
     const root = handlers.get('store:root')();
     assert.equal(path.resolve(root), path.resolve(COPY_DIR));
