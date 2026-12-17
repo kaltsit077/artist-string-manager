@@ -265,13 +265,15 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 
 ## 直播外观（图片创作可选覆层）
 
-用户 2026-12-17 要求「图片创作加一个直播模式」，确认走「导出模板 + 内置短评轮播」：给画面套上一层可选的直播间截图外观，预览与导出同一套，关掉即恢复原样；不接真实直播、不联网、不调 AI、不做动画 / 视频导出。
+用户 2026-12-17 要求「图片创作加一个直播模式」并给出渲染模板（见 `prototypes/` 同款样式）：给画面套上一层可选的直播间截图外观，预览与导出同一套，关掉即恢复原样；不接真实直播、不联网、不调 AI、不做动画 / 视频导出。模板里没有「正在生成预览 / 第 N 步」底部进度条（那是生图过程中的截图），**不要加回**。
 
-- **数据（只在内存）**：`scene.ts#LiveOverlay = { enabled, channel, comments, status, step, total }`；`Scene.live?: LiveOverlay | null`，`ComicCardData` / `TextCardImageData` 同名字段，`cardScene` / `textCardScene` 原样透传，`renderImageDoc` 末尾新增可选 `live` 参数。不落盘、不改 IPC 与历史数据。
-- **几何（纯函数）**：`scene.ts#liveLayout(ctx, scene)` 按画布短边 `u = min(width, height)` 等比算出全部落位——四角取景框（`inset / line / arm`）、红点 + 频道名、右侧短评气泡（从最新一条往回取、放不下就停，最多两行、超出省略）、底部状态条（左 `status`、右「第 N/M 步 · X%」）与贴底进度线（`fill = step / total`）。568×660 漫画卡、556×372 文字卡、原图像素图片工具共用同一套规则。
-- **绘制（唯一入口）**：`paint.ts#paintLive` 在 `paintScene` 内、打码之后、预览选中把手之前画直播层，因此预览（`CanvasStage`）与导出（`renderComicCard` / `renderTextCard` / `renderImageDoc`）天然一致；气泡五档青绿渐变只在 `paint.ts#LIVE_BUBBLE_TONES`。发布者让位：漫画卡开启直播外观时，预览 DOM `.comic-publisher` 不渲染、`renderComicCard` 也跳过发布者绘制。
-- **状态与面板（唯一一份）**：`components/comic/LiveOverlay.tsx`——`useLiveOverlay()`（`live` / `patch` / `setCount` / `shuffle`，默认频道 `RIVE`、状态「正在生成预览」、步数 1/24、评论 6 条，2–8 可调）+ `LiveOverlayPanel`（开关、频道名、评论条数、换一批、状态文案、当前步 / 总步数）。三个工具右栏各加一个「直播」页签（漫画卡 / 文字卡在「打码」与「内容」之间，图片工具在「打码」之后）。
-- **边界**：短评只来自内置词库 `LIVE_COMMENT_POOL`，本地随机抽取；图片工具「用作漫画主图 / 用作文字卡片配图」仍只传干净画面（`sendTo` 不传 `live`），卡片里可各自再开。
+- **数据（只在内存）**：`scene.ts#LiveOverlay = { enabled, channel, viewers, deco, danmaku, emoji }`（`danmaku` 是用户输入的弹幕原文，一行一条）；`Scene.live?: LiveOverlay | null`，`ComicCardData` / `TextCardImageData` 同名字段，`cardScene` / `textCardScene` 原样透传，`renderImageDoc` / `renderImageScene` 末尾新增可选 `live` 参数。不落盘、不改 IPC 与历史数据。
+- **弹幕解析**：`scene.ts#parseLiveDanmaku(source)`——一行一条，行首 `[舰长]` / `【舰长】` 是标签，冒号（`:` / `：`）前 ≤16 字且无空格是昵称，其余是正文；纯文本也可以。越靠后越新，从最新往回取、放不下就停（最多 8 条），旧弹幕按距最新远近淡出（0/1 条 → 1，第 3 新 → 0.8，更旧 → 0.52）。
+- **几何（纯函数）**：`scene.ts#liveLayout(ctx, scene)` 按画布短边 `k = min(width, height) / 420` 等比算出全部落位（模板 px 值按 420 宽写）——四角白色取景框（内缩 9k、臂长 12k、线宽 1.5k）、左上徽标（左侧青绿竖条 + 红点 + 频道名 + 观看数胶囊）、右上装饰字、左下弹幕流（单行圆角条：标签 / 昵称 / 正文，超宽截断加省略号；宽画布 `width / height > 1.35` 时列表最大宽从 72% 收到 55%）、右下红心按钮与 5 颗上升的红心 / 表情粒子（模板 44×110 设计框的落位与旋转角）。字体栈 `LIVE_FONT_MONO / LIVE_FONT_SANS / LIVE_FONT_EMOJI` 与 `paint.ts` 共用一份（量宽与绘制必须同一套字体）。
+- **绘制（唯一入口）**：`paint.ts#paintLive` 在 `paintScene` 内、打码之后、预览选中把手之前画直播层：上下暗角渐变 → 取景框 → 徽标 / 装饰字 → 弹幕流 → 红心轨迹（`ctx.letterSpacing` 只给右上装饰字）。因此预览（`CanvasStage`）与导出（`renderComicCard` / `renderTextCard` / `renderImageDoc` / `renderImageScene`）天然一致。`roundedPath` 不调用 `beginPath`，每处填充前必须先 `ctx.beginPath()`。
+- **让位与取代**：漫画卡开启直播外观时，预览 DOM `.comic-publisher` 不渲染、`renderComicCard` 跳过发布者（让位给左上徽标）；**评论区由弹幕取代**——预览 `.comic-comment-float` / `.comic-comment-links` 不渲染，`layoutComicCard` 不再排评论（卡片高度与导出同步收掉）。
+- **状态与面板（唯一一份）**：`components/comic/LiveOverlay.tsx`——`useLiveOverlay()`（`live` / `patch`；默认频道 `RIVE`、观看数 `1.2w`、装饰字 `RICC // LIVE`、表情 `✨`、弹幕 4 条模板示例）+ `LiveOverlayPanel`（开关、频道名、观看数、右上角装饰、弹幕多行输入、红心旁表情）。三个工具右栏各有一个「直播」页签（漫画卡 / 文字卡在「打码」与「内容」之间，图片工具在「打码」之后）。
+- **边界**：弹幕与表情全部由用户输入，本地数据，不联网；图片工具「用作漫画主图 / 用作文字卡片配图」仍只传干净画面（`sendTo` 不传 `live`），卡片里可各自再开。
 
 ## 图片编辑的长期方向（在画面上直接操作）
 

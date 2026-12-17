@@ -334,8 +334,6 @@ export function ImageWorkbench({ active = true, onSend }: {
           key: 'live', label: '直播', content: <LiveOverlayPanel
             live={liveHook.live}
             onPatch={liveHook.patch}
-            onCount={liveHook.setCount}
-            onShuffle={liveHook.shuffle}
           />
         }
       ]}

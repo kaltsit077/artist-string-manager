@@ -226,8 +226,6 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
           key: 'live', label: '直播', content: <LiveOverlayPanel
             live={liveHook.live}
             onPatch={liveHook.patch}
-            onCount={liveHook.setCount}
-            onShuffle={liveHook.shuffle}
           />
         },
         {

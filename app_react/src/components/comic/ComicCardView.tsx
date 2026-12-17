@@ -451,8 +451,6 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
           key: 'live', label: '直播', content: <LiveOverlayPanel
             live={liveHook.live}
             onPatch={liveHook.patch}
-            onCount={liveHook.setCount}
-            onShuffle={liveHook.shuffle}
           />
         },
         {
@@ -599,7 +597,7 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
                 ? <span className="comic-like-text"><b>{likers.join('，')}</b>{' '}<b className="comic-like-suffix">点赞了此帖</b></span>
                 : <b>点赞</b>}
             </div>
-            {(card.comments.length > 0 || commentDraft !== null) && <div className={`comic-comment-float${commentEdit != null ? ' is-editing' : ''}`}>
+            {!liveHook.live.enabled && (card.comments.length > 0 || commentDraft !== null) && <div className={`comic-comment-float${commentEdit != null ? ' is-editing' : ''}`}>
               {card.comments.map((c, i) => <div className={`comic-comment${c.replyTo ? ' is-reply' : ''}${commentEdit === i ? ' is-editing' : ''}`} key={i}>
                 <div className={`comic-avatar-drop${drop.target === `comment-preview-${i}` ? ' is-drag-over' : ''}`}
                   title="点击编辑这条评论（换人物 / 换头像）"
@@ -672,10 +670,10 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
                   }} />
               </div>}
             </div>}
-            <div className="comic-comment-links">
+            {!liveHook.live.enabled && <div className="comic-comment-links">
               {card.comments.length > 0 ? <small>查看全部评论</small> : <span />}
               {commentDraft === null && <button type="button" className="comic-add-comment" onClick={() => setCommentDraft('')}>＋ 添加评论</button>}
-            </div>
+            </div>}
           </div>
       </article>
     </ComicWorkbench>

@@ -81,7 +81,7 @@ And：必须保持的约束
 | REQ-018 | 漫画创作项目（P4/P5/P6）：独立漫画项目数据层，原生整页与独立分镜两种模式，保留 `ComicCardData` 作成品卡片；P4 开工前置 NAI V5 API 实测 | approved | `docs/decisions/ADR-0007-comic-project-data.md`（字段草案）；尚未开工 |
 | REQ-019 | 所长 NovelAI 个人法典（顶部「法典」页签）：三套法典（1 常规 + 2 成人带标注）不内置、首次进入在线拉取并缓存 `data/.cache/prompt-codex-v1.json`；按书 / 统一分类 / 原章节 / 关键词筛选，一键复制提示词、打开来源、手动更新（失败保留旧快照） | implemented | 用户 2026-12-16 提出「接入 nai 法典」并拍板「顶部『法典』页签 + 不内置，首次进入在线拉取」；`electron/lib/prompt-codex.ts`、`electron/ipc/codex.ts`（`codex:load` / `codex:update`）、`electron/main.ts`（注册）、`electron/preload.ts`、`src/lib/codex.ts`、`src/components/codex/CodexView.tsx`、`src/styles/codex.css`、`src/App.tsx`、`src/main.tsx`；见 `docs/ARCHITECTURE.md`「所长 NovelAI 个人法典」 |
 | REQ-020 | 生图队列：所有生成点击先入队（定格当时的提示词 / 参数 / 分段 / 参考图 / 接续点），串行执行一次只跑一个 `gen:run`；操作条主按钮在队列活跃时变「加入排队」，下方队列面板支持暂停/继续、清空排队、单个移出、收起、停止（保留已落盘张）；失败非致命继续、确定性错误清空剩余；通道加 `gen:cancel` / `gen:pause`（102 → 104） | implemented | 用户 2026-12-17 要求「加上参考项目的生图排队功能」并同意自定实现；`src/lib/gen-queue.ts`、`src/components/gen/GenView.tsx`、`src/styles/chrome.css`、`electron/main.ts`、`electron/lib/nai-api.ts`、`electron/preload.ts`、`src/lib/api.ts`、`scripts/verify-queue.cjs`；见 `docs/ARCHITECTURE.md`「生图队列」 |
-| REQ-021 | 图片创作「直播模式」：三个工具右栏加「直播」页签，给画面套上可选的直播间外观（● 频道名、四角取景框、右侧内置短评气泡、底部状态条与进度条），预览与导出同一套，关掉即恢复；漫画卡开启时发布者头像与名字让位给 ● 标识 | implemented | 用户 2026-12-17 提出「图片创作加一个直播模式」并确认「导出模板 + 内置短评轮播」及发布者让位；`components/comic/scene.ts#liveLayout`、`paint.ts#paintLive`、`LiveOverlay.tsx`、`render.ts`、三工具视图；见 `docs/ARCHITECTURE.md`「直播外观（图片创作可选覆层）」 |
+| REQ-021 | 图片创作「直播模式」：三个工具右栏加「直播」页签，给画面套上可选的直播间外观（四角取景框、左上频道徽标、右上装饰字、左下用户输入弹幕流、右下红心与表情特效），预览与导出同一套，关掉即恢复；漫画卡开启时发布者让位给徽标、评论区由弹幕取代 | implemented | 用户 2026-12-17 提出「图片创作加一个直播模式」并给出渲染模板；`components/comic/scene.ts#liveLayout` / `parseLiveDanmaku`、`paint.ts#paintLive`、`LiveOverlay.tsx`、`render.ts`、三工具视图；见 `docs/ARCHITECTURE.md`「直播外观（图片创作可选覆层）」 |
 | REQ-022 | 图片工具支持多图拼接（竖排 / 横排可切换、间距可调），每张可先裁剪一部分再拼：上传 / 生成历史 / 拖入均可追加，左栏列表排序、删除、单独裁剪与另一方向偏移，画布随拼接结果自动变大，导出与卡片投递都用拼好的整张 | implemented | 用户 2026-12-17 提出「图片工具页面也支持图片拼接，而且我可以每张图片裁剪一部分进行拼接」，确认「横竖都可切换」；`scene.ts#pictureRects`（`direction` + `offsetY`）、`render.ts#renderImageScene`、`ImageWorkbench.tsx`；见 `docs/ARCHITECTURE.md`「图片创作三工具统一」 |
 
 > REQ-015/016/017/018 由用户 2026-12-16 拍板登记（P 编号统一方案采纳、写回归阶段 3、P2 独立需求、ADR-0007 方案 B 原则批准）。`approved` 为用户明确批准；`in_progress` 表示已开工；`implemented` 只表示代码落地与静态检查通过，不等于用户验收（`verified`）。
@@ -164,8 +164,8 @@ And：图片工具里已有的文字 / 打码按新画幅重映射位置并等�
 
 ### REQ-021 图片创作「直播模式」：可选的直播外观覆层
 
-- **状态**：`implemented`（静态检查通过；待用户目检与模板对齐）。
-- **来源与批准**：用户 2026-12-17 贴出带直播外观的截图要求「图片创作加一个直播模式」。经确认选择「导出模板 + 内置短评轮播」（不接真实直播、不联网、不调 AI），并同意漫画卡开启直播外观时左上发布者头像与名字让位给 ● 标识。样式细节待用户提供渲染模板后对齐。
+- **状态**：`implemented`（按用户 2026-12-17 渲染模板重做；静态检查通过，待用户目检）。
+- **来源与批准**：用户 2026-12-17 贴出带直播外观的截图要求「图片创作加一个直播模式」，随后给出 HTML/CSS 渲染模板并明确：弹幕由用户自己输入、弹幕替换评论区、图片上是表情与红心特效、不要底部「正在生成预览」进度条（那是生图过程中的截图）。不接真实直播、不联网、不调 AI。
 - **范围**：三个工具（漫画动态卡片 / 图片工具 / 文字卡片）统一，右栏「直播」页签，不是图片工具独享。
 
 **验收标准（可观察）**
@@ -173,17 +173,16 @@ And：图片工具里已有的文字 / 打码按新画幅重映射位置并等�
 ```text
 Given：在任一图片创作工具里右栏切到「直播」页签并点「开启直播模式」
 When：查看中栏画布
-Then：画面最上层出现直播间外观：左上红点 ● + 频道名（默认 RIVE）、四角白色取景框、右侧一列短评气泡、底部暗色状态条（左「正在生成预览」、右「第 N/M 步 · X%」）与贴底进度线
-And：左栏素材、中栏工具条、右栏底部导出区与画布交互（拖动 / 缩放 / 文字 / 打码）不受影响
+Then：画面最上层出现直播间外观：四角白色取景框、左上徽标（青绿竖条 + 红点 + 频道名 RIVE + 观看数 ● 1.2w）、右上装饰字 RICC // LIVE、左下弹幕流（标签 / 昵称 / 正文）、右下红心按钮与向上飘散的红心与表情
+And：画面上没有底部状态条与进度条；左栏素材、中栏工具条、右栏底部导出区与画布交互（拖动 / 缩放 / 文字 / 打码）不受影响
 
 Given：直播外观已开启
-When：改频道名 / 评论条数（2–8）/ 点「换一批」/ 改底部状态文案 / 改当前步与总步数
-Then：预览即时更新；气泡从最新一条往回取，画面放不下时只显示放得下的那些；进度条按 当前步 ÷ 总步数 填充
-And：关掉开关后画面恢复原样，不带任何直播元素
+When：在「弹幕」里按「[舰长] 昵称：内容」或「昵称：内容」或纯内容一行一条输入，改频道名 / 观看数 / 右上角装饰 / 飘散表情
+Then：预览即时更新；越靠后越新，从最新往回取、放不下就停（最多 8 条），旧弹幕自动变淡，超宽截断加省略号；关掉开关后画面恢复原样
 
 Given：漫画动态卡片开启直播外观
-When：查看卡片图片区或导出 PNG
-Then：左上发布者头像与名字不显示（让位给 ● 标识），标题、正文、评论区、点赞行照旧；关闭后发布者回来
+When：查看卡片图片区与下方、或导出 PNG
+Then：左上发布者头像与名字不显示（让位给徽标）；评论区与「查看全部评论 / 添加评论」不显示、导出卡片高度收掉评论区；标题、正文、点赞行照旧；关闭后发布者与评论区回来
 
 Given：图片工具开启直播外观后点「导出 PNG」或卡片点「导出 PNG」
 When：查看导出预览与下载文件
@@ -192,9 +191,9 @@ Then：导出图带同一套直播外观（与预览同一个 paintScene / liveL
 
 **边界与约束**
 
-- 数据只在内存：`Scene.live?: LiveOverlay | null`（`ComicCardData` / `TextCardImageData` 同名字段），不落盘、不改 IPC 与历史数据；`LiveOverlay = { enabled, channel, comments, status, step, total }`。
-- 几何只在 `scene.ts#liveLayout`（按画布短边等比，三种画布 568×660 / 556×372 / 原图像素同一套规则）；绘制只在 `paint.ts#paintLive`，在 `paintScene` 内打码之后、预览选中把手之前；状态与面板只在 `LiveOverlay.tsx`（`useLiveOverlay` + `LiveOverlayPanel`）。
-- 短评只来自内置词库 `LIVE_COMMENT_POOL`，本地随机抽取，不联网、不调 AI；不做动画 / 视频导出，不改导出尺寸与倍率。
+- 数据只在内存：`Scene.live?: LiveOverlay | null`（`ComicCardData` / `TextCardImageData` 同名字段），不落盘、不改 IPC 与历史数据；`LiveOverlay = { enabled, channel, viewers, deco, danmaku, emoji }`。
+- 几何只在 `scene.ts#liveLayout`（`k = 短边 / 420` 等比，模板 px 值按 420 宽写；三种画布 568×660 / 556×372 / 原图像素同一套规则）+ `parseLiveDanmaku`；绘制只在 `paint.ts#paintLive`，在 `paintScene` 内打码之后、预览选中把手之前；状态与面板只在 `LiveOverlay.tsx`（`useLiveOverlay` + `LiveOverlayPanel`）。
+- 弹幕与表情全部用户自己输入，本地数据，不联网、不调 AI；不做动画 / 视频导出，不改导出尺寸与倍率；底部「正在生成预览 / 第 N/M 步」进度条已删，不要加回。
 - 详版见 `docs/ARCHITECTURE.md`「直播外观（图片创作可选覆层）」。
 
 ### REQ-022 图片工具多图拼接（竖排 / 横排可切换、每张可先裁剪）
@@ -448,6 +447,7 @@ Then：队列等待锁释放后自动重试，不记为失败
 变更必须说明：改了什么与为什么、对已有验收标准的影响、对架构 / 接口 / 数据 / 测试的影响、是否需要 ADR、由谁批准。
 不得通过改实现或改措辞悄悄改变已确认的需求。
 
+- 2026-12-17 **REQ-021 按渲染模板重做**（用户给出模板并明确：弹幕自己输入、弹幕替换评论区、图片上是表情与红心特效、不要底部「正在生成预览」进度条）。对已有验收标准：直播外观的组成从「右侧短评气泡 + 底部状态条 / 进度条」改为「四角取景框 + 左上徽标 + 右上装饰字 + 左下用户弹幕流 + 右下红心 / 表情特效」，漫画卡评论区在直播开启时由弹幕取代；其余条款不变。架构 / 接口 / 数据：仍无新 IPC / 持久化，`LiveOverlay` 字段改为 `{ enabled, channel, viewers, deco, danmaku, emoji }`；无新依赖、无需新 ADR。批准人：用户（2026-12-17 对话）。
 - 2026-12-17 新增 **REQ-022**（图片工具多图拼接）：用户提出「图片工具页面也支持图片拼接，而且我可以每张图片裁剪一部分进行拼接」，确认「横竖都可切换」。对已有验收标准：REQ-014 的「图片工具」从单图扩展为可拼接多图，其余条款不变；REQ-005 单渲染链路不变。架构 / 接口 / 数据：无新 IPC、无新持久化字段；`Scene` 加可选 `direction`、`ScenePicture` / `ComicPicture` 加可选 `offsetY`；新增 `render.ts#renderImageScene`，删除 `usePictureEditor` 单图 hook；无新依赖、无需新 ADR。批准人：用户（2026-12-17 对话）。
 - 2026-12-17 新增 **REQ-021**（图片创作直播模式）：用户提出「图片创作加一个直播模式」并确认「导出模板 + 内置短评轮播」、漫画卡发布者让位。对已有验收标准：无已有条款被改写；REQ-005 单渲染链路不变（直播外观同样只走 `paintScene`）。架构 / 接口 / 数据：无新 IPC、无新持久化字段，仅 `Scene` / 卡片数据增加可选 `live`；新增 `components/comic/LiveOverlay.tsx`；无新依赖、无需新 ADR。批准人：用户（2026-12-17 对话）。
 - 2026-12-17 新增 **REQ-020**（生图队列）：用户要求加入参考项目 novelai-image-desktop 的排队功能并同意自定实现。对已有验收标准：无已有条款被改写；REQ-013 扣费口径不变（取消时该次实测扣费记 `null`，已落盘张照常入历史）。架构 / 接口 / 数据：新增 `gen:cancel` / `gen:pause` 两个 IPC（102 → 104），无新持久化字段、无新 ADR；新增纯模块 `lib/gen-queue.ts` 与 `scripts/verify-queue.cjs`（`verify:queue`，并挂入 `verify:full`）。批准人：用户（2026-12-17 对话）。

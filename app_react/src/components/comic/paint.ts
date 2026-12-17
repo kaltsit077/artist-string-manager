@@ -7,6 +7,7 @@
 import { paintStrokes, paperMosaic } from './mosaic';
 import {
   clampFontSize, imageHandles, liveLayout, pictureRects, textFrames, textHandles, textRotateGrip,
+  LIVE_FONT_EMOJI, LIVE_FONT_MONO, LIVE_FONT_SANS,
   type Box, type BubbleStyle, type LiveLayout, type Scene, type SceneText, type TextFrame
 } from './scene';
 
@@ -105,102 +106,169 @@ export async function paintScene(
   return { frames, rects };
 }
 
-/** 气泡五档青绿渐变（布局只给 tone 序号，色值只在这里写一份）。 */
-const LIVE_BUBBLE_TONES: Array<[string, string]> = [
-  ['#2f8f7a', '#43b190'],
-  ['#2a7f74', '#399a8c'],
-  ['#338a6a', '#4cab86'],
-  ['#2c7f86', '#3ea0a8'],
-  ['#3a8f72', '#57b592']
-];
-
-/** 直播外观：四角取景框、● 频道名、右侧短评气泡、底部状态条与进度线。 */
+/** 直播外观：上下暗角渐变、四角取景框、左上徽标（红点 + 频道名 + 观看数）、右上装饰字、
+ *  左下用户弹幕流（越旧越淡）、右下红心按钮与上升的红心 / 表情轨迹（模板落位）。 */
 function paintLive(ctx: CanvasRenderingContext2D, scene: Scene, layout: LiveLayout) {
   const live = scene.live;
   if (!live) return;
   const { width, height } = scene;
+  const k = layout.k;
   ctx.save();
 
+  // 上下暗角渐变：保证白色取景框、徽标与弹幕在亮画面上也看得清。
+  const shade = ctx.createLinearGradient(0, 0, 0, height);
+  shade.addColorStop(0, 'rgba(0,0,0,0.22)');
+  shade.addColorStop(0.16, 'rgba(0,0,0,0)');
+  shade.addColorStop(0.68, 'rgba(0,0,0,0)');
+  shade.addColorStop(1, 'rgba(0,0,0,0.45)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, width, height);
+
   // 四角白色取景框（L 形直角，端点平切）。
-  const x0 = layout.inset, y0 = layout.inset, x1 = width - layout.inset, y1 = height - layout.inset;
-  const arm = layout.arm;
-  ctx.strokeStyle = 'rgba(255,255,255,0.96)';
-  ctx.lineWidth = layout.line;
+  ctx.strokeStyle = 'rgba(255,255,255,0.82)';
+  ctx.lineWidth = layout.cornerLine;
   ctx.lineCap = 'butt';
   ctx.lineJoin = 'miter';
   ctx.beginPath();
-  ctx.moveTo(x0, y0 + arm); ctx.lineTo(x0, y0); ctx.lineTo(x0 + arm, y0);
-  ctx.moveTo(x1 - arm, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + arm);
-  ctx.moveTo(x1, y1 - arm); ctx.lineTo(x1, y1); ctx.lineTo(x1 - arm, y1);
-  ctx.moveTo(x0 + arm, y1); ctx.lineTo(x0, y1); ctx.lineTo(x0, y1 - arm);
+  for (const corner of layout.corners) {
+    ctx.moveTo(corner.x, corner.y + corner.dy * layout.cornerArm);
+    ctx.lineTo(corner.x, corner.y);
+    ctx.lineTo(corner.x + corner.dx * layout.cornerArm, corner.y);
+  }
   ctx.stroke();
 
-  // 红点 + 频道名（粗体白字，轻阴影从画面里分离）。
+  // 左上徽标：暗色圆角块 + 左侧青绿竖条。
+  const badge = layout.badge;
+  ctx.beginPath();
+  roundedPath(ctx, badge.x, badge.y, badge.w, badge.h, badge.radius);
+  ctx.fillStyle = 'rgba(14,18,22,0.68)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+  ctx.lineWidth = Math.max(0.6, k);
+  ctx.stroke();
+  ctx.fillStyle = '#1ED1C2';
+  ctx.fillRect(badge.x, badge.y + k, badge.accent, badge.h - 2 * k);
+
+  // 红点（带同色辉光）。
+  ctx.save();
+  ctx.shadowColor = '#FF4D6A';
+  ctx.shadowBlur = 5 * k;
   ctx.beginPath();
   ctx.arc(layout.dot.x, layout.dot.y, layout.dot.r, 0, Math.PI * 2);
-  ctx.fillStyle = '#ff3b30';
+  ctx.fillStyle = '#FF4D6A';
   ctx.fill();
-  ctx.font = `800 ${layout.channel.size}px sans-serif`;
+  ctx.restore();
+
+  // 频道名（等宽粗体白字）。
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#fff';
-  ctx.shadowColor = 'rgba(0,0,0,0.5)';
-  ctx.shadowBlur = layout.channel.size * 0.35;
+  ctx.font = `700 ${layout.channel.size}px ${LIVE_FONT_MONO}`;
+  ctx.fillStyle = '#FFFFFF';
   ctx.fillText((live.channel || '').trim() || 'RIVE', layout.channel.x, layout.channel.y);
-  ctx.shadowColor = 'transparent';
-  ctx.shadowBlur = 0;
 
-  // 右侧短评气泡：圆角青绿渐变块 + 白字（最多两行）。
-  for (const bubble of layout.bubbles) {
-    const [from, to] = LIVE_BUBBLE_TONES[bubble.tone % LIVE_BUBBLE_TONES.length];
-    const radius = Math.min(bubble.h * 0.34, bubble.fontSize * 0.7);
+  // 观看数胶囊（青绿底 + 浅青字）。
+  const viewer = layout.viewer;
+  ctx.beginPath();
+  roundedPath(ctx, viewer.x, viewer.y, viewer.w, viewer.h, 2 * k);
+  ctx.fillStyle = 'rgba(30,209,194,0.16)';
+  ctx.fill();
+  ctx.font = `${viewer.size}px ${LIVE_FONT_MONO}`;
+  ctx.fillStyle = '#D2F7F4';
+  ctx.textAlign = 'center';
+  ctx.fillText(viewer.text, viewer.x + viewer.w / 2, viewer.y + viewer.h / 2);
+
+  // 右上装饰字（等宽小字、拉开字距）。
+  ctx.textAlign = 'right';
+  ctx.font = `${layout.deco.size}px ${LIVE_FONT_MONO}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  const decoText = (live.deco || '').trim();
+  if (decoText) {
     ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.22)';
-    ctx.shadowBlur = bubble.fontSize * 0.6;
-    ctx.shadowOffsetY = bubble.fontSize * 0.18;
-    ctx.beginPath();
-    roundedPath(ctx, bubble.x, bubble.y, bubble.w, bubble.h, radius);
-    const gradient = ctx.createLinearGradient(bubble.x, bubble.y, bubble.x, bubble.y + bubble.h);
-    gradient.addColorStop(0, from);
-    gradient.addColorStop(1, to);
-    ctx.fillStyle = gradient;
-    ctx.fill();
+    ctx.letterSpacing = `${(layout.deco.size * 0.08).toFixed(2)}px`;
+    ctx.fillText(decoText, layout.deco.x, layout.deco.y);
     ctx.restore();
+  }
+
+  // 左下弹幕流：每条一个暗色圆角条（可选标签 / 昵称 / 正文），越旧越淡。
+  for (const item of layout.danmaku) {
     ctx.save();
+    ctx.globalAlpha = item.opacity;
     ctx.beginPath();
-    roundedPath(ctx, bubble.x, bubble.y, bubble.w, bubble.h, radius);
-    ctx.clip();
-    ctx.font = `600 ${bubble.fontSize}px sans-serif`;
-    ctx.fillStyle = '#fff';
+    roundedPath(ctx, item.x, item.y, item.w, item.h, item.radius);
+    ctx.fillStyle = 'rgba(14,18,22,0.58)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.lineWidth = Math.max(0.6, k);
+    ctx.stroke();
+    const midY = item.y + item.h / 2;
+    let cursorX = item.x + item.padX;
+    if (item.tag) {
+      const tagH = item.tag.h;
+      const tagY = midY - tagH / 2;
+      ctx.beginPath();
+      roundedPath(ctx, cursorX, tagY, item.tag.w, tagH, 1.5 * k);
+      ctx.fillStyle = 'rgba(30,209,194,0.14)';
+      ctx.fill();
+      ctx.font = `700 ${item.tag.fontSize}px ${LIVE_FONT_MONO}`;
+      ctx.fillStyle = '#1ED1C2';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(item.tag.text, cursorX + item.tag.w / 2, midY);
+      cursorX += item.tag.w + 4 * k;
+    }
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    bubble.lines.forEach((row, index) => {
-      ctx.fillText(row, bubble.x + bubble.padX, bubble.y + bubble.padY + bubble.lineHeight * (index + 0.5));
-    });
+    if (item.user) {
+      ctx.font = `600 ${item.fontSize}px ${LIVE_FONT_SANS}`;
+      ctx.fillStyle = '#8CECE3';
+      ctx.fillText(item.user.text, cursorX, midY);
+      cursorX += item.user.w + 4 * k;
+    }
+    ctx.font = `${item.fontSize}px ${LIVE_FONT_SANS}`;
+    ctx.fillStyle = '#F2F6F8';
+    ctx.fillText(item.text, cursorX, midY);
     ctx.restore();
   }
 
-  // 底部状态条（暗色渐变）+ 进度线贴底。
-  const bar = layout.bar;
-  const barGradient = ctx.createLinearGradient(0, bar.y, 0, height);
-  barGradient.addColorStop(0, 'rgba(8,8,10,0)');
-  barGradient.addColorStop(0.5, 'rgba(8,8,10,0.55)');
-  barGradient.addColorStop(1, 'rgba(8,8,10,0.88)');
-  ctx.fillStyle = barGradient;
-  ctx.fillRect(0, bar.y, width, bar.h);
-  ctx.font = `600 ${layout.status.size}px sans-serif`;
+  // 右下角：红心按钮（暗底 + 青绿描边 + 粉红 ♥ + 同色辉光）。
+  const anchor = layout.anchor;
+  ctx.save();
+  ctx.shadowColor = 'rgba(255,92,124,0.35)';
+  ctx.shadowBlur = 8 * k;
+  ctx.beginPath();
+  ctx.arc(anchor.x, anchor.y, anchor.r, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(14,18,22,0.72)';
+  ctx.fill();
+  ctx.restore();
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(anchor.x, anchor.y, anchor.r, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(30,209,194,0.5)';
+  ctx.lineWidth = Math.max(0.7, k);
+  ctx.stroke();
+  ctx.restore();
+  ctx.font = `600 ${anchor.size}px ${LIVE_FONT_SANS}`;
+  ctx.fillStyle = '#FF5C7C';
+  ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#fff';
-  ctx.textAlign = 'left';
-  ctx.fillText((live.status || '').trim() || '正在生成预览', layout.status.x, layout.status.y);
-  ctx.textAlign = 'right';
-  ctx.fillText(layout.step.text, layout.step.x, layout.step.y);
-  ctx.fillStyle = 'rgba(255,255,255,0.2)';
-  ctx.fillRect(0, layout.progress.y, width, layout.progress.h);
-  if (layout.progress.fill > 0) {
-    ctx.fillStyle = '#29ddd7';
-    ctx.fillRect(0, layout.progress.y, width * layout.progress.fill, layout.progress.h);
+  ctx.fillText('♥', anchor.x, anchor.y + anchor.size * 0.04);
+
+  // 向上飘散的红心 / 表情（静态定格轨迹；带旋转）。
+  for (const particle of layout.particles) {
+    ctx.save();
+    ctx.globalAlpha = particle.opacity;
+    ctx.translate(particle.x, particle.y);
+    ctx.rotate(particle.rotate);
+    ctx.font = particle.color
+      ? `600 ${particle.size}px ${LIVE_FONT_SANS}`
+      : `${particle.size}px ${LIVE_FONT_EMOJI}`;
+    if (particle.color) ctx.fillStyle = particle.color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(particle.glyph, 0, 0);
+    ctx.restore();
   }
+
   ctx.restore();
 }
 

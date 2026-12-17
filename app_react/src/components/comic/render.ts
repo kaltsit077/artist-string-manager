@@ -379,7 +379,8 @@ function layoutComicCard(ctx: CanvasRenderingContext2D, data: ComicCardData): Co
 
   ctx.font = '13px sans-serif';
   const textWidth = COMMENT_W - COMMENT_PAD * 2 - COMMENT_AVATAR - 8 - 4;
-  const comments = data.comments.map(cm => {
+  // 直播外观开启时评论区由画面上的弹幕取代：卡片不再排评论（高度、导出都跟着收掉）。
+  const comments = data.live?.enabled ? [] : data.comments.map(cm => {
     const indent = cm.replyTo ? REPLY_INDENT : 0;
     const prefix = cm.replyTo ? `回复 @${cm.replyTo}：` : '';
     const prefixW = prefix ? ctx.measureText(prefix).width : 0;

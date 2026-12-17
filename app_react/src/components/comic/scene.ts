@@ -71,19 +71,20 @@ export type SceneMark = {
   width: number;
 };
 
-/** 直播外观：图片创作三工具共用的可选覆层（画在画面最上层，预览与导出同一套）。 */
+/** 直播外观：图片创作三工具共用的可选覆层（画在画面最上层，预览与导出同一套）。
+ *  弹幕由用户自己输入（取代卡片评论区），图片上是取景框、频道徽标、左下弹幕流与右下红心 / 表情上升特效。 */
 export type LiveOverlay = {
   enabled: boolean;
-  /** 左上红点右侧的频道名。 */
+  /** 左上徽标里的频道名（粗体白字）。 */
   channel: string;
-  /** 右侧短评气泡（内置词库抽取，本地数据，不联网）。 */
-  comments: string[];
-  /** 左下状态文案。 */
-  status: string;
-  /** 当前步（1..total）。 */
-  step: number;
-  /** 总步数。 */
-  total: number;
+  /** 徽标里的观看数（青绿小字，显示为「● 1.2w」）。 */
+  viewers: string;
+  /** 右上角装饰字（如 RICC // LIVE）。 */
+  deco: string;
+  /** 用户输入的弹幕原文：一行一条，支持「[舰长] 昵称：内容」/「昵称：内容」/ 纯内容。 */
+  danmaku: string;
+  /** 右下角红心之外飘散的表情（单个 emoji，如 ✨）。 */
+  emoji: string;
 };
 
 export type Scene = {
@@ -384,114 +385,210 @@ export function duplicateTextLayer(source: SceneText): SceneText {
 
 /* ---------- 直播外观：布局（纯几何，预览与导出共用） ---------- */
 
-/** 气泡配色档数（实际色值在 paint.ts，布局只按序号取档）。 */
-export const LIVE_TONE_COUNT = 5;
+/** 字体栈与 paint.ts 共用一份：量宽与绘制必须同一套字体，否则弹幕气泡会错位。 */
+export const LIVE_FONT_MONO = '"JetBrains Mono", Consolas, "Courier New", monospace';
+export const LIVE_FONT_SANS = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+export const LIVE_FONT_EMOJI = '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
 
-export type LiveBubble = {
+export type LiveDanmakuEntry = { tag: string; user: string; text: string };
+
+/** 解析用户输入的弹幕：一行一条；行首 [舰长] 或 【舰长】 是标签；冒号前（≤16 字、无空格）是昵称。 */
+export function parseLiveDanmaku(source: string): LiveDanmakuEntry[] {
+  return String(source || '').split(/\r?\n/)
+    .map(raw => raw.trim())
+    .filter(Boolean)
+    .map(line => {
+      let rest = line;
+      let tag = '';
+      const tagged = rest.match(/^[\[【]([^\]】]{1,8})[\]】]\s*(.*)$/);
+      if (tagged) { tag = tagged[1].trim(); rest = tagged[2].trim(); }
+      let user = '';
+      const colon = rest.search(/[:：]/);
+      if (colon > 0) {
+        const name = rest.slice(0, colon).trim();
+        const body = rest.slice(colon + 1).trim();
+        if (name && name.length <= 16 && !/\s/.test(name)) { user = name; rest = body; }
+      }
+      return { tag, user, text: rest };
+    })
+    .filter(entry => entry.text);
+}
+
+export type LiveDanmakuItem = {
   x: number; y: number; w: number; h: number;
-  lines: string[];
-  tone: number;
+  opacity: number;
   fontSize: number;
-  lineHeight: number;
   padX: number;
-  padY: number;
+  radius: number;
+  tag?: { text: string; w: number; h: number; fontSize: number };
+  user?: { text: string; w: number };
+  text: string;
+};
+
+export type LiveParticle = {
+  glyph: string;
+  x: number; y: number;
+  size: number;
+  color: string;
+  opacity: number;
+  rotate: number;
 };
 
 export type LiveLayout = {
-  inset: number;
-  line: number;
-  arm: number;
+  /** 设计基准缩放：画布短边 / 420（模板里的 px 值都按 420 宽写）。 */
+  k: number;
+  pad: number;
+  corners: Array<{ x: number; y: number; dx: number; dy: number }>;
+  cornerArm: number;
+  cornerLine: number;
+  badge: { x: number; y: number; w: number; h: number; radius: number; accent: number };
   dot: { x: number; y: number; r: number };
   channel: { x: number; y: number; size: number };
-  bubbles: LiveBubble[];
-  bar: { y: number; h: number };
-  status: { x: number; y: number; size: number };
-  step: { x: number; y: number; size: number; text: string };
-  progress: { y: number; h: number; fill: number };
+  viewer: { x: number; y: number; w: number; h: number; size: number; text: string };
+  deco: { x: number; y: number; size: number };
+  danmaku: LiveDanmakuItem[];
+  anchor: { x: number; y: number; r: number; size: number };
+  particles: LiveParticle[];
 };
 
 /**
- * 直播外观的全部落位：取景框、红点 + 频道名、右侧气泡（从最新往回取、放不下就停）、
- * 底部状态条与进度线。尺寸统一按画布短边等比，568×660 / 556×372 / 原图像素共用一套规则。
+ * 直播外观的全部落位（模板：四角取景框、左上徽标、右上装饰字、左下弹幕流、右下红心 / 表情轨迹）。
+ * 尺寸统一按画布短边等比（k = 短边 / 420），568×660 / 556×372 / 原图像素共用一套规则。
  */
 export function liveLayout(ctx: CanvasRenderingContext2D, scene: Scene): LiveLayout | null {
   const live = scene.live;
   if (!live || !live.enabled) return null;
   const { width, height } = scene;
   const u = Math.max(1, Math.min(width, height));
-  const inset = Math.max(6, u * 0.04);
-  const line = Math.max(2, u * 0.012);
-  const arm = Math.max(12, u * 0.16);
-  const left = inset + u * 0.026;
-  const right = width - left;
-  const channelSize = Math.max(12, u * 0.05);
-  const dotR = channelSize * 0.34;
-  const dot = { x: left + dotR, y: inset + u * 0.062, r: dotR };
-  const channel = { x: dot.x + dotR + channelSize * 0.36, y: dot.y, size: channelSize };
+  const k = u / 420;
+  const pad = 12 * k;
+  const cornerLine = 1.5 * k;
+  const cornerArm = 12 * k;
+  const cornerInset = 9 * k;
+  const corners = [
+    { x: cornerInset, y: cornerInset, dx: 1, dy: 1 },
+    { x: width - cornerInset, y: cornerInset, dx: -1, dy: 1 },
+    { x: width - cornerInset, y: height - cornerInset, dx: -1, dy: -1 },
+    { x: cornerInset, y: height - cornerInset, dx: 1, dy: -1 }
+  ];
 
-  const progressH = Math.max(2, u * 0.007);
-  const barH = Math.max(34, u * 0.12);
-  const barY = height - barH;
-  const statusSize = Math.max(10, u * 0.032);
-  const status = { x: left, y: height - progressH - barH * 0.34, size: statusSize };
-  const total = Math.max(1, Math.round(Number.isFinite(live.total) ? live.total : 24));
-  const stepValue = Math.min(total, Math.max(0, Math.round(Number.isFinite(live.step) ? live.step : 0)));
-  const fill = Math.max(0, Math.min(1, stepValue / total));
-  const progress = { y: height - progressH, h: progressH, fill };
-  const step = {
-    x: right, y: status.y, size: statusSize,
-    text: `第 ${stepValue}/${total} 步 · ${Math.round(fill * 100)}%`
-  };
-
-  const fontSize = Math.max(9, u * 0.024);
-  const lineHeight = fontSize * 1.34;
-  const padX = fontSize * 0.85;
-  const padY = fontSize * 0.6;
-  const gap = Math.max(4, u * 0.018);
-  const maxW = Math.min(width * 0.44, Math.max(64, u * 0.32));
-  const top = inset + u * 0.18;
-  const bottom = barY - u * 0.025;
-  const comments = (live.comments || []).map(item => String(item ?? '').trim()).filter(Boolean);
-  const bubbles: LiveBubble[] = [];
   ctx.save();
-  ctx.font = `600 ${fontSize}px sans-serif`;
-  let cursor = bottom;
-  for (let index = comments.length - 1; index >= 0; index--) {
-    const lines = wrapLiveBubble(ctx, comments[index], Math.max(20, maxW - padX * 2));
-    const textWidth = Math.max(1, ...lines.map(row => ctx.measureText(row).width));
-    const w = Math.min(maxW, Math.max(fontSize * 2.4, textWidth + padX * 2));
-    const h = lines.length * lineHeight + padY * 2;
-    if (cursor - h < top) break;
-    bubbles.unshift({
-      x: right - w, y: cursor - h, w, h, lines,
-      tone: ((index % LIVE_TONE_COUNT) + LIVE_TONE_COUNT) % LIVE_TONE_COUNT,
-      fontSize, lineHeight, padX, padY
+  // 顶部徽标：左侧青绿竖条 + 红点 + 频道名 + 观看数小胶囊。
+  const channelSize = 11 * k;
+  const viewerSize = 9 * k;
+  const decoSize = 8.5 * k;
+  const channelText = (live.channel || '').trim() || 'RIVE';
+  const viewerText = `● ${(live.viewers || '').trim() || '1.2w'}`;
+  ctx.font = `700 ${channelSize}px ${LIVE_FONT_MONO}`;
+  const channelW = ctx.measureText(channelText).width;
+  ctx.font = `${viewerSize}px ${LIVE_FONT_MONO}`;
+  const viewerW = ctx.measureText(viewerText).width + 8 * k;
+  const dotR = 2.5 * k;
+  const accent = 2.5 * k;
+  const badgeX = pad + 3 * k;
+  const badgeY = pad + 2 * k;
+  const innerH = channelSize * 1.36;
+  const badgeH = innerH + 4 * k;
+  const contentStart = badgeX + accent + 6 * k;
+  const dot = { x: contentStart + dotR, y: badgeY + badgeH / 2, r: dotR };
+  const channel = { x: dot.x + dotR + 5 * k, y: badgeY + badgeH / 2, size: channelSize };
+  const viewerX = channel.x + channelW + 5 * k;
+  const viewerH = viewerSize * 1.36;
+  const viewer = {
+    x: viewerX, y: badgeY + (badgeH - viewerH) / 2, w: viewerW, h: viewerH, size: viewerSize, text: viewerText
+  };
+  const badgeW = viewerX + viewerW + 7 * k - badgeX;
+  const badge = { x: badgeX, y: badgeY, w: badgeW, h: badgeH, radius: 2 * k, accent };
+  const deco = { x: width - pad - 3 * k, y: badgeY + badgeH / 2, size: decoSize };
+
+  // 底部舞台：左弹幕流，右红心 / 表情上升轨迹（模板 44×110 设计框）。
+  const stageBottom = height - pad - 2 * k;
+  const left = pad + 3 * k;
+  const right = width - pad - 3 * k;
+  const trailW = 44 * k;
+  const trailH = 110 * k;
+  const trailRight = right;
+  const trailBottom = stageBottom;
+
+  const fontSize = 9.5 * k;
+  const lineH = fontSize * 1.3;
+  const padX = 6 * k;
+  const padY = 2.5 * k;
+  const itemGap = 4 * k;
+  const innerGap = 4 * k;
+  const tagSize = 8 * k;
+  const wide = width / height > 1.35;
+  const listMaxW = Math.min(
+    (wide ? 0.55 : 0.72) * (right - left),
+    Math.max(40 * k, right - trailW - 12 * k - left)
+  );
+
+  const entries = parseLiveDanmaku(live.danmaku);
+  const items: LiveDanmakuItem[] = [];
+  const maxTop = Math.max(badgeY + badgeH + 8 * k, stageBottom - Math.max(trailH, height * 0.45));
+  let cursor = stageBottom;
+  const shown: LiveDanmakuItem[] = [];
+  for (let index = entries.length - 1; index >= 0; index--) {
+    if (shown.length >= 8) break;
+    const entry = entries[index];
+    const h = lineH + padY * 2;
+    if (cursor - h < maxTop) break;
+    let tag: LiveDanmakuItem['tag'];
+    let tagW = 0;
+    if (entry.tag) {
+      ctx.font = `700 ${tagSize}px ${LIVE_FONT_MONO}`;
+      const tagText = clipLiveText(ctx, entry.tag, Math.max(12 * k, listMaxW * 0.35));
+      tagW = ctx.measureText(tagText).width + 6 * k;
+      tag = { text: tagText, w: tagW, h: tagSize * 1.36, fontSize: tagSize };
+    }
+    let user: LiveDanmakuItem['user'];
+    let userW = 0;
+    if (entry.user) {
+      ctx.font = `600 ${fontSize}px ${LIVE_FONT_SANS}`;
+      const userText = clipLiveText(ctx, entry.user, Math.max(20 * k, listMaxW * 0.4));
+      userW = ctx.measureText(userText).width;
+      user = { text: userText, w: userW };
+    }
+    const fixed = padX * 2 + (tag ? tagW + innerGap : 0) + (user ? userW + innerGap : 0);
+    const textBudget = Math.max(fontSize * 0.9, listMaxW - fixed);
+    ctx.font = `${fontSize}px ${LIVE_FONT_SANS}`;
+    const text = clipLiveText(ctx, entry.text, textBudget);
+    const textW = ctx.measureText(text).width;
+    const w = Math.min(listMaxW, fixed + textW);
+    shown.push({
+      x: left, y: cursor - h, w, h, opacity: 1, fontSize, padX, radius: 3 * k,
+      ...(tag ? { tag } : {}), ...(user ? { user } : {}), text
     });
-    cursor -= h + gap;
+    cursor -= h + itemGap;
   }
+  // shown 是从最新往回排的：0 最新；越旧越淡（0/1 → 1，2 → 0.8，更旧 → 0.52），输出按旧→新自上而下。
+  shown.forEach((item, age) => {
+    item.opacity = age <= 1 ? 1 : age === 2 ? 0.8 : 0.52;
+    items.unshift(item);
+  });
+
+  // 右下角：红心按钮 + 向上飘散的红心与表情（模板 44×110 设计框里的落位）。
+  const anchor = { x: trailRight - 13 * k, y: trailBottom - 11 * k, r: 11 * k, size: 11 * k };
+  const emoji = (live.emoji || '').trim() || '✨';
+  const particles: LiveParticle[] = [
+    { glyph: '♥', x: trailRight - 12.5 * k, y: trailBottom - 32.5 * k, size: 13 * k, color: '#FF5C7C', opacity: 0.95, rotate: -8 },
+    { glyph: '♥', x: trailRight - 23.5 * k, y: trailBottom - 49.5 * k, size: 11 * k, color: '#FF859D', opacity: 0.82, rotate: 10 },
+    { glyph: emoji, x: trailRight - 10 * k, y: trailBottom - 68 * k, size: 12 * k, color: '', opacity: 0.72, rotate: -5 },
+    { glyph: '♥', x: trailRight - 20.5 * k, y: trailBottom - 84.5 * k, size: 9 * k, color: '#1ED1C2', opacity: 0.55, rotate: 12 },
+    { glyph: '♥', x: trailRight - 12 * k, y: trailBottom - 100 * k, size: 8 * k, color: '#FF5C7C', opacity: 0.32, rotate: 0 }
+  ].map(p => ({ ...p, rotate: p.rotate * Math.PI / 180 }));
   ctx.restore();
-  return { inset, line, arm, dot, channel, bubbles, bar: { y: barY, h: barH }, status, step, progress };
+  return { k, pad, corners, cornerArm, cornerLine, badge, dot, channel, viewer, deco, danmaku: items, anchor, particles };
 }
 
-/** 气泡折行：最多两行，超出部分在第二行末尾省略。 */
-function wrapLiveBubble(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
-  const chars = Array.from(text.replace(/\s+/g, ' ').trim());
-  if (!chars.length) return [''];
-  const lines: string[] = [];
-  let line = '';
+/** 按宽度截断一行文字（超宽加省略号）。 */
+function clipLiveText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  const chars = Array.from(text);
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let out = '';
   for (const ch of chars) {
-    if (line && ctx.measureText(line + ch).width > maxWidth) {
-      lines.push(line);
-      if (lines.length === 2) {
-        let second = lines[1];
-        while (second.length > 1 && ctx.measureText(second + '…').width > maxWidth) second = second.slice(0, -1);
-        return [lines[0], second + '…'];
-      }
-      line = ch;
-    } else {
-      line += ch;
-    }
+    if (ctx.measureText(out + ch + '…').width > maxWidth) break;
+    out += ch;
   }
-  lines.push(line);
-  return lines;
+  return out ? out + '…' : '…';
 }
