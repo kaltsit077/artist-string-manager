@@ -5,6 +5,7 @@ import { moveItem, RowDragHandle, useRowDrag } from '../ui/useRowDrag';
 import { TextLayerPanel, useTextLayers } from './TextLayers';
 import { CommentInlineEditor } from './CommentEditor';
 import { BrushMarksPanel, brushWidthOf, useBrushMarks } from './MosaicBrush';
+import { LiveOverlayPanel, useLiveOverlay } from './LiveOverlay';
 import { CanvasStage } from './CanvasStage';
 import { ImageCropDialog } from './ImageCropDialog';
 import { PositionSliders, ScaleSlider, ScaleStepper } from './PictureControls';
@@ -79,12 +80,13 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
   /** 文字图层 / 打码 / 视图缩放三处工具共用同一套 hook，卡片不再自己存一份。 */
   const textLayers = useTextLayers();
   const marksHook = useBrushMarks();
+  const liveHook = useLiveOverlay();
   const stageView = useStageView();
   const [selectedImage, setSelectedImage] = useState(false);
-  // scene 只在卡片数据、文字或笔迹真的变了才重建：面板输入/焦点变化不再触发整块 canvas 重画。
+  // scene 只在卡片数据、文字、笔迹或直播外观真的变了才重建：面板输入/焦点变化不再触发整块 canvas 重画。
   const scene = useMemo(() => cardScene({
-    ...card, textLayers: textLayers.layers, marks: marksHook.marks
-  }), [card, textLayers.layers, marksHook.marks]);
+    ...card, textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live
+  }), [card, textLayers.layers, marksHook.marks, liveHook.live]);
   const { characters, upsertPerson, renamePerson: renameSavedPerson, removePerson } = useComicPeople();
   const { images: historyImages } = useComicHistory(active);
   const [batch, setBatch] = useState<string[]>([]);
@@ -226,7 +228,7 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
 
   /** 导出内容就是卡片本身：圆角外透明，不带预览页的灰底。 */
   const buildCard = async (images = card.images) => renderComicCard({
-    ...card, images, textLayers: textLayers.layers, marks: marksHook.marks
+    ...card, images, textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live
   }, scale);
   const openPreview = async () => {
     setPreview(await buildPreview(() => buildCard(), 'comic-card.png'));
@@ -446,6 +448,14 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
           />
         },
         {
+          key: 'live', label: '直播', content: <LiveOverlayPanel
+            live={liveHook.live}
+            onPatch={liveHook.patch}
+            onCount={liveHook.setCount}
+            onShuffle={liveHook.shuffle}
+          />
+        },
+        {
           key: 'content', label: '内容', content: <>
             <section className="comic-fields">
               <h2>动态内容</h2>
@@ -542,7 +552,7 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
                   ...(p.y !== undefined ? { y: p.y } : {})
                 };
               })} />
-            <div className={`comic-publisher${drop.target === 'publisher-preview' ? ' is-drag-over' : ''}`}>
+            {!liveHook.live.enabled && <div className={`comic-publisher${drop.target === 'publisher-preview' ? ' is-drag-over' : ''}`}>
               <div className={`comic-avatar-drop${drop.target === 'publisher-preview' ? ' is-drag-over' : ''}`}
                 onDragOver={e => drop.over(e, 'publisher-preview')} onDragLeave={e => drop.leave(e, 'publisher-preview')}
                 onDrop={e => void drop.drop(e, 'publisher-preview', async files => setPublisherAvatar(await readImage(files[0])), file => void dropHistoryAvatar(file, setPublisherAvatar))}>
@@ -557,7 +567,7 @@ function ComicCardEditor({ active = true, handoff, onHandoffDone }: {
                     }}
                     onBlur={commitEdit} />
                 : <b title="双击修改发布者名字" onDoubleClick={() => startInline({ field: 'publisherName', draft: card.username })}>{card.username || '画师名称'}</b>}
-            </div>
+            </div>}
           </div>
           {(card.title.trim() || card.body.trim()) && <div className="comic-caption">
             {card.title.trim() && (inlineEdit?.field === 'title'

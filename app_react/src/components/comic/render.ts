@@ -1,7 +1,7 @@
 import type { CropRect } from '../../lib/image-edit';
 import { paperCell, paperMosaic, paperTileSize, paperTileUrl } from './mosaic';
 import { paintScene } from './paint';
-import { createScene, type Scene, type SceneMark, type SceneText } from './scene';
+import { createScene, type LiveOverlay, type Scene, type SceneMark, type SceneText } from './scene';
 
 /** 文字图层与 Scene 的文字同一份结构（含 rotate）；不在渲染层另立一份字段。 */
 export type ComicTextLayer = SceneText;
@@ -24,6 +24,8 @@ export type ComicCardData = {
   textLayers: ComicTextLayer[];
   /** 涂抹打码的笔迹：画在图片与文字之上，预览与导出同一套绘制。 */
   marks?: SceneMark[];
+  /** 直播外观（可选）：画在画面最上层；开启后发布者头像与名字让位给 ● 频道名。 */
+  live?: LiveOverlay | null;
   comments: Array<{ avatar: string; username: string; text: string; /** 回复谁：填了就是二级回复，渲染时缩进并在正文前加「回复 @某某：」。 */ replyTo?: string }>;
   /** 旧版的图标 / 数字字段：卡片按参考图只画红心与点赞行，这些字段留着兼容旧数据，不再参与绘制。 */
   favoriteIcon?: string;
@@ -410,6 +412,7 @@ export function cardScene(data: ComicCardData): Scene {
       .map(picture => ({ src: picture.src, offsetX: picture.offsetX })),
     texts: (data.textLayers || []).map(layer => ({ ...layer })),
     marks: (data.marks || []).map(mark => ({ width: mark.width, points: mark.points.map(point => ({ ...point })) })),
+    live: data.live ?? null,
     fit: data.fit === 'contain' ? 'contain' : 'cover',
     scale: data.scale,
     x: data.x,
@@ -456,16 +459,19 @@ export async function renderComicCard(data: ComicCardData, multiplier = 1): Prom
   }
 
   // 发布者：压在图左上，头像不描边，名字用白字 + 阴影从画面里分离出来。
-  const size = comicAvatarSize(data.avatarSize);
-  const avatarX = 20, avatarY = FRAME_TOP + 16;
-  await avatar(ctx, data.avatar, data.username, avatarX, avatarY, size);
-  ctx.save();
-  ctx.fillStyle = '#fff';
-  ctx.font = '600 15px sans-serif';
-  ctx.shadowColor = 'rgba(0,0,0,.72)'; ctx.shadowBlur = 6; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 1;
-  const nameX = avatarX + size + 10;
-  ctx.fillText(data.username || '画师名称', nameX, avatarY + size * 0.64, Math.max(60, CARD_W - nameX - 16));
-  ctx.restore();
+  // 直播外观开启时这块让位给 ● 频道名，不叠加（预览 DOM 与导出同一规则）。
+  if (!data.live?.enabled) {
+    const size = comicAvatarSize(data.avatarSize);
+    const avatarX = 20, avatarY = FRAME_TOP + 16;
+    await avatar(ctx, data.avatar, data.username, avatarX, avatarY, size);
+    ctx.save();
+    ctx.fillStyle = '#fff';
+    ctx.font = '600 15px sans-serif';
+    ctx.shadowColor = 'rgba(0,0,0,.72)'; ctx.shadowBlur = 6; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 1;
+    const nameX = avatarX + size + 10;
+    ctx.fillText(data.username || '画师名称', nameX, avatarY + size * 0.64, Math.max(60, CARD_W - nameX - 16));
+    ctx.restore();
+  }
 
   ctx.fillStyle = '#1d1d1d';
   ctx.font = `700 ${TITLE_SIZE}px sans-serif`;
@@ -544,6 +550,8 @@ export type TextCardImageData = {
   y?: number;
   textLayers?: ComicTextLayer[];
   marks?: SceneMark[];
+  /** 直播外观（可选）：画在配图最上层，预览与导出同一套。 */
+  live?: LiveOverlay | null;
 };
 
 export type TextCardData = TextCardImageData & {
@@ -562,6 +570,7 @@ export function textCardScene(data: TextCardImageData): Scene {
     pictures: data.image ? [{ src: data.image }] : [],
     texts: (data.textLayers || []).map(layer => ({ ...layer })),
     marks: (data.marks || []).map(mark => ({ width: mark.width, points: mark.points.map(point => ({ ...point })) })),
+    live: data.live ?? null,
     fit: data.fit === 'contain' ? 'contain' : 'cover',
     scale: data.scale ?? 1,
     x: data.x ?? 50,
@@ -660,7 +669,7 @@ export type DocTransform = { fit?: 'cover' | 'contain'; scale?: number; x?: numb
  */
 export async function renderImageDoc(
   src: string, crop: { x: number; y: number; w: number; h: number } | null, layers: ComicTextLayer[], multiplier = 1,
-  marks: SceneMark[] = [], transform?: DocTransform
+  marks: SceneMark[] = [], transform?: DocTransform, live?: LiveOverlay | null
 ): Promise<{ blob: Blob; width: number; height: number }> {
   const im = await loadImage(src);
   if (!im) throw new Error('请先上传图片');
@@ -679,6 +688,7 @@ export async function renderImageDoc(
     pictures: [{ src, crop: transform ? null : view }],
     texts: layers.map(layer => ({ ...layer })),
     marks: marks.map(mark => ({ width: mark.width, points: mark.points.map(point => ({ ...point })) })),
+    live: live ?? null,
     fit: transform?.fit ?? 'cover',
     scale: transform?.scale ?? 1,
     x: transform?.x ?? 50,

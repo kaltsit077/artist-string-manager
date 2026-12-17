@@ -9,6 +9,7 @@ import { loadImage, renderImageDoc } from './render';
 import { usePictureEditor } from './usePictureEditor';
 import { TextLayerPanel, useTextLayers } from './TextLayers';
 import { BrushMarksPanel, brushWidthOf, useBrushMarks } from './MosaicBrush';
+import { LiveOverlayPanel, useLiveOverlay } from './LiveOverlay';
 import { CanvasStage } from './CanvasStage';
 import { createScene } from './scene';
 import { ImageCropDialog } from './ImageCropDialog';
@@ -35,6 +36,7 @@ export function ImageWorkbench({ active = true, onSend }: {
   const src = picture.src;
   const textLayers = useTextLayers();
   const marksHook = useBrushMarks();
+  const liveHook = useLiveOverlay();
   const stageView = useStageView();
   const [selectedImage, setSelectedImage] = useState(false);
   const [cropOpen, setCropOpen] = useState(false);
@@ -86,9 +88,10 @@ export function ImageWorkbench({ active = true, onSend }: {
       pictures: [{ src }],
       texts: textLayers.layers,
       marks: marksHook.marks,
+      live: liveHook.live,
       fit: 'cover', scale, x: position.x, y: position.y
     })
-    : null, [view, src, textLayers.layers, marksHook.marks, scale, position.x, position.y]);
+    : null, [view, src, textLayers.layers, marksHook.marks, liveHook.live, scale, position.x, position.y]);
 
   /** 选中文字 / 图片是互斥的图层选中态。 */
   const selectText = (id: string | null) => {
@@ -148,7 +151,7 @@ export function ImageWorkbench({ active = true, onSend }: {
   const openPreview = async () => {
     if (!src || !view) return;
     // 当前画面已含裁剪结果，整张导出；transform 与预览同一份，保证所见即所得。
-    const { blob, width, height } = await renderImageDoc(src, null, textLayers.layers, multiplier, marksHook.marks, transform);
+    const { blob, width, height } = await renderImageDoc(src, null, textLayers.layers, multiplier, marksHook.marks, transform, liveHook.live);
     setPreview({ src: await blobToDataUrl(blob), blob, fileName: 'image-tool.png', width, height });
   };
 
@@ -233,6 +236,14 @@ export function ImageWorkbench({ active = true, onSend }: {
             onToggle={marksHook.toggle}
             onUndo={marksHook.undo}
             onClear={marksHook.clear}
+          />
+        },
+        {
+          key: 'live', label: '直播', content: <LiveOverlayPanel
+            live={liveHook.live}
+            onPatch={liveHook.patch}
+            onCount={liveHook.setCount}
+            onShuffle={liveHook.shuffle}
           />
         }
       ]}

@@ -6,8 +6,8 @@
  */
 import { paintStrokes, paperMosaic } from './mosaic';
 import {
-  clampFontSize, imageHandles, pictureRects, textFrames, textHandles, textRotateGrip,
-  type Box, type BubbleStyle, type Scene, type SceneText, type TextFrame
+  clampFontSize, imageHandles, liveLayout, pictureRects, textFrames, textHandles, textRotateGrip,
+  type Box, type BubbleStyle, type LiveLayout, type Scene, type SceneText, type TextFrame
 } from './scene';
 
 export type PaintOptions = {
@@ -94,11 +94,114 @@ export async function paintScene(
     points: mark.points.map(point => ({ x: width * point.x / 100, y: height * point.y / 100 }))
   })), { x: 0, y: 0, w: width, h: height });
 
+  // 直播外观画在最上层（打码之上、预览选中框之下）：预览与导出共用同一份布局与绘制。
+  const live = liveLayout(ctx, scene);
+  if (live) paintLive(ctx, scene, live);
+
   // 图片图层的选中态（预览专用）：虚线画框 + 四角缩放把手。
   if (options.showHandles && options.selectedImage) drawImageSelection(ctx, scene);
 
   ctx.restore();
   return { frames, rects };
+}
+
+/** 气泡五档青绿渐变（布局只给 tone 序号，色值只在这里写一份）。 */
+const LIVE_BUBBLE_TONES: Array<[string, string]> = [
+  ['#2f8f7a', '#43b190'],
+  ['#2a7f74', '#399a8c'],
+  ['#338a6a', '#4cab86'],
+  ['#2c7f86', '#3ea0a8'],
+  ['#3a8f72', '#57b592']
+];
+
+/** 直播外观：四角取景框、● 频道名、右侧短评气泡、底部状态条与进度线。 */
+function paintLive(ctx: CanvasRenderingContext2D, scene: Scene, layout: LiveLayout) {
+  const live = scene.live;
+  if (!live) return;
+  const { width, height } = scene;
+  ctx.save();
+
+  // 四角白色取景框（L 形直角，端点平切）。
+  const x0 = layout.inset, y0 = layout.inset, x1 = width - layout.inset, y1 = height - layout.inset;
+  const arm = layout.arm;
+  ctx.strokeStyle = 'rgba(255,255,255,0.96)';
+  ctx.lineWidth = layout.line;
+  ctx.lineCap = 'butt';
+  ctx.lineJoin = 'miter';
+  ctx.beginPath();
+  ctx.moveTo(x0, y0 + arm); ctx.lineTo(x0, y0); ctx.lineTo(x0 + arm, y0);
+  ctx.moveTo(x1 - arm, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + arm);
+  ctx.moveTo(x1, y1 - arm); ctx.lineTo(x1, y1); ctx.lineTo(x1 - arm, y1);
+  ctx.moveTo(x0 + arm, y1); ctx.lineTo(x0, y1); ctx.lineTo(x0, y1 - arm);
+  ctx.stroke();
+
+  // 红点 + 频道名（粗体白字，轻阴影从画面里分离）。
+  ctx.beginPath();
+  ctx.arc(layout.dot.x, layout.dot.y, layout.dot.r, 0, Math.PI * 2);
+  ctx.fillStyle = '#ff3b30';
+  ctx.fill();
+  ctx.font = `800 ${layout.channel.size}px sans-serif`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff';
+  ctx.shadowColor = 'rgba(0,0,0,0.5)';
+  ctx.shadowBlur = layout.channel.size * 0.35;
+  ctx.fillText((live.channel || '').trim() || 'RIVE', layout.channel.x, layout.channel.y);
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+
+  // 右侧短评气泡：圆角青绿渐变块 + 白字（最多两行）。
+  for (const bubble of layout.bubbles) {
+    const [from, to] = LIVE_BUBBLE_TONES[bubble.tone % LIVE_BUBBLE_TONES.length];
+    const radius = Math.min(bubble.h * 0.34, bubble.fontSize * 0.7);
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.22)';
+    ctx.shadowBlur = bubble.fontSize * 0.6;
+    ctx.shadowOffsetY = bubble.fontSize * 0.18;
+    ctx.beginPath();
+    roundedPath(ctx, bubble.x, bubble.y, bubble.w, bubble.h, radius);
+    const gradient = ctx.createLinearGradient(bubble.x, bubble.y, bubble.x, bubble.y + bubble.h);
+    gradient.addColorStop(0, from);
+    gradient.addColorStop(1, to);
+    ctx.fillStyle = gradient;
+    ctx.fill();
+    ctx.restore();
+    ctx.save();
+    ctx.beginPath();
+    roundedPath(ctx, bubble.x, bubble.y, bubble.w, bubble.h, radius);
+    ctx.clip();
+    ctx.font = `600 ${bubble.fontSize}px sans-serif`;
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    bubble.lines.forEach((row, index) => {
+      ctx.fillText(row, bubble.x + bubble.padX, bubble.y + bubble.padY + bubble.lineHeight * (index + 0.5));
+    });
+    ctx.restore();
+  }
+
+  // 底部状态条（暗色渐变）+ 进度线贴底。
+  const bar = layout.bar;
+  const barGradient = ctx.createLinearGradient(0, bar.y, 0, height);
+  barGradient.addColorStop(0, 'rgba(8,8,10,0)');
+  barGradient.addColorStop(0.5, 'rgba(8,8,10,0.55)');
+  barGradient.addColorStop(1, 'rgba(8,8,10,0.88)');
+  ctx.fillStyle = barGradient;
+  ctx.fillRect(0, bar.y, width, bar.h);
+  ctx.font = `600 ${layout.status.size}px sans-serif`;
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'left';
+  ctx.fillText((live.status || '').trim() || '正在生成预览', layout.status.x, layout.status.y);
+  ctx.textAlign = 'right';
+  ctx.fillText(layout.step.text, layout.step.x, layout.step.y);
+  ctx.fillStyle = 'rgba(255,255,255,0.2)';
+  ctx.fillRect(0, layout.progress.y, width, layout.progress.h);
+  if (layout.progress.fill > 0) {
+    ctx.fillStyle = '#29ddd7';
+    ctx.fillRect(0, layout.progress.y, width * layout.progress.fill, layout.progress.h);
+  }
+  ctx.restore();
 }
 
 /**

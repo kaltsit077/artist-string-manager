@@ -69,6 +69,21 @@ export type SceneMark = {
   width: number;
 };
 
+/** 直播外观：图片创作三工具共用的可选覆层（画在画面最上层，预览与导出同一套）。 */
+export type LiveOverlay = {
+  enabled: boolean;
+  /** 左上红点右侧的频道名。 */
+  channel: string;
+  /** 右侧短评气泡（内置词库抽取，本地数据，不联网）。 */
+  comments: string[];
+  /** 左下状态文案。 */
+  status: string;
+  /** 当前步（1..total）。 */
+  step: number;
+  /** 总步数。 */
+  total: number;
+};
+
 export type Scene = {
   /** 画布尺寸（设计坐标）。绘制与导出都用它，预览只负责缩放显示。 */
   width: number;
@@ -78,6 +93,8 @@ export type Scene = {
   texts: SceneText[];
   /** 涂抹打码的笔迹，画在图与字之上。 */
   marks: SceneMark[];
+  /** 直播外观（可选）：画在打码之上、选中把手之下。 */
+  live?: LiveOverlay | null;
   fit: 'cover' | 'contain';
   /** 图片缩放（自由倍率，默认 1；允许小于 1 也允许大于 2.5）。 */
   scale: number;
@@ -336,4 +353,118 @@ export function duplicateTextLayer(source: SceneText): SceneText {
     x: Math.min(100, source.x + 3),
     y: Math.min(100, source.y + 3)
   };
+}
+
+/* ---------- 直播外观：布局（纯几何，预览与导出共用） ---------- */
+
+/** 气泡配色档数（实际色值在 paint.ts，布局只按序号取档）。 */
+export const LIVE_TONE_COUNT = 5;
+
+export type LiveBubble = {
+  x: number; y: number; w: number; h: number;
+  lines: string[];
+  tone: number;
+  fontSize: number;
+  lineHeight: number;
+  padX: number;
+  padY: number;
+};
+
+export type LiveLayout = {
+  inset: number;
+  line: number;
+  arm: number;
+  dot: { x: number; y: number; r: number };
+  channel: { x: number; y: number; size: number };
+  bubbles: LiveBubble[];
+  bar: { y: number; h: number };
+  status: { x: number; y: number; size: number };
+  step: { x: number; y: number; size: number; text: string };
+  progress: { y: number; h: number; fill: number };
+};
+
+/**
+ * 直播外观的全部落位：取景框、红点 + 频道名、右侧气泡（从最新往回取、放不下就停）、
+ * 底部状态条与进度线。尺寸统一按画布短边等比，568×660 / 556×372 / 原图像素共用一套规则。
+ */
+export function liveLayout(ctx: CanvasRenderingContext2D, scene: Scene): LiveLayout | null {
+  const live = scene.live;
+  if (!live || !live.enabled) return null;
+  const { width, height } = scene;
+  const u = Math.max(1, Math.min(width, height));
+  const inset = Math.max(6, u * 0.04);
+  const line = Math.max(2, u * 0.012);
+  const arm = Math.max(12, u * 0.16);
+  const left = inset + u * 0.026;
+  const right = width - left;
+  const channelSize = Math.max(12, u * 0.05);
+  const dotR = channelSize * 0.34;
+  const dot = { x: left + dotR, y: inset + u * 0.062, r: dotR };
+  const channel = { x: dot.x + dotR + channelSize * 0.36, y: dot.y, size: channelSize };
+
+  const progressH = Math.max(2, u * 0.007);
+  const barH = Math.max(34, u * 0.12);
+  const barY = height - barH;
+  const statusSize = Math.max(10, u * 0.032);
+  const status = { x: left, y: height - progressH - barH * 0.34, size: statusSize };
+  const total = Math.max(1, Math.round(Number.isFinite(live.total) ? live.total : 24));
+  const stepValue = Math.min(total, Math.max(0, Math.round(Number.isFinite(live.step) ? live.step : 0)));
+  const fill = Math.max(0, Math.min(1, stepValue / total));
+  const progress = { y: height - progressH, h: progressH, fill };
+  const step = {
+    x: right, y: status.y, size: statusSize,
+    text: `第 ${stepValue}/${total} 步 · ${Math.round(fill * 100)}%`
+  };
+
+  const fontSize = Math.max(9, u * 0.024);
+  const lineHeight = fontSize * 1.34;
+  const padX = fontSize * 0.85;
+  const padY = fontSize * 0.6;
+  const gap = Math.max(4, u * 0.018);
+  const maxW = Math.min(width * 0.44, Math.max(64, u * 0.32));
+  const top = inset + u * 0.18;
+  const bottom = barY - u * 0.025;
+  const comments = (live.comments || []).map(item => String(item ?? '').trim()).filter(Boolean);
+  const bubbles: LiveBubble[] = [];
+  ctx.save();
+  ctx.font = `600 ${fontSize}px sans-serif`;
+  let cursor = bottom;
+  for (let index = comments.length - 1; index >= 0; index--) {
+    const lines = wrapLiveBubble(ctx, comments[index], Math.max(20, maxW - padX * 2));
+    const textWidth = Math.max(1, ...lines.map(row => ctx.measureText(row).width));
+    const w = Math.min(maxW, Math.max(fontSize * 2.4, textWidth + padX * 2));
+    const h = lines.length * lineHeight + padY * 2;
+    if (cursor - h < top) break;
+    bubbles.unshift({
+      x: right - w, y: cursor - h, w, h, lines,
+      tone: ((index % LIVE_TONE_COUNT) + LIVE_TONE_COUNT) % LIVE_TONE_COUNT,
+      fontSize, lineHeight, padX, padY
+    });
+    cursor -= h + gap;
+  }
+  ctx.restore();
+  return { inset, line, arm, dot, channel, bubbles, bar: { y: barY, h: barH }, status, step, progress };
+}
+
+/** 气泡折行：最多两行，超出部分在第二行末尾省略。 */
+function wrapLiveBubble(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const chars = Array.from(text.replace(/\s+/g, ' ').trim());
+  if (!chars.length) return [''];
+  const lines: string[] = [];
+  let line = '';
+  for (const ch of chars) {
+    if (line && ctx.measureText(line + ch).width > maxWidth) {
+      lines.push(line);
+      if (lines.length === 2) {
+        let second = lines[1];
+        while (second.length > 1 && ctx.measureText(second + '…').width > maxWidth) second = second.slice(0, -1);
+        return [lines[0], second + '…'];
+      }
+      line = ch;
+    } else {
+      line += ch;
+    }
+  }
+  lines.push(line);
+  return lines;
 }

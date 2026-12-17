@@ -9,6 +9,7 @@ import { ContextMenu, Modal } from '../ui/Modal';
 import { CanvasStage } from './CanvasStage';
 import { TextLayerPanel, useTextLayers } from './TextLayers';
 import { BrushMarksPanel, brushWidthOf, useBrushMarks } from './MosaicBrush';
+import { LiveOverlayPanel, useLiveOverlay } from './LiveOverlay';
 import { PositionSliders, ScaleSlider, ScaleStepper } from './PictureControls';
 import { StageZoomControls, useStageView } from './StageView';
 import { ComicWorkbench } from './Workbench';
@@ -44,6 +45,7 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
   const [position, setPosition] = useState({ x: 50, y: 50 });
   const textLayers = useTextLayers();
   const marksHook = useBrushMarks();
+  const liveHook = useLiveOverlay();
   const stageView = useStageView();
   const [selectedImage, setSelectedImage] = useState(false);
   const [multiplier, setMultiplier] = useState<1 | 2 | 4>(2);
@@ -63,8 +65,8 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
   /** 配图画面的统一几何：预览 CanvasStage 与导出 renderTextCard 调同一个 textCardScene。 */
   const scene = useMemo(() => textCardScene({
     image, fit, scale, x: position.x, y: position.y,
-    textLayers: textLayers.layers, marks: marksHook.marks
-  }), [image, fit, scale, position.x, position.y, textLayers.layers, marksHook.marks]);
+    textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live
+  }), [image, fit, scale, position.x, position.y, textLayers.layers, marksHook.marks, liveHook.live]);
 
   /** 换图：适配 / 缩放 / 位置回默认、打码清空；文字图层按百分比保留（与另两处工具一致）。 */
   const resetForImage = (next: string) => {
@@ -131,7 +133,7 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
     setPreview(await buildPreview(
       () => renderTextCard({
         image, fit, scale, x: position.x, y: position.y,
-        textLayers: textLayers.layers, marks: marksHook.marks,
+        textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live,
         avatar, username, body, likedBy: likers
       }, multiplier),
       'text-card.png'
@@ -218,6 +220,14 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
             onToggle={marksHook.toggle}
             onUndo={marksHook.undo}
             onClear={marksHook.clear}
+          />
+        },
+        {
+          key: 'live', label: '直播', content: <LiveOverlayPanel
+            live={liveHook.live}
+            onPatch={liveHook.patch}
+            onCount={liveHook.setCount}
+            onShuffle={liveHook.shuffle}
           />
         },
         {
