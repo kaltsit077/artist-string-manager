@@ -259,12 +259,18 @@
   border-right: 1px solid var(--border); background: var(--surface);
 }
 .comic-bench-assets > .comic-upload { flex: 0 0 auto; }
+/* 图片工具顶部两个入口并排：导入（替换当前画面） / 添加（追加拼接）。 */
+.comic-bench-assets > .comic-import-row { flex: 0 0 auto; display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap-2); }
+.comic-bench-assets .comic-import-row .comic-upload { margin: 0; padding: 10px 6px; gap: 4px; width: 100%; min-width: 0; justify-content: center; font: inherit; }
+.comic-bench-assets .comic-import-row .comic-upload b { font-size: var(--fs-sm); white-space: nowrap; }
+.comic-bench-assets .comic-import-row .comic-upload small { font-size: var(--fs-xs); line-height: 1.35; text-align: center; }
 .comic-bench-assets .comic-upload {
   flex-direction: column; align-items: center; text-align: center; gap: 6px;
   padding: 16px 12px; border: 1px dashed var(--border-strong); border-radius: var(--r-md);
   background: var(--surface-2); color: var(--text-2);
 }
-.comic-bench-assets .comic-upload:hover { border-color: var(--accent); background: var(--accent-softer); color: var(--accent); }
+.comic-bench-assets .comic-upload:not(:disabled):hover { border-color: var(--accent); background: var(--accent-softer); color: var(--accent); }
+.comic-bench-assets button.comic-upload:disabled { opacity: .45; cursor: not-allowed; }
 .comic-bench-assets .comic-upload b { font-size: var(--fs-base); font-weight: 600; }
 .comic-bench-assets .comic-upload small { color: var(--muted); font-size: var(--fs-xs); line-height: 1.45; }
 .comic-assets-head {

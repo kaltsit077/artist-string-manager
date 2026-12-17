@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Crop, Download, ImagePlus, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Crop, Download, ImagePlus, Images, RotateCcw, Trash2 } from 'lucide-react';
 import { SCALE_DEFAULT, clampPosition, clampScale, type CropRect } from '../../lib/image-edit';
 import {
   blobToDataUrl, downloadUrl, historyImageDataUrl, readImage, useComicDrop, useComicHistory,
@@ -29,7 +29,8 @@ const newPicture = (src: string): StitchedPicture => ({ src, uid: crypto.randomU
  *
  * 文档 = 按顺序拼接的图片（每张各自 src / 原图 / 裁剪矩形 / 另一方向偏移）+ 缩放 / 位置 / 间距 + 文字图层 + 打码 + 直播外观；
  * 画布尺寸随拼接结果自动算出（单张 = 原图像素，多张 = 统一宽 / 高后累加），预览与导出都走同一个 paintScene。
- * 裁剪在弹窗里选范围（每张单独裁，原图留住可撤销），拼接方向 / 间距 / 排序 / 删除都在左栏列表与右栏「画面」页签里。
+ * 默认只有一张、不拼接：「导入图片」（选图 / 生成历史点击 / 拖入画布）始终替换当前画面；只有点「添加图片」才追加进列表，
+ * 从第二张起按顺序拼接。裁剪在弹窗里选范围（每张单独裁，原图留住可撤销），拼接方向 / 间距 / 排序 / 删除都在左栏列表与右栏「画面」页签里。
  */
 export function ImageWorkbench({ active = true, onSend }: {
   active?: boolean;
@@ -57,6 +58,7 @@ export function ImageWorkbench({ active = true, onSend }: {
   const thumbMenu = useHistoryThumbMenu();
   const drop = useComicDrop();
   const uploadRef = useRef<HTMLInputElement>(null);
+  const addRef = useRef<HTMLInputElement>(null);
 
   /** 图片 src 可能很长：按长度 + 尾部做短签名，偏移滑杆拖动时不触发重新解码。 */
   const srcKey = pictures.map(picture => `${picture.src.length}:${picture.src.slice(-40)}`).join('|');
@@ -118,19 +120,31 @@ export function ImageWorkbench({ active = true, onSend }: {
     setPictures(prev => prev.map(item => ({ ...item, offsetX: 50, offsetY: 50 })));
   };
 
-  /** 上传 / 历史选图都追加到列表末尾：按顺序拼接，先选的在前。 */
-  const appendImages = (list: string[]) => {
+  /** 导入 = 换掉当前画面：只保留这一张，不拼接（选多张也只取第一张）。 */
+  const importImages = (list: string[]) => {
+    const first = list.find(Boolean);
+    if (!first) return;
+    setPictures([newPicture(first)]);
+    setCropTarget(null);
+    setSelectedImage(false);
+    resetScalePosition();
+  };
+  const importFiles = async (files: File[]) => {
+    importImages([await readImage(files[0])]);
+  };
+  /** 添加 = 追加到列表末尾：从第二张起按顺序拼接，先选的在前；只有「添加图片」入口会走这里。 */
+  const addImages = (list: string[]) => {
     if (!list.length) return;
     setPictures(prev => [...prev, ...list.map(newPicture)]);
     resetScalePosition();
   };
-  const upload = async (files: File[]) => {
+  const addFiles = async (files: File[]) => {
     const list = (await Promise.all(files.map(readImage))).filter((data): data is string => Boolean(data));
-    appendImages(list);
+    addImages(list);
   };
   const chooseHistoryImage = async (file: string) => {
     const data = await historyImageDataUrl(file);
-    if (data) appendImages([data]);
+    if (data) importImages([data]);
   };
   const moveImage = (index: number, delta: -1 | 1) => {
     setPictures(prev => {
@@ -214,11 +228,24 @@ export function ImageWorkbench({ active = true, onSend }: {
   return <div className="comic-page image-tool-page" style={active ? undefined : { display: 'none' }}>
     <ComicWorkbench
       assets={<>
-        <label className="comic-upload">
-          <input ref={uploadRef} type="file" accept="image/*" multiple onChange={e => { void upload(Array.from(e.target.files || [])); e.target.value = ''; }}/>
-          <ImagePlus size={20}/>
-          <span><b>{pictures.length ? `已选 ${pictures.length} 张 · 点击追加` : '上传图片'}</b><small>可多选，按顺序拼接；也可直接拖入画布</small></span>
-        </label>
+        {/* 导入与添加分开：导入始终只换当前这一张，不拼接；点「添加图片」追加第二张起才按顺序拼接。 */}
+        <div className="comic-import-row">
+          <label className="comic-upload" title="导入一张图片，替换当前画面（不拼接）">
+            <input ref={uploadRef} type="file" accept="image/*" onChange={e => { void importFiles(Array.from(e.target.files || [])); e.target.value = ''; }}/>
+            <ImagePlus size={18}/>
+            <b>导入图片</b>
+            <small>{pictures.length ? '替换当前画面' : '也可直接拖入画布'}</small>
+          </label>
+          <button type="button" className="comic-upload" disabled={!pictures.length}
+            title={pictures.length ? '追加一张或多张图片，按顺序拼接' : '先导入一张图片'}
+            onClick={() => addRef.current?.click()}>
+            <Images size={18}/>
+            <b>添加图片</b>
+            <small>追加拼接</small>
+          </button>
+          <input ref={addRef} type="file" accept="image/*" multiple hidden
+            onChange={e => { void addFiles(Array.from(e.target.files || [])); e.target.value = ''; }}/>
+        </div>
         {pictures.length > 0 && <div className="comic-assets-section">
           <div className="comic-assets-head"><span>已选图片</span><small>{pictures.length} 张</small></div>
           <div className="comic-image-list" ref={imageDrag.listRef}>
@@ -249,7 +276,7 @@ export function ImageWorkbench({ active = true, onSend }: {
           <div className="comic-assets-head">
             <span>生成历史</span><small>{historyImages.length ? `${historyImages.length} 张` : ''}</small>
           </div>
-          <p className="comic-assets-note">点击图片追加到待编辑画面</p>
+          <p className="comic-assets-note">点击图片导入，替换当前画面（要拼接请点「添加图片」）</p>
           <HistoryList items={historyImages} active={active}
             onPick={file => void chooseHistoryImage(file)}
             onMenu={(event, file) => thumbMenu.open(event, file)}/>
@@ -301,8 +328,8 @@ export function ImageWorkbench({ active = true, onSend }: {
                     : <label>水平位置 {Math.round(position.x)}%<input type="range" min="0" max="100" step="0.1" value={position.x} onChange={e => setPosition({ x: Number(e.target.value) })}/></label>}
               </div>
               <p className="comic-hint">{pictures.length > 1
-                ? `第 1 → 第 ${pictures.length} 张按顺序${direction === 'horizontal' ? '自左向右' : '自上而下'}拼接：画布随拼接结果自动变大；每张可在左栏单独裁剪、排序、删除与调${axisLabel}位置（也可直接在画布上拖那一张）；缩放与${direction === 'horizontal' ? '水平' : '垂直'}位置作用于整张拼接结果，导出与预览用同一份。`
-                : '缩放不锁档位（0.2×–8×）：滑杆、滚轮或拖画面四角连续缩放；拖动图片调整位置；导出与预览用同一份缩放和位置。继续上传或点生成历史追加图片，就会按顺序拼成一张。'}</p>
+                ? `第 1 → 第 ${pictures.length} 张按顺序${direction === 'horizontal' ? '自左向右' : '自上而下'}拼接：画布随拼接结果自动变大；每张可在左栏单独裁剪、排序、删除与调${axisLabel}位置（也可直接在画布上拖那一张）；缩放与${direction === 'horizontal' ? '水平' : '垂直'}位置作用于整张拼接结果，导出与预览用同一份。「导入图片」会替换全部已选，只留一张。`
+                : '缩放不锁档位（0.2×–8×）：滑杆、滚轮或拖画面四角连续缩放；拖动图片调整位置；导出与预览用同一份缩放和位置。默认只编辑这一张、不拼接；点左栏「添加图片」追加第二张后，才会按顺序拼成一张。'}</p>
             </section>
           </>
         },
@@ -316,7 +343,7 @@ export function ImageWorkbench({ active = true, onSend }: {
             onAdd={() => textLayers.add(canvas?.w || 840)} addDisabled={!ready}
             emptyHint={ready
               ? '还没有文字图层，点右上角「添加文字」；文字可直接在画面上拖动 / 缩放 / 旋转。'
-              : '上传图片后可以添加文字（竖排、描边、旋转均可直接在画面上操作）。'}
+              : '导入图片后可以添加文字（竖排、描边、旋转均可直接在画面上操作）。'}
             optionsHint="可直接在画面上拖动"
           />
         },
@@ -363,8 +390,8 @@ export function ImageWorkbench({ active = true, onSend }: {
           style={canvas ? { aspectRatio: `${canvas.w} / ${canvas.h}` } : { aspectRatio: '3 / 4' }}
           onDragOver={e => drop.over(e, 'image')}
           onDragLeave={e => drop.leave(e, 'image')}
-          onDrop={e => drop.drop(e, 'image', files => void upload(files))}>
-          {!pictures.length && <div className="comic-empty-image"><button type="button" onClick={() => uploadRef.current?.click()}><ImagePlus size={18}/><span>选择图片，或拖入图片</span></button></div>}
+          onDrop={e => drop.drop(e, 'image', files => void importFiles(files))}>
+          {!pictures.length && <div className="comic-empty-image"><button type="button" onClick={() => uploadRef.current?.click()}><ImagePlus size={18}/><span>导入图片，或拖入图片</span></button></div>}
           {pictures.length > 0 && !ready && <div className="image-stage-loading">正在读取图片…</div>}
           {ready && scene && <CanvasStage className="image-tool-scene"
             scene={scene}
