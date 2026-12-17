@@ -1,6 +1,6 @@
-// 提示词翻译：把提示词拆成一行一个词条，每个词条给出中英两行（上中文、下英文）。
+// 提示词翻译：把一段正文拆成一行一个词条，每个词条给出中英两行。
 // 英文词条先查离线词典拿中文、缺的走 Google（zh-CN）；中文词条走本地 en 词典、
-// 缺的走 Google（en）。结果供输入框内原地双语编辑（ui/TranslateInline）直接写回提示词：
+// 缺的走 Google（en）。结果供 ui/TranslateCard 浮层展示与编辑，点「应用」才写回提示词：
 // 英文行就是提示词正文，中文行只是注释、不写进 NAI 正文。
 
 import type { ArtistApi } from './api';
@@ -51,11 +51,11 @@ async function batchGoogle(api: ArtistApi, texts: string[], target: 'zh-CN' | 'e
 }
 
 /**
- * 把一段提示词按词条拆成内联双语行：一条一行（重复项各自成行，不合并，删哪行就删哪条）。
+ * 把一段提示词按词条拆成双语对照行：一条一行（重复项各自成行，不合并）。
  * 切分只走 `mapPromptTags`（同一套逗号 / 换行 / 权重语法），每行额外记下：
  * - 原文的 `artist:` 前缀（写回保留）；
  * - 该行前面的分隔符（写回时换行仍换行，其余逗号归一为 `, `）；
- * - 在原文里的起止位置（选区翻译时判断命中）。
+ * - 在原文里的起止位置。
  */
 export function parseTranslateRows(text: string): TranslateRow[] {
   const source = String(text || '');

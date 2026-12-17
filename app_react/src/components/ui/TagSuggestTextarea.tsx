@@ -7,7 +7,6 @@ import {
 import { normalizePromptPunctuation } from '../../lib/format';
 import { useLibrary } from '../../store/library';
 import type { DictItem } from '../../types';
-import { TranslateInline } from './TranslateInline';
 
 /** 随内容增高、并在当前光标处的词条片段上给出候选的输入框。
  *  候选有两个来源：自己的词库（始终开）与离线 Danbooru 词典（由调用方用 dictSuggest 开关）。
@@ -30,7 +29,7 @@ export function TagSuggestTextarea(props: {
   const { value, onChange, id, ariaLabel, placeholder, className, minHeight = 66, disabled, textareaRef, dictSuggest = false,
     promptField = 'text' } = props;
   const api = getApi();
-  const { groups, sections, toast } = useLibrary();
+  const { groups, sections } = useLibrary();
   const localRef = useRef<HTMLTextAreaElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [caret, setCaret] = useState(value.length);
@@ -39,10 +38,6 @@ export function TagSuggestTextarea(props: {
   const [dictHit, setDictHit] = useState<DictItem[]>([]);
   // 词典检索的世代号：只认最后一次输入的结果，过期响应直接丢掉。
   const dictToken = useRef(0);
-  // 输入框内联翻译（右键「翻译这一段 / 选中内容」）：null = 普通输入框。
-  const [translateRange, setTranslateRange] = useState<{ from: number; to: number } | null>(null);
-  const valueRef = useRef(value);
-  valueRef.current = value;
 
   useLayoutEffect(() => {
     const el = localRef.current;
@@ -69,25 +64,6 @@ export function TagSuggestTextarea(props: {
     }, 180);
     return () => window.clearTimeout(timer);
   }, [api, dictSuggest, token]);
-
-  // 右键菜单的「翻译」不弹浮层：在文本框上派发 prompt-translate，这里原地切成双语行。
-  useEffect(() => {
-    if (disabled) return;
-    const el = localRef.current;
-    if (!el) return;
-    const onTranslate = (event: Event) => {
-      const detail = (event as CustomEvent).detail || {};
-      const current = String(valueRef.current || '');
-      if (!current.trim()) return;
-      const len = current.length;
-      const from = Number.isInteger(detail.from) ? Math.max(0, Math.min(len, detail.from)) : 0;
-      const to = Number.isInteger(detail.to) ? Math.max(from, Math.min(len, detail.to)) : len;
-      setAnchor(null);
-      setTranslateRange({ from, to });
-    };
-    el.addEventListener('prompt-translate', onTranslate as EventListener);
-    return () => el.removeEventListener('prompt-translate', onTranslate as EventListener);
-  }, [disabled, translateRange]);
 
   const suggestions = useMemo<TagSuggestion[]>(() => mergeSuggestions(
     librarySuggestions(groups, sections, token, 6),
@@ -159,43 +135,32 @@ export function TagSuggestTextarea(props: {
 
   return (
     <>
-      {translateRange ? (
-        <TranslateInline
-          text={value}
-          range={translateRange}
-          disabled={disabled}
-          onCommit={next => onChange(next)}
-          onExit={() => setTranslateRange(null)}
-          onToast={toast}
-        />
-      ) : (
-        <textarea
-          ref={assignRef}
-          id={id}
-          className={className}
-          value={value}
-          disabled={disabled}
-          aria-label={ariaLabel}
-          placeholder={placeholder}
-          spellCheck={false}
-          autoComplete="off"
-          data-prompt-selection="1"
-          data-prompt-field={promptField}
-          rows={2}
-          onChange={event => { onChange(event.target.value); setCaret(event.target.selectionStart); }}
-          onSelect={event => setCaret(event.currentTarget.selectionStart)}
-          onKeyDown={onKeyDown}
-          onFocus={place}
-          onBlur={() => {
-            setAnchor(null);
-            // 失焦自动把中文标点转英文（1:1 字符替换，长度不变，不挪光标偏移）。
-            if (disabled) return;
-            const next = normalizePromptPunctuation(value);
-            if (next !== value) onChange(next);
-          }}
-        />
-      )}
-      {!translateRange && anchor && typeof document !== 'undefined' && createPortal(
+      <textarea
+        ref={assignRef}
+        id={id}
+        className={className}
+        value={value}
+        disabled={disabled}
+        aria-label={ariaLabel}
+        placeholder={placeholder}
+        spellCheck={false}
+        autoComplete="off"
+        data-prompt-selection="1"
+        data-prompt-field={promptField}
+        rows={2}
+        onChange={event => { onChange(event.target.value); setCaret(event.target.selectionStart); }}
+        onSelect={event => setCaret(event.currentTarget.selectionStart)}
+        onKeyDown={onKeyDown}
+        onFocus={place}
+        onBlur={() => {
+          setAnchor(null);
+          // 失焦自动把中文标点转英文（1:1 字符替换，长度不变，不挪光标偏移）。
+          if (disabled) return;
+          const next = normalizePromptPunctuation(value);
+          if (next !== value) onChange(next);
+        }}
+      />
+      {anchor && typeof document !== 'undefined' && createPortal(
         <div ref={panelRef} className="tag-suggest" role="listbox" aria-label="提示词联想"
           style={{ left: anchor.left, top: anchor.top, width: anchor.width }}>
           <div className="tag-suggest-head">

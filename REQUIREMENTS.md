@@ -13,7 +13,7 @@
 
 - 词库：分组、侧栏目录（用户可编辑）、词条（含权重语法）、组合词、词典（Danbooru）导入与联想、目标分组单控件。
 - 法典：所长 NovelAI 个人法典（nai4.top 三套公开页面）的检索与复制；不内置数据，首次进入在线拉取并缓存到 `data/.cache/`，支持按书 / 统一分类 / 原章节 / 关键词筛选、一键复制、打开来源与手动更新。
-- 提示词：分段编辑、分段预设、词条清单（去重 / 加权 / 定位）、右键翻译（输入框原地双语行，英文行即正文，翻译 / 改英文 / 删行立即写回；中文标点失焦自动或右键规范化为英文）、画师串抽卡。
+- 提示词：分段编辑、分段预设、词条清单（去重 / 加权 / 定位）、右键翻译（浮窗对照，点「应用」写回英文行；中文标点失焦自动或右键规范化为英文）、画师串抽卡。
 - 生图：NovelAI 文生图 / 图生图、采样参数、历史与版本线、回收站、加载参数、生图队列（点击生成入队、串行执行、暂停 / 继续 / 停止，见 REQ-020）。
 - 产出：漫画卡（图片区 + 评论区 + 点赞 + 打码 + 导出）、文字卡片、图片工具（裁剪 + 自由缩放 + 文字图层 + 打码）。三个工具共用同一套图片编辑，见 REQ-014；图片编辑的**长期形态是「在画面上直接操作」的编辑器**，见 REQ-008，后续按该需求继续收敛，不再做只在侧栏改数值的阉割版。
 - 画布：自由画布的模块窗口（可移动 / 缩放 / 记忆布局）、词库小窗（置顶独立窗口）。
@@ -70,7 +70,7 @@ And：必须保持的约束
 | REQ-003 | 分段预设只取段数与段名，现有文字按序灌入，绝不覆盖内容 | implemented | `lib/format.ts#fillPresetSegments`、`components/gen/PromptSegments.tsx` |
 | REQ-004 | 选词库目标分组只有一个控件（表单里 `type:'group'`） | implemented | `components/library/GroupSelect.tsx`、`lib/domain.ts#groupTargets` |
 | REQ-005 | 图片区预览与导出共用一条渲染链路，渐隐等装饰由 canvas 绘制 | implemented | `components/comic/scene.ts`、`paint.ts#paintScene`、`render.ts#FRAME_FADE_H` |
-| REQ-006 | 提示词翻译在输入框内原地双语行（上中文下英文），英文行即正文：译文 / 改英文 / 删行立即写回提示词；失焦与右键可把中文标点规范化（见 REQ-011） | implemented | `ui/TranslateInline.tsx`、`ui/TagSuggestTextarea.tsx`、`ui/InputContextMenu.tsx`、`lib/translate.ts`、`lib/format.ts#normalizePromptPunctuation` |
+| REQ-006 | 提示词翻译用右键浮窗（上中文下英文，可改、失焦重翻另一侧），点「应用」才把英文行写回原文；失焦与右键可把中文标点规范化（见 REQ-011） | implemented | `ui/TranslateCard.tsx`、`ui/InputContextMenu.tsx`、`lib/translate.ts`、`lib/format.ts#normalizePromptPunctuation` |
 | REQ-007 | 画布窗口按模块设最小尺寸，窄窗收缩次要信息，画布不自己滚动 | implemented | `CANVAS_MODULE_MIN`、`.cw-*` 的 `overflow: clip`、`PromptSegments#scrollBodyTo` |
 | REQ-008 | 图片编辑走向「在画面上直接操作」：文字双击原位编辑、可复制图层、自由变换，逐步趋近 Compositor / PhotoCraft 的自由度 | in_progress | `components/comic/CanvasStage.tsx`、`paint.ts#hiddenTextId`、`TextLayers.tsx#onDuplicate`、`scene.ts#textFrames/hitTest`；方向详见 `docs/ARCHITECTURE.md`「图片编辑的长期方向」 |
 | REQ-009 | 降低大图场景的内存抖动与主线程卡顿：参考图/base64 不重复过 IPC，画面绘制按帧合并，草稿画布复用 | implemented | `components/gen/GenView.tsx#doQuote`、`electron/main.ts`（流帧节流）、`components/comic/CanvasStage.tsx`、`mosaic.ts#paintStrokes`、`useComicShared.ts#saveComicPeople` |
@@ -352,37 +352,34 @@ Then：cost.anlas 记 null，界面不显示实测扣费，但生成与预览照
 - `settings.subscription` 的字段结构不变（anlas/tier/expiresAt/active），本次只修正来源，向后兼容。
 - 生成前后各拉一次订阅，均为真实 HTTP 请求；不引入第二套余额来源，也不从预估公式反推实际扣费。
 
-### REQ-011 提示词翻译：输入框内原地双语行，翻译即写回
+### REQ-011 提示词翻译：右键浮窗对照，点「应用」写回
 
 - **状态**：`implemented`。
-- **背景**：原浮层（`TranslateCard`）是弹窗且要另点「应用」才写回；2026-12-17 按用户要求改为输入框内原地「上中文、下英文」双语行，英文行即提示词正文（翻译即生效、删行同步删原文）。中文标点规范化同日加入。
+- **背景**：原浮层（`TranslateCard`）是弹窗且要另点「应用」才写回；2026-12-17 曾按用户要求改为输入框内原地双语行（`TranslateInline`），因用户反馈「嵌入的不好用，还有 bug」，同日按用户要求恢复右键浮窗，保留中文标点规范化。
 
 **验收标准（可观察）**
 
 ```text
 Given：在提示词框右键选中一段（或不选=整框），点「翻译选中内容 / 翻译这一段」
-When：该输入框原地切成双语行（不再出现浮层）
-Then：一条词条一行，上中文、下英文；重复项各自成行（删哪行就删哪条）
-And：原文是哪侧，另一侧就是翻译结果；有选区时只翻与选区相交的行，其它行保持原文
+When：在右键位置弹出翻译对照浮层（Esc / 点空白关闭，超出视口自动夹回）
+Then：一条词条一行，上中文、下英文，两行都可直接改；原文是哪侧，另一侧就是翻译结果
 
-When：中文行译出了英文
-Then：英文行立即写回提示词正文（中文行只是注释，不进 NAI 正文）
-When：直接改英文行
-Then：提示词正文立即按改后的英文同步（权重、`artist:` 前缀原样保留）
-When：点某行右侧的 × 删除
-Then：该词条立即从提示词正文里删掉，其它词条与分隔保持不变
+When：点「应用」
+Then：浮层里的英文行（含手改，未译出时用原词条兜底）用 `, ` 连接，覆盖触发时的选区或整框（中文不进 NAI 正文）
+And：权重与 `artist:` 前缀原样保留；原选区 / 整框里的换行保留，其余分隔统一为 `, `；关闭浮层
+When：未点「应用」直接关闭（Esc / 点空白）
+Then：提示词正文不变
 
 When：直接改中文行后失焦（该词条的英文行没被手改过）
-Then：只用这一行翻成英文写回该词条的英文行，并同步提示词，其它行不动
+Then：只用这一行重翻英文，写回该词条的英文行，其它行不动
 When：直接改英文行后失焦（该词条的中文行没被手改过）
-Then：只用这一行翻成中文写回该词条的中文行，其它行不动
+Then：只用这一行重翻中文，写回该词条的中文行，其它行不动
 When：另一侧已经被手改过，再改这一侧后失焦
 Then：只保留两侧手改的字，不自动重翻覆盖任何一侧
+When：点「应用」时还有格子处于焦点 / 重翻在飞
+Then：先让聚焦格子失焦并等所有在飞重翻落地，再按最新对照表写回
 
-When：点「完成」或按 Esc
-Then：先让聚焦的格子失焦并等所有在飞重翻落地，再退出双语行回到普通输入框
-And：原正文里的换行保留换行，其余分隔统一为 `, `；权重沿用 `formatTagWeight`
-And：未改动的纯英文行只补中文注释，不重排提示词正文
+And：可复制全部中文 / 全部英文（英文用 `, ` 连接）
 
 Given：提示词正文含中文标点（，。、；：（）【】“”等）
 When：输入框失焦
@@ -395,8 +392,8 @@ And：从历史加载参数 / 词库与组合应用到生图时同样先规范�
 
 - 拆词、写回共用 `lib/format.ts` 的 `mapPromptTags` / `formatTagWeight`，翻译层不另写一套切词或权重语法；词条分隔符只认 `lib/translate.ts#PROMPT_TAG_SEPARATOR`（`, `）。
 - 中译英 / 英译中共用 `fillTranslations` / `retranslateLine`：Google 目标语言按方向切 `zh-CN` / `en`；离线词典优先，缺的才走 Google；没配 Key 时中译英用本地 en 词典兜底。
-- 翻译只作用于提示词输入框（`TagSuggestTextarea`：生图分段与角色提示词），只读 / 停用框不进入内联；`InputContextMenu` 只派发 `prompt-translate` 事件，不再持有浮层状态。
-- 编辑中的行失焦才重翻，避免每敲一个字都发请求；手改过的格子不被自动重翻覆盖；删除行会作废该行在飞的重翻。
+- 翻译只作用于提示词输入框（`TagSuggestTextarea`：生图分段与角色提示词），只读 / 停用框不弹浮层；浮层由 `InputContextMenu` 持有，写回范围在触发时定死（选区或整框 `0..长度`），走同一套受控 `replaceRange`。
+- 编辑中的行失焦才重翻，避免每敲一个字都发请求；手改过的格子不被自动重翻覆盖；同一格只认最后一次重翻，晚到旧结果丢弃。
 - 标点规范化只在 `lib/format.ts#normalizePromptPunctuation` 一处实现；1:1 字符替换保证失焦自动转换不改变光标 / 选区偏移。
 
 ### REQ-020 生图队列：点击生成入队，串行执行，可暂停 / 停止
@@ -461,5 +458,6 @@ Then：队列等待锁释放后自动重试，不记为失败
 - 2026-12-17 新增 **REQ-022**（图片工具多图拼接）：用户提出「图片工具页面也支持图片拼接，而且我可以每张图片裁剪一部分进行拼接」，确认「横竖都可切换」。对已有验收标准：REQ-014 的「图片工具」从单图扩展为可拼接多图，其余条款不变；REQ-005 单渲染链路不变。架构 / 接口 / 数据：无新 IPC、无新持久化字段；`Scene` 加可选 `direction`、`ScenePicture` / `ComicPicture` 加可选 `offsetY`；新增 `render.ts#renderImageScene`，删除 `usePictureEditor` 单图 hook；无新依赖、无需新 ADR。批准人：用户（2026-12-17 对话）。
 - 2026-12-17 新增 **REQ-021**（图片创作直播模式）：用户提出「图片创作加一个直播模式」并确认「导出模板 + 内置短评轮播」、漫画卡发布者让位。对已有验收标准：无已有条款被改写；REQ-005 单渲染链路不变（直播外观同样只走 `paintScene`）。架构 / 接口 / 数据：无新 IPC、无新持久化字段，仅 `Scene` / 卡片数据增加可选 `live`；新增 `components/comic/LiveOverlay.tsx`；无新依赖、无需新 ADR。批准人：用户（2026-12-17 对话）。
 - 2026-12-17 新增 **REQ-020**（生图队列）：用户要求加入参考项目 novelai-image-desktop 的排队功能并同意自定实现。对已有验收标准：无已有条款被改写；REQ-013 扣费口径不变（取消时该次实测扣费记 `null`，已落盘张照常入历史）。架构 / 接口 / 数据：新增 `gen:cancel` / `gen:pause` 两个 IPC（102 → 104），无新持久化字段、无新 ADR；新增纯模块 `lib/gen-queue.ts` 与 `scripts/verify-queue.cjs`（`verify:queue`，并挂入 `verify:full`）。批准人：用户（2026-12-17 对话）。
+- 2026-12-17 **REQ-011 恢复右键浮窗**（用户反馈「翻译换回浮窗吧，嵌入的不好用，还有 bug」）。对已有验收标准：原「输入框内双语行、翻译 / 改英文 / 删行立即写回」改回「右键位置浮层对照 + 点『应用』才写回」；中文标点规范化（失焦自动 + 右键一键 + 回填规范化）保留不变。架构 / 接口 / 数据：无新 IPC、无新持久化字段；恢复 `ui/TranslateCard.tsx` 与 `.xlate-card` 样式，删除 `ui/TranslateInline.tsx` 与 `prompt-translate` 事件，`lib/translate.ts` 的 `parseTranslateRows` / `fillTranslations` / `rowsToPrompt` 继续复用；无新 ADR。批准人：用户（2026-12-17 对话）。
 - 2026-12-17 **REQ-011 改为输入框内原地双语行并新增标点规范化**（用户要求：删词条同步删原文、不要弹窗、输入框内一行一个上下翻译；中文标点自动转换 / 一键规范化）。对已有验收标准：原「浮层 + 点应用才写回」改为「输入框内双语行、英文行即正文、翻译 / 改英文 / 删行立即写回」；重复项不再去重而是各自成行。架构 / 接口 / 数据：无新 IPC、无新持久化字段；删除 `ui/TranslateCard.tsx` 与旧 `.xlate-*` 浮层样式，新增 `ui/TranslateInline.tsx` 与 `lib/format.ts#normalizePromptPunctuation`；无新 ADR。加权语法按用户「当前合规则不改」保持现状（`{}` / `[]` 仍不折算权重）。批准人：用户。
 - 2026-12-15 新增 **REQ-014**（图片创作三工具统一 + 自由缩放），用户提出并确认范围（画面倍率 / 画布视图 / 图层手柄三种缩放都要；漫画卡片、图片工具、文字卡片三处一起统一）。对已有验收标准：REQ-008 的「自由变换」从后续计划提前落地，其余不变；REQ-005 单渲染链路不变（`textCardScene` 也并入同一条 `paintScene`）。架构 / 接口 / 数据：无新 IPC、无新持久化字段，仅 `SceneText` 增加可选 `rotate`；无新依赖、无需新 ADR（沿用 ADR-0005）。批准人：用户。
