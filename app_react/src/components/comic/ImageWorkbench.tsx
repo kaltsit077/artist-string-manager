@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Crop, Download, ImagePlus, Images, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Crop, Download, ImagePlus, RotateCcw, Trash2 } from 'lucide-react';
 import { SCALE_DEFAULT, clampPosition, clampScale, type CropRect } from '../../lib/image-edit';
 import {
   blobToDataUrl, downloadUrl, historyImageDataUrl, readImage, useComicDrop, useComicHistory,
@@ -11,7 +11,7 @@ import { TextLayerPanel, useTextLayers } from './TextLayers';
 import { BrushMarksPanel, brushWidthOf, useBrushMarks } from './MosaicBrush';
 import { LiveOverlayPanel, useLiveOverlay } from './LiveOverlay';
 import { CanvasStage } from './CanvasStage';
-import { createScene, type ImagePanPatch } from './scene';
+import { createScene, clampOverlayWidth, DEFAULT_OVERLAY, type ImagePanPatch, type PictureOverlay } from './scene';
 import { ImageCropDialog } from './ImageCropDialog';
 import { PositionSliders, ScaleSlider, ScaleStepper } from './PictureControls';
 import { StageZoomControls, useStageView } from './StageView';
@@ -20,17 +20,18 @@ import { HistoryList } from './HistoryList';
 import { moveItem, RowDragHandle, useRowDrag } from '../ui/useRowDrag';
 import { ContextMenu, Modal } from '../ui/Modal';
 
-/** 拼接里的一张图：沿用卡片的 ComicPicture（src / original / crop），另带本地 uid 作稳定 key（同一张图可追加多次）。 */
+/** 合成里的一张图：沿用卡片的 ComicPicture（src / original / crop / overlay），另带本地 uid 作稳定 key（同一张图可追加多次）。 */
 type StitchedPicture = ComicPicture & { uid: string };
-const newPicture = (src: string): StitchedPicture => ({ src, uid: crypto.randomUUID() });
+const newPicture = (src: string, overlay?: PictureOverlay): StitchedPicture =>
+  ({ src, uid: crypto.randomUUID(), ...(overlay ? { overlay } : {}) });
 
 /**
- * 图片工具：多张图可拼成一张（竖排 / 横排可切换），每张可先裁剪一部分再拼，三处工具共用同一套编辑能力。
+ * 图片工具：多张图可合成一张（覆盖叠加 / 并排拼接可切换），每张可先裁剪一部分再合成，三处工具共用同一套编辑能力。
  *
- * 文档 = 按顺序拼接的图片（每张各自 src / 原图 / 裁剪矩形 / 另一方向偏移）+ 缩放 / 位置 / 间距 + 文字图层 + 打码 + 直播外观；
- * 画布尺寸随拼接结果自动算出（单张 = 原图像素，多张 = 统一宽 / 高后累加），预览与导出都走同一个 paintScene。
- * 默认只有一张、不拼接：「导入图片」（选图 / 生成历史点击 / 拖入画布）始终替换当前画面；只有点「添加图片」才追加进列表，
- * 从第二张起按顺序拼接。裁剪在弹窗里选范围（每张单独裁，原图留住可撤销），拼接方向 / 间距 / 排序 / 删除都在左栏列表与右栏「画面」页签里。
+ * 文档 = 按顺序排列的图片（每张各自 src / 原图 / 裁剪矩形 / 覆盖层落点或拼接偏移）+ 缩放 / 位置 / 间距 + 文字图层 + 打码 + 直播外观；
+ * 默认只有一张、不拼接：导入图片（按钮选文件 / 拖入画布）始终替换当前画面；点左栏「生成历史」里的其他图片才追加进来，
+ * 追加后按「合成方式」处理——默认覆盖叠加（第 1 张铺底，新图截取一部分盖在底图上，可拖动位置、调大小），也可切换为并排拼接（竖排 / 横排）。
+ * 画布尺寸随合成结果自动算出（单张或覆盖叠加 = 底图像素，并排拼接 = 统一宽 / 高后累加），预览与导出都走同一个 paintScene。
  */
 export function ImageWorkbench({ active = true, onSend }: {
   active?: boolean;
@@ -43,6 +44,8 @@ export function ImageWorkbench({ active = true, onSend }: {
   const [scale, setScaleState] = useState(SCALE_DEFAULT);
   const [position, setPositionState] = useState({ x: 50, y: 50 });
   const [direction, setDirection] = useState<'vertical' | 'horizontal'>('vertical');
+  /** 多图合成方式：默认覆盖叠加（第 1 张铺底，其余截取一部分盖上去）；可切回并排拼接（竖排 / 横排）。 */
+  const [compose, setCompose] = useState<'overlay' | 'stitch'>('overlay');
   const [gap, setGap] = useState(0);
   const textLayers = useTextLayers();
   const marksHook = useBrushMarks();
@@ -58,7 +61,6 @@ export function ImageWorkbench({ active = true, onSend }: {
   const thumbMenu = useHistoryThumbMenu();
   const drop = useComicDrop();
   const uploadRef = useRef<HTMLInputElement>(null);
-  const addRef = useRef<HTMLInputElement>(null);
 
   /** 图片 src 可能很长：按长度 + 尾部做短签名，偏移滑杆拖动时不触发重新解码。 */
   const srcKey = pictures.map(picture => `${picture.src.length}:${picture.src.slice(-40)}`).join('|');
@@ -73,11 +75,11 @@ export function ImageWorkbench({ active = true, onSend }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [srcKey]);
 
-  /** 拼好后的画布尺寸：单张 = 原图像素；多张竖排统一宽、横排统一高，再累加间距。 */
+  /** 合成后的画布尺寸：单张或覆盖叠加 = 底图像素；并排拼接时竖排统一宽、横排统一高，再累加间距。 */
   const canvas = useMemo(() => {
     if (!pictures.length || sizes.length !== pictures.length) return null;
     if (sizes.some(size => !size.w || !size.h)) return null;
-    if (pictures.length === 1) return { w: sizes[0].w, h: sizes[0].h };
+    if (pictures.length === 1 || compose === 'overlay') return { w: sizes[0].w, h: sizes[0].h };
     const g = comicGap(gap);
     if (direction === 'horizontal') {
       const height = Math.max(...sizes.map(size => size.h));
@@ -89,20 +91,20 @@ export function ImageWorkbench({ active = true, onSend }: {
     const heights = sizes.map(size => width * size.h / size.w);
     const total = heights.reduce((sum, value) => sum + value, 0) + g * (sizes.length - 1);
     return { w: width, h: Math.max(1, Math.round(total)) };
-  }, [pictures.length, sizes, direction, gap]);
+  }, [pictures.length, sizes, direction, gap, compose]);
   const ready = Boolean(canvas);
 
-  /** 预览与导出共用的一份 Scene：图片拼接、文字、打码、直播外观都在里面，CanvasStage 与 renderImageScene 同一套几何。 */
+  /** 预览与导出共用的一份 Scene：图片合成、文字、打码、直播外观都在里面，CanvasStage 与 renderImageScene 同一套几何。 */
   const scene = useMemo(() => canvas ? createScene({
     width: canvas.w,
     height: canvas.h,
-    pictures: pictures.map(picture => ({ src: picture.src, offsetX: picture.offsetX, offsetY: picture.offsetY })),
+    pictures: pictures.map(picture => ({ src: picture.src, offsetX: picture.offsetX, offsetY: picture.offsetY, overlay: picture.overlay })),
     texts: textLayers.layers,
     marks: marksHook.marks,
     live: liveHook.live,
     fit: 'cover', scale, x: position.x, y: position.y,
-    gap: comicGap(gap), direction
-  }) : null, [canvas, pictures, textLayers.layers, marksHook.marks, liveHook.live, scale, position.x, position.y, gap, direction]);
+    gap: comicGap(gap), direction, compose
+  }) : null, [canvas, pictures, textLayers.layers, marksHook.marks, liveHook.live, scale, position.x, position.y, gap, direction, compose]);
 
   const setScale = (value: number) => setScaleState(clampScale(value));
   const setPosition = (patch: Partial<{ x: number; y: number }>) => {
@@ -120,11 +122,12 @@ export function ImageWorkbench({ active = true, onSend }: {
     setPictures(prev => prev.map(item => ({ ...item, offsetX: 50, offsetY: 50 })));
   };
 
-  /** 导入 = 换掉当前画面：只保留这一张，不拼接（选多张也只取第一张）。 */
+  /** 导入 = 换掉当前画面：只保留这一张，不拼接（选多张也只取第一张）；合成方式回到默认的覆盖叠加。 */
   const importImages = (list: string[]) => {
     const first = list.find(Boolean);
     if (!first) return;
     setPictures([newPicture(first)]);
+    setCompose('overlay');
     setCropTarget(null);
     setSelectedImage(false);
     resetScalePosition();
@@ -132,19 +135,20 @@ export function ImageWorkbench({ active = true, onSend }: {
   const importFiles = async (files: File[]) => {
     importImages([await readImage(files[0])]);
   };
-  /** 添加 = 追加到列表末尾：从第二张起按顺序拼接，先选的在前；只有「添加图片」入口会走这里。 */
-  const addImages = (list: string[]) => {
-    if (!list.length) return;
-    setPictures(prev => [...prev, ...list.map(newPicture)]);
+  /** 添加 = 追加到列表末尾（点生成历史里的其他图片）：覆盖叠加时作为覆盖层居中盖上去，并排拼接时接在末尾。 */
+  const addPicture = (data: string) => {
+    setPictures(prev => {
+      if (compose === 'stitch') return [...prev, newPicture(data)];
+      const step = Math.min(prev.length * 4, 24);
+      return [...prev, newPicture(data, { x: 50 + step, y: 50 + step, w: DEFAULT_OVERLAY.w })];
+    });
     resetScalePosition();
-  };
-  const addFiles = async (files: File[]) => {
-    const list = (await Promise.all(files.map(readImage))).filter((data): data is string => Boolean(data));
-    addImages(list);
   };
   const chooseHistoryImage = async (file: string) => {
     const data = await historyImageDataUrl(file);
-    if (data) importImages([data]);
+    if (!data) return;
+    if (pictures.length) addPicture(data);
+    else importImages([data]);
   };
   const moveImage = (index: number, delta: -1 | 1) => {
     setPictures(prev => {
@@ -173,7 +177,8 @@ export function ImageWorkbench({ active = true, onSend }: {
     const picture = pictures[index];
     if (!picture) return;
     const next = await sharedApplyCrop(picture, rect);
-    setPictures(prev => prev.map((item, i) => (i === index ? { ...next, uid: item.uid } : item)));
+    // 保留该图原有的 uid / 覆盖层落点 / 拼接偏移，只换 src、original、crop。
+    setPictures(prev => prev.map((item, i) => (i === index ? { ...item, ...next, uid: item.uid } : item)));
     setCropTarget(null);
     setSelectedImage(false);
     resetScalePosition();
@@ -193,12 +198,12 @@ export function ImageWorkbench({ active = true, onSend }: {
     if (value) textLayers.select(null);
   };
 
-  /** 导出数据：拼接结果 + 变换 + 图层 + 直播；预览与导出用同一份。 */
+  /** 导出数据：合成结果 + 变换 + 图层 + 直播；预览与导出用同一份。 */
   const sceneData = (withLayers: boolean) => ({
     width: canvas?.w ?? 0,
     height: canvas?.h ?? 0,
-    pictures: pictures.map(picture => ({ src: picture.src, offsetX: picture.offsetX, offsetY: picture.offsetY })),
-    scale, x: position.x, y: position.y, gap, direction,
+    pictures: pictures.map(picture => ({ src: picture.src, offsetX: picture.offsetX, offsetY: picture.offsetY, overlay: picture.overlay })),
+    scale, x: position.x, y: position.y, gap, direction, compose,
     textLayers: withLayers ? textLayers.layers : [],
     marks: withLayers ? marksHook.marks : [],
     live: withLayers ? liveHook.live : null
@@ -228,55 +233,59 @@ export function ImageWorkbench({ active = true, onSend }: {
   return <div className="comic-page image-tool-page" style={active ? undefined : { display: 'none' }}>
     <ComicWorkbench
       assets={<>
-        {/* 导入与添加分开：导入始终只换当前这一张，不拼接；点「添加图片」追加第二张起才按顺序拼接。 */}
-        <div className="comic-import-row">
-          <label className="comic-upload" title="导入一张图片，替换当前画面（不拼接）">
-            <input ref={uploadRef} type="file" accept="image/*" onChange={e => { void importFiles(Array.from(e.target.files || [])); e.target.value = ''; }}/>
-            <ImagePlus size={18}/>
-            <b>导入图片</b>
-            <small>{pictures.length ? '替换当前画面' : '也可直接拖入画布'}</small>
-          </label>
-          <button type="button" className="comic-upload" disabled={!pictures.length}
-            title={pictures.length ? '追加一张或多张图片，按顺序拼接' : '先导入一张图片'}
-            onClick={() => addRef.current?.click()}>
-            <Images size={18}/>
-            <b>添加图片</b>
-            <small>追加拼接</small>
-          </button>
-          <input ref={addRef} type="file" accept="image/*" multiple hidden
-            onChange={e => { void addFiles(Array.from(e.target.files || [])); e.target.value = ''; }}/>
-        </div>
+        {/* 导入只换当前这一张（选文件 / 拖入画布）；要多图合成，点左栏「生成历史」里的其他图片加进来（默认覆盖叠加）。 */}
+        <label className="comic-upload" title="导入一张图片，替换当前画面（不拼接）">
+          <input ref={uploadRef} type="file" accept="image/*" onChange={e => { void importFiles(Array.from(e.target.files || [])); e.target.value = ''; }}/>
+          <ImagePlus size={20}/>
+          <span><b>导入图片</b><small>{pictures.length ? '替换当前画面（不拼接）' : '选一张图，或直接拖入画布'}</small></span>
+        </label>
         {pictures.length > 0 && <div className="comic-assets-section">
           <div className="comic-assets-head"><span>已选图片</span><small>{pictures.length} 张</small></div>
           <div className="comic-image-list" ref={imageDrag.listRef}>
-            {pictures.map((picture, i) => <div className="comic-image-item" {...imageDrag.rowProps(i)} key={picture.uid}>
-              <img src={picture.src} alt={`第 ${i + 1} 张`}/>
-              <span>第 {i + 1} 张{picture.original && <small className="comic-image-tag">已裁剪</small>}</span>
-              <div className="comic-image-actions">
-                <RowDragHandle drag={imageDrag} index={i} label={`拖动第 ${i + 1} 张调整顺序`} />
-                <button type="button" className="ghost small" aria-label={`裁剪第 ${i + 1} 张`} title="裁剪这张，只拼裁出的部分" onClick={() => setCropTarget(i)}><Crop size={13}/></button>
-                <button type="button" className="ghost small" aria-label={`上移第 ${i + 1} 张`} title="上移" disabled={i === 0} onClick={() => moveImage(i, -1)}><ArrowUp size={13}/></button>
-                <button type="button" className="ghost small" aria-label={`下移第 ${i + 1} 张`} title="下移" disabled={i === pictures.length - 1} onClick={() => moveImage(i, 1)}><ArrowDown size={13}/></button>
-                <button type="button" className="ghost small" aria-label={`删除第 ${i + 1} 张`} title="删除" onClick={() => removeImage(i)}><Trash2 size={13}/></button>
-              </div>
-              {/* 拼接时每张图各自沿另一方向挪：竖排调左右、横排调上下，只改这一张，不影响别的图。 */}
-              {pictures.length > 1 && <label className="comic-image-offset">{axisLabel} {axisValue(picture)}%
-                <input type="range" min="0" max="100" step="1" value={axisValue(picture)}
-                  onChange={e => {
-                    const value = Number(e.target.value);
-                    setPictures(prev => prev.map((item, n) => (n === i
-                      ? (direction === 'horizontal' ? { ...item, offsetY: value } : { ...item, offsetX: value })
-                      : item)));
-                  }}/>
-              </label>}
-            </div>)}
+            {pictures.map((picture, i) => {
+              const overlayMode = compose === 'overlay' && pictures.length > 1;
+              const roleLabel = overlayMode ? (i === 0 ? '底图' : `覆盖层 ${i}`) : `第 ${i + 1} 张`;
+              return <div className="comic-image-item" {...imageDrag.rowProps(i)} key={picture.uid}>
+                <img src={picture.src} alt={roleLabel}/>
+                <span>{roleLabel}{picture.original && <small className="comic-image-tag">已裁剪</small>}</span>
+                <div className="comic-image-actions">
+                  <RowDragHandle drag={imageDrag} index={i} label={`拖动${roleLabel}调整顺序`} />
+                  <button type="button" className="ghost small" aria-label={`裁剪${roleLabel}`} title={overlayMode && i > 0 ? '截取这张的一部分，只覆盖框内部分' : '裁剪这张，只拼裁出的部分'} onClick={() => setCropTarget(i)}><Crop size={13}/></button>
+                  <button type="button" className="ghost small" aria-label={`上移${roleLabel}`} title="上移" disabled={i === 0} onClick={() => moveImage(i, -1)}><ArrowUp size={13}/></button>
+                  <button type="button" className="ghost small" aria-label={`下移${roleLabel}`} title="下移" disabled={i === pictures.length - 1} onClick={() => moveImage(i, 1)}><ArrowDown size={13}/></button>
+                  <button type="button" className="ghost small" aria-label={`删除${roleLabel}`} title="删除" onClick={() => removeImage(i)}><Trash2 size={13}/></button>
+                </div>
+                {/* 覆盖层：调宽度百分比（高度按图片比例自动算），位置直接在画布上拖。 */}
+                {overlayMode && i > 0 && <label className="comic-image-offset">大小 {Math.round(picture.overlay?.w ?? DEFAULT_OVERLAY.w)}%
+                  <input type="range" min="5" max="200" step="1" value={clampOverlayWidth(picture.overlay?.w ?? DEFAULT_OVERLAY.w)}
+                    onChange={e => {
+                      const w = clampOverlayWidth(Number(e.target.value));
+                      setPictures(prev => prev.map((item, n) => (n === i
+                        ? { ...item, overlay: { ...(item.overlay ?? DEFAULT_OVERLAY), w } }
+                        : item)));
+                    }}/>
+                </label>}
+                {/* 拼接时每张图各自沿另一方向挪：竖排调左右、横排调上下，只改这一张，不影响别的图。 */}
+                {pictures.length > 1 && compose === 'stitch' && <label className="comic-image-offset">{axisLabel} {axisValue(picture)}%
+                  <input type="range" min="0" max="100" step="1" value={axisValue(picture)}
+                    onChange={e => {
+                      const value = Number(e.target.value);
+                      setPictures(prev => prev.map((item, n) => (n === i
+                        ? (direction === 'horizontal' ? { ...item, offsetY: value } : { ...item, offsetX: value })
+                        : item)));
+                    }}/>
+                </label>}
+              </div>;
+            })}
           </div>
         </div>}
         <div className="comic-assets-section is-history">
           <div className="comic-assets-head">
             <span>生成历史</span><small>{historyImages.length ? `${historyImages.length} 张` : ''}</small>
           </div>
-          <p className="comic-assets-note">点击图片导入，替换当前画面（要拼接请点「添加图片」）</p>
+          <p className="comic-assets-note">{pictures.length
+            ? (compose === 'overlay' ? '点击图片添加到画布：截取一部分覆盖在当前画面上' : '点击图片追加到拼接列表末尾')
+            : '点击图片导入，作为当前画面'}</p>
           <HistoryList items={historyImages} active={active}
             onPick={file => void chooseHistoryImage(file)}
             onMenu={(event, file) => thumbMenu.open(event, file)}/>
@@ -297,12 +306,25 @@ export function ImageWorkbench({ active = true, onSend }: {
                 {croppedCount > 0 && <button type="button" className="ghost" onClick={undoAllCrop}><RotateCcw size={14}/> 撤销裁剪</button>}
               </div>
               <p className="comic-hint">{pictures.length > 1
-                ? '多图拼接时每张在左栏「已选图片」里单独裁剪：只拼裁出的那一块，原图留住可随时重裁或撤销；「撤销裁剪」会把所有裁过的图恢复成原图。'
+                ? (compose === 'overlay'
+                    ? '覆盖叠加时每张在左栏「已选图片」里单独裁剪：覆盖层只显示框内部分盖在底图上，原图留住可随时重裁或撤销；「撤销裁剪」会把所有裁过的图恢复成原图。'
+                    : '多图拼接时每张在左栏「已选图片」里单独裁剪：只拼裁出的那一块，原图留住可随时重裁或撤销；「撤销裁剪」会把所有裁过的图恢复成原图。')
                 : '裁剪在弹窗里选范围（自由比例或预设比例）；确认后画布变为框内画面，原图始终留住可随时撤销，已有的文字 / 打码按画面比例跟着裁。'}</p>
             </section>
             <section className="comic-fields">
               <div className="comic-section-title"><h2>图片调整</h2></div>
               {pictures.length > 1 && <div className="comic-inline">
+                <label>合成方式
+                  <select value={compose} onChange={e => {
+                    setCompose(e.target.value === 'stitch' ? 'stitch' : 'overlay');
+                    resetScalePosition();
+                  }}>
+                    <option value="overlay">覆盖叠加（一张盖在另一张上）</option>
+                    <option value="stitch">并排拼接（竖排 / 横排）</option>
+                  </select>
+                </label>
+              </div>}
+              {pictures.length > 1 && compose === 'stitch' && <div className="comic-inline">
                 <label>拼接方向
                   <select value={direction} onChange={e => {
                     setDirection(e.target.value === 'horizontal' ? 'horizontal' : 'vertical');
@@ -320,7 +342,7 @@ export function ImageWorkbench({ active = true, onSend }: {
                 <ScaleSlider value={scale} onChange={setScale} disabled={!ready}/>
               </div>
               <div className="comic-inline">
-                {pictures.length <= 1
+                {pictures.length <= 1 || compose === 'overlay'
                   ? <PositionSliders x={position.x} y={position.y}
                       onChangeX={x => setPosition({ x })} onChangeY={y => setPosition({ y })} disabled={!ready}/>
                   : direction === 'vertical'
@@ -328,8 +350,10 @@ export function ImageWorkbench({ active = true, onSend }: {
                     : <label>水平位置 {Math.round(position.x)}%<input type="range" min="0" max="100" step="0.1" value={position.x} onChange={e => setPosition({ x: Number(e.target.value) })}/></label>}
               </div>
               <p className="comic-hint">{pictures.length > 1
-                ? `第 1 → 第 ${pictures.length} 张按顺序${direction === 'horizontal' ? '自左向右' : '自上而下'}拼接：画布随拼接结果自动变大；每张可在左栏单独裁剪、排序、删除与调${axisLabel}位置（也可直接在画布上拖那一张）；缩放与${direction === 'horizontal' ? '水平' : '垂直'}位置作用于整张拼接结果，导出与预览用同一份。「导入图片」会替换全部已选，只留一张。`
-                : '缩放不锁档位（0.2×–8×）：滑杆、滚轮或拖画面四角连续缩放；拖动图片调整位置；导出与预览用同一份缩放和位置。默认只编辑这一张、不拼接；点左栏「添加图片」追加第二张后，才会按顺序拼成一张。'}</p>
+                ? (compose === 'overlay'
+                    ? `第 1 张是底图铺满画布，其余 ${pictures.length - 1} 张作为「覆盖层」叠在上面：每张可在左栏单独裁剪（只截取框内部分覆盖上来）、调「大小」滑杆，在画布上直接拖覆盖层改位置；缩放与位置滑杆作用于底图；导出与预览同一份。「导入图片」会替换全部已选，只留一张。`
+                    : `第 1 → 第 ${pictures.length} 张按顺序${direction === 'horizontal' ? '自左向右' : '自上而下'}拼接：画布随拼接结果自动变大；每张可在左栏单独裁剪、排序、删除与调${axisLabel}位置（也可直接在画布上拖那一张）；缩放与${direction === 'horizontal' ? '水平' : '垂直'}位置作用于整张拼接结果，导出与预览用同一份。「导入图片」会替换全部已选，只留一张。`)
+                : '缩放不锁档位（0.2×–8×）：滑杆、滚轮或拖画面四角连续缩放；拖动图片调整位置；导出与预览用同一份缩放和位置。默认只编辑这一张、不拼接；点左栏「生成历史」里的其他图片，会叠加到这张上成为覆盖层（可截取一部分盖上来）。'}</p>
             </section>
           </>
         },
@@ -409,7 +433,21 @@ export function ImageWorkbench({ active = true, onSend }: {
             onRotateText={(id, rotate) => textLayers.patch(id, { rotate })}
             onScaleImage={next => setScale(next)}
             onMoveImage={(patch: ImagePanPatch) => {
-              // 多图拼接：拖哪张挪哪张，只改该张另一方向的偏移；单图改场景 x / y。
+              // 覆盖叠加：拖的是覆盖层，只改该张 overlay 的中心 x / y。
+              if (patch.offsetIndex != null && (patch.overlayX != null || patch.overlayY != null)) {
+                setPictures(prev => prev.map((item, i) => i === patch.offsetIndex
+                  ? {
+                    ...item,
+                    overlay: {
+                      ...(item.overlay ?? DEFAULT_OVERLAY),
+                      ...(patch.overlayX != null ? { x: patch.overlayX } : {}),
+                      ...(patch.overlayY != null ? { y: patch.overlayY } : {})
+                    }
+                  }
+                  : item));
+                return;
+              }
+              // 多图拼接：拖哪张挪哪张，只改该张另一方向的偏移；单图（及覆盖叠加的底图）改场景 x / y。
               if (patch.offsetIndex != null && (patch.offsetX != null || patch.offsetY != null)) {
                 setPictures(prev => prev.map((item, i) => i === patch.offsetIndex
                   ? {
@@ -433,7 +471,7 @@ export function ImageWorkbench({ active = true, onSend }: {
       </div>
     </ComicWorkbench>
 
-    <Modal open={Boolean(preview)} title="导出预览" subtitle={`${croppedCount ? '裁剪后成像' : '完整画面'}${pictures.length > 1 ? ` · ${pictures.length} 张${direction === 'horizontal' ? '横排' : '竖排'}拼接` : ''} · ${preview?.width ?? 0} × ${preview?.height ?? 0} px`}
+    <Modal open={Boolean(preview)} title="导出预览" subtitle={`${croppedCount ? '裁剪后成像' : '完整画面'}${pictures.length > 1 ? (compose === 'overlay' ? ` · ${pictures.length - 1} 张覆盖叠加` : ` · ${pictures.length} 张${direction === 'horizontal' ? '横排' : '竖排'}拼接`) : ''} · ${preview?.width ?? 0} × ${preview?.height ?? 0} px`}
       onClose={() => setPreview(null)} size="md"
       footer={<>
         <button type="button" className="ghost" onClick={() => setPreview(null)}>关闭</button>
@@ -448,7 +486,7 @@ export function ImageWorkbench({ active = true, onSend }: {
     </Modal>
 
     <ImageCropDialog open={cropTarget != null} title="裁剪画面"
-      subtitle={cropTarget == null ? '' : `第 ${cropTarget + 1} 张 · 应用后这张只拼框内部分，原图会被记住以支持撤销`}
+      subtitle={cropTarget == null ? '' : `${compose === 'overlay' && pictures.length > 1 ? (cropTarget === 0 ? '底图' : `覆盖层 ${cropTarget}`) : `第 ${cropTarget + 1} 张`} · 应用后${compose === 'overlay' && cropTarget > 0 ? '只覆盖框内部分' : '这张只拼框内部分'}，原图会被记住以支持撤销`}
       src={cropping ? cropping.original ?? cropping.src : ''} crop={cropping?.crop ?? null}
       onCancel={() => setCropTarget(null)} onApply={rect => void applyCropAt(rect)}/>
 

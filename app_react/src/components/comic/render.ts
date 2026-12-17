@@ -1,14 +1,18 @@
 import type { CropRect } from '../../lib/image-edit';
 import { paperCell, paperMosaic, paperTileSize, paperTileUrl } from './mosaic';
 import { paintScene } from './paint';
-import { createScene, type LiveOverlay, type Scene, type SceneMark, type SceneText } from './scene';
+import { createScene, type LiveOverlay, type PictureOverlay, type Scene, type SceneMark, type SceneText } from './scene';
 
 /** 文字图层与 Scene 的文字同一份结构（含 rotate）；不在渲染层另立一份字段。 */
 export type ComicTextLayer = SceneText;
 /** 卡片里的一张图：`src` 就是画到卡片上的那张画面。
     裁剪过的图额外记住原图与裁剪矩形——重置能回到整张，再裁一次也还在原来的框上继续调。
-    `offsetX` 是多图拼接时这一张自己的左右偏移（50 = 居中），每张独立，不跟着整块走。 */
-export type ComicPicture = { src: string; original?: string; crop?: CropRect; offsetX?: number; offsetY?: number };
+    `offsetX` 是多图拼接时这一张自己的左右偏移（50 = 居中），每张独立，不跟着整块走；
+    `overlay` 是覆盖叠加时这张图（第 2 张起）的落点（中心 x / y + 宽度，画布百分比）。 */
+export type ComicPicture = {
+  src: string; original?: string; crop?: CropRect;
+  offsetX?: number; offsetY?: number; overlay?: PictureOverlay | null;
+};
 
 export type ComicCardData = {
   /** 卡片主图，按数组顺序自上而下拼接；单张时沿用原来的适配 / 缩放 / 位移逻辑。 */
@@ -710,6 +714,8 @@ export type ImageSceneData = {
   y?: number;
   gap?: number;
   direction?: 'vertical' | 'horizontal';
+  /** 多图合成方式：覆盖叠加（第 1 张铺底，其余盖上去）或并排拼接（缺省）。 */
+  compose?: 'stitch' | 'overlay';
   textLayers?: ComicTextLayer[];
   marks?: SceneMark[];
   live?: LiveOverlay | null;
@@ -733,7 +739,7 @@ export async function renderImageScene(data: ImageSceneData, multiplier = 1): Pr
     height,
     pictures: (data.pictures || [])
       .filter(picture => picture && picture.src)
-      .map(picture => ({ src: picture.src, offsetX: picture.offsetX, offsetY: picture.offsetY })),
+      .map(picture => ({ src: picture.src, offsetX: picture.offsetX, offsetY: picture.offsetY, overlay: picture.overlay })),
     texts: (data.textLayers || []).map(layer => ({ ...layer })),
     marks: (data.marks || []).map(mark => ({ width: mark.width, points: mark.points.map(point => ({ ...point })) })),
     live: data.live ?? null,
@@ -742,7 +748,8 @@ export async function renderImageScene(data: ImageSceneData, multiplier = 1): Pr
     x: data.x ?? 50,
     y: data.y ?? 50,
     gap: comicGap(data.gap),
-    direction: data.direction === 'horizontal' ? 'horizontal' : 'vertical'
+    direction: data.direction === 'horizontal' ? 'horizontal' : 'vertical',
+    compose: data.compose === 'overlay' ? 'overlay' : 'stitch'
   });
   const imgs = await Promise.all(scene.pictures.map(picture => loadImage(picture.src)));
   await paintScene(ctx, scene, imgs);

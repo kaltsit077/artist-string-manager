@@ -60,7 +60,12 @@ export type ScenePicture = {
   offsetX?: number;
   /** 横排拼接里每张自己的上下偏移（百分比，50 = 居中）；竖排不用它（走 offsetX）。 */
   offsetY?: number;
+  /** 覆盖叠加模式里这张图（第 2 张起）的落点：中心 x / y 与宽度都是画布百分比；底图不用它。 */
+  overlay?: PictureOverlay | null;
 };
+
+/** 覆盖层落点（百分比）：x / y 是中心点相对画布的位置，w 是宽度占画布宽的比例。高度按图片比例自动算。 */
+export type PictureOverlay = { x: number; y: number; w: number };
 
 /** 画笔笔迹的一个点：画布百分比，与文字同一套语义（换画布尺寸 / 倍率都不漂）。 */
 export type SceneMarkPoint = { x: number; y: number };
@@ -108,6 +113,8 @@ export type Scene = {
   gap: number;
   /** 多图拼接方向：竖排（自上而下，缺省）或横排（自左向右）。 */
   direction?: 'vertical' | 'horizontal';
+  /** 多图合成方式：并排拼接（竖排 / 横排，缺省，卡片不受影响）或覆盖叠加（第 1 张铺底，其余按 overlay 盖在上面）。 */
+  compose?: 'stitch' | 'overlay';
 };
 
 export type Size = { w: number; h: number };
@@ -141,32 +148,64 @@ const clampPercent = (value: number) => Math.max(0, Math.min(100, Number.isFinit
  * - 多张：按顺序竖向拼接，统一宽度 = 画布宽 × scale；每张另有自己的左右偏移（`offsetX`），
  *   y% 决定从哪一段看起。
  */
+/** 单张图（或覆盖叠加的底图）在画布里的落点：取景窗口 / cover-contain + scale + 位移。 */
+function basePictureRect(scene: Scene, size: Size | undefined): Box {
+  const { width, height } = scene;
+  const crop = scene.pictures[0]?.crop;
+  if (crop && crop.w > 0 && crop.h > 0) {
+    // 取景：画布就是 crop 的尺寸，1:1 映射（多乘出来的部分由 canvas 裁掉）。
+    return { x: -crop.x, y: -crop.y, w: (size?.w || crop.w), h: (size?.h || crop.h) };
+  }
+  if (!size || !size.w || !size.h) return { x: 0, y: 0, w: width, h: height };
+  const base = scene.fit === 'cover'
+    ? Math.max(width / size.w, height / size.h)
+    : Math.min(width / size.w, height / size.h);
+  // 缩放自由：不再把 1 以下钳回 fit；只防 0 / 负数导致画面消失。
+  const scale = base * Math.max(0.01, Number.isFinite(scene.scale) ? scene.scale : 1);
+  const dw = size.w * scale;
+  const dh = size.h * scale;
+  return {
+    x: (width - dw) * clampPercent(scene.x) / 100,
+    y: (height - dh) * clampPercent(scene.y) / 100,
+    w: dw,
+    h: dh
+  };
+}
+
+/** 覆盖层宽度百分比夹到 5~200：太小看不见，太大也能拖回来。 */
+export const clampOverlayWidth = (value: number) =>
+  Math.max(5, Math.min(200, Number.isFinite(value) ? value : 50));
+
+/** 覆盖层默认落点：居中、半幅宽。 */
+export const DEFAULT_OVERLAY: PictureOverlay = { x: 50, y: 50, w: 50 };
+
+/**
+ * 每张图在画布里的落点。四种情形共用这一处：
+ * - 有 crop：取景窗口 1:1 铺满画布（图片工具）；
+ * - 单张无 crop：cover / contain + scale + 位移（漫画卡主图）；
+ * - 覆盖叠加（compose='overlay'，多张）：第 1 张按底图铺满，其余按各自的 overlay（中心百分比 + 宽度百分比）盖在上面；
+ * - 多张拼接：按顺序竖向 / 横向拼接，统一宽 / 高 = 画布 × scale；每张另有自己的偏移（offsetX / offsetY）。
+ */
 export function pictureRects(scene: Scene, sizes: Size[]): Box[] {
   const { width, height } = scene;
   const pics = scene.pictures;
   if (!pics.length) return [];
-  if (pics.length === 1) {
-    const size = sizes[0];
-    const crop = pics[0].crop;
-    if (crop && crop.w > 0 && crop.h > 0) {
-      // 取景：画布就是 crop 的尺寸，1:1 映射（多乘出来的部分由 canvas 裁掉）。
-      return [{ x: -crop.x, y: -crop.y, w: (size?.w || crop.w), h: (size?.h || crop.h) }];
-    }
-    if (!size || !size.w || !size.h) return [{ x: 0, y: 0, w: width, h: height }];
-    const base = scene.fit === 'cover'
-      ? Math.max(width / size.w, height / size.h)
-      : Math.min(width / size.w, height / size.h);
-    // 缩放自由：不再把 1 以下钳回 fit；只防 0 / 负数导致画面消失。
-    const scale = base * Math.max(0.01, Number.isFinite(scene.scale) ? scene.scale : 1);
-    const dw = size.w * scale;
-    const dh = size.h * scale;
-    return [{
-      x: (width - dw) * clampPercent(scene.x) / 100,
-      y: (height - dh) * clampPercent(scene.y) / 100,
-      w: dw,
-      h: dh
-    }];
+  if (scene.compose === 'overlay' && pics.length > 1) {
+    return pics.map((picture, index) => {
+      if (index === 0) return basePictureRect(scene, sizes[0]);
+      const overlay = picture.overlay ?? DEFAULT_OVERLAY;
+      const size = sizes[index];
+      const ow = width * clampOverlayWidth(overlay.w) / 100;
+      const oh = size && size.w > 0 ? ow * size.h / size.w : ow * 0.75;
+      return {
+        x: width * clampPercent(overlay.x) / 100 - ow / 2,
+        y: height * clampPercent(overlay.y) / 100 - oh / 2,
+        w: ow,
+        h: oh
+      };
+    });
   }
+  if (pics.length === 1) return [basePictureRect(scene, sizes[0])];
   const scale = Math.max(0.01, Number.isFinite(scene.scale) ? scene.scale : 1);
   const gap = Math.max(0, scene.gap || 0);
   // 横排：统一高度 = 画布高 × scale，按比例累加宽度并留间距；主方向位置走 scene.x，
@@ -324,15 +363,31 @@ export function imageHandles(scene: Scene): Point[] {
   ];
 }
 
-/** 拖动图片后的数据补丁：单图改场景 x/y，多图只改被拖那一张的 offsetX（横排改 offsetY）。 */
-export type ImagePanPatch = { x?: number; y?: number; offsetIndex?: number; offsetX?: number; offsetY?: number };
+/** 拖动图片后的数据补丁：单图改场景 x/y；拼接改该张 offsetX / offsetY；覆盖叠加改该张 overlay 的中心 x / y。 */
+export type ImagePanPatch = {
+  x?: number; y?: number;
+  offsetIndex?: number; offsetX?: number; offsetY?: number;
+  overlayX?: number; overlayY?: number;
+};
 
 /**
- * 拖动图片的几何（预览与宿主共用一份）：单图按画框/图片尺寸差换算成 x/y 百分比，
- * 多图按拼接宽度换算该张的 offsetX；尺寸正好贴合、没有可移动空间时不产生补丁。
+ * 拖动图片的几何（预览与宿主共用一份）：单图（及覆盖叠加的底图）按画框/图片尺寸差换算成 x/y 百分比，
+ * 覆盖层直接改 overlay 中心百分比；拼接按拼接宽度换算该张的 offsetX（横排 offsetY）。
+ * 尺寸正好贴合、没有可移动空间时不产生补丁。
  */
 export function panPicture(scene: Scene, rects: Box[], dx: number, dy: number, index: number): ImagePanPatch | null {
-  if (scene.pictures.length > 1) {
+  if (scene.compose === 'overlay' && scene.pictures.length > 1) {
+    if (index > 0) {
+      const picture = scene.pictures[index];
+      if (!picture) return null;
+      const overlay = picture.overlay ?? DEFAULT_OVERLAY;
+      return {
+        offsetIndex: index,
+        overlayX: clampPercent(overlay.x + dx / Math.max(1, scene.width) * 100),
+        overlayY: clampPercent(overlay.y + dy / Math.max(1, scene.height) * 100)
+      };
+    }
+  } else if (scene.pictures.length > 1) {
     const picture = scene.pictures[index];
     if (!picture) return null;
     const scale = Math.max(0.01, Number.isFinite(scene.scale) ? scene.scale : 1);
