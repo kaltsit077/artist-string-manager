@@ -8,8 +8,8 @@ import { loadGenRecord } from '../../lib/gen-history-store';
 type PreviewImage = { url: string; file: string; id: string; label: string; record: any; index: number };
 /** 点图投递：历史页/版本线点某张图时按 id + index 定位到 images；at 去重。 */
 export type PreviewPick = { id: string; index: number; at: number };
-/** 生成进度展示：preparing=已提交、首帧未到；sampling=流帧逐张到达中。 */
-export type GenStage = { phase: 'preparing' | 'sampling'; step: number; totalSteps: number; done: number; total: number } | null;
+/** 生成进度展示：preparing=已提交、主进程还没开始这一轮；sampling=普通出图请求进行中（没有逐帧步号）。 */
+export type GenStage = { phase: 'preparing' | 'sampling'; done: number; total: number } | null;
 
 /** 看图窗口：收藏、翻页、原图比例自适应、关联对照与回填确认都在同一处。 */
 export function ImagePreview(props: {
@@ -285,14 +285,11 @@ export function ImagePreview(props: {
           )}
           {genStage?.phase === 'sampling' && (
             <div className="gen-sampling-bar" role="status" aria-live="polite">
-              <strong>正在生成预览</strong>
+              <strong>正在生成</strong>
               <span className="gen-sampling-step">
-                第 {Math.min(genStage.step + 1, genStage.totalSteps || genStage.step + 1)}/{genStage.totalSteps || '—'} 步
-                {genStage.totalSteps > 0 ? ` · ${Math.round(((genStage.step + 1) / genStage.totalSteps) * 100)}%` : ''}
+                {genStage.total > 1 ? `第 ${Math.min(genStage.done, genStage.total - 1) + 1}/${genStage.total} 张` : '已提交，等待出图…'}
               </span>
-              <span className="gen-sampling-track" aria-hidden="true">
-                <i style={{ width: genStage.totalSteps > 0 ? `${Math.min(100, ((genStage.step + 1) / genStage.totalSteps) * 100)}%` : '0%' }} />
-              </span>
+              <span className="gen-sampling-track is-pending" aria-hidden="true"><i /></span>
             </div>
           )}
           <span className="image-preview-pane-tag">当前</span>

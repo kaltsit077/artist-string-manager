@@ -1193,48 +1193,11 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
       model = options.model;
       const built = nai.buildPayload(options);
       genExtras.applyGenerateExtras(built, options);
-      // 流式优先：每解出一帧就推给渲染层，图像边生成边显示。官方接口支持流式；
-      // 中转账户的接口大多不实现 /ai/generate-image-stream，先试流式只会白等一轮、界面长时间挂着
-      // 「流式中断，重画中」，所以 relay 账户直接走普通出图，只有官方账户才尝试流式。
-      // final 帧没有步号（或缺成 0），统一按「最后一步」推：进度只能往前走，不许倒回第 1 步。
-      const lastStep = Math.max(0, Number(options.steps) - 1);
-      let images: any[];
+      // 只走普通出图请求（POST /ai/generate-image，一次返回整包 ZIP）：官方与中转都稳定。
+      // 流式接口（generate-image-stream）经常中途被掐断，断了还要再补一次普通请求重画一轮，
+      // 界面长时间挂着「流式中断，重画中」；这里不再尝试流式，也不再做回退，只留这一条稳定链路。
       const naiOpts = { ...naiSettings(), signal: control.abort.signal };
-      const canStream = naiOpts.accountKind !== 'relay';
-      // 流帧是整张图的 base64：一张 2~4MB，20 多步全发会在渲染层堆出几百 MB 垃圾。
-      // 逐帧预览保留观感（约 4 帧/秒），final 永远发，进度条仍按真实步号走。
-      let lastFrameSentAt = 0;
-      if (canStream) {
-        try {
-          images = await nai.generateBuiltStream(built, naiOpts, (frame: any) => {
-            if (control.cancelled) throw new Error('已停止生成');
-            const isFinal = frame.eventType === 'final';
-            const now = Date.now();
-            if (!isFinal && now - lastFrameSentAt < 250) return;
-            lastFrameSentAt = now;
-            const ext = naiStream.detectImageExt(frame.image);
-            const mime = ext === 'jpg' ? 'image/jpeg' : 'image/png';
-            const step = isFinal
-              ? lastStep
-              : (Number(frame.step) >= 0 ? Number(frame.step) : lastStep);
-            sendProgress({
-              stage: 'frame', runId: id, done: files.length, total: batchCount,
-              batch, seed: Number(seed), step, totalSteps: Number(options.steps),
-              eventType: frame.eventType,
-              frame: { dataUrl: `data:${mime};base64,${frame.image.toString('base64')}`, seed: Number(seed) }
-            });
-          });
-        } catch (error) {
-          // 用户点了停止：不要补普通请求，直接结束本轮（已落盘的张会在后面保留成记录）。
-          if (control.cancelled) throw error;
-          // 官方接口流式中断（被掐断 SSE）时补一次普通请求：这一下可能要等几十秒，
-          // 先推一个 retry 让界面把「采样步数」换成「重画中」，否则进度停在上一步看着像卡死。
-          sendProgress({ stage: 'retry', runId: id, done: files.length, total: batchCount, batch });
-          images = await nai.generateBuilt(built, naiOpts);
-        }
-      } else {
-        images = await nai.generateBuilt(built, naiOpts);
-      }
+      const images: any[] = await nai.generateBuilt(built, naiOpts);
       if (control.cancelled) break;
       fs.mkdirSync(genImages(), { recursive: true });
       const prefix = safeFilePart(payload.fileNamePrefix);
@@ -1246,7 +1209,7 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
         const rel = path.relative(rootDir, abs).replaceAll('\\', '/');
         files.push(rel);
         seeds.push(Number(seed));
-        // 一张落盘就推一张：批量生成时先出的图先在画布里看得到，同时清掉该批的流式帧。
+        // 一张落盘就推一张：批量生成时先出的图先在画布里看得到。
         sendProgress({ stage: 'image', done: files.length, total: batchCount, batch,
           image: { file: rel, url: pathToFileURL(abs).href, seed: Number(seed) } });
       });

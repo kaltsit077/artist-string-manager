@@ -163,13 +163,12 @@ check('frame 事件在主进程→preload→渲染层三处闭环', () => {
   const preload = fs.readFileSync(path.join(__dirname, '../dist-electron/preload.js'), 'utf8');
   const view = fs.readFileSync(path.join(__dirname, '../src/components/gen/GenView.tsx'), 'utf8');
   const api = fs.readFileSync(path.join(__dirname, '../src/lib/api.ts'), 'utf8');
-  assert.ok(main.includes("stage: 'frame'"), '主进程没有发送 frame 阶段');
-  assert.ok(main.includes('generateBuiltStream'), '主进程没有调用流式接口');
-  assert.ok(main.includes('generateBuilt('), '主进程缺少非流式回退');
+  assert.ok(main.includes('generateBuilt('), '主进程缺少普通出图请求');
+  assert.ok(!main.includes('generateBuiltStream'), '主进程不应再尝试流式接口');
+  assert.ok(!main.includes("stage: 'retry'"), '主进程不应再有流式中断重画');
   assert.ok(preload.includes("'gen:progress'"), 'preload 没有订阅 gen:progress');
-  assert.ok(api.includes("'frame'"), 'GenProgressEvent 类型没有 frame 阶段');
-  assert.ok(view.includes("evt.stage === 'frame'"), 'GenView 没有处理 frame 事件');
-  assert.ok(view.includes('setLiveFrame'), 'GenView 没有逐帧更新预览');
+  assert.ok(api.includes("'image'"), 'GenProgressEvent 类型没有 image 阶段');
+  assert.ok(view.includes('onGenProgress'), 'GenView 没有处理生成进度事件');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

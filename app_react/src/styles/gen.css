@@ -65,9 +65,11 @@
 .gen-sampling-step { font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
 .gen-sampling-track { grid-column: 1 / -1; height: 4px; background: var(--surface-3); border-radius: 999px; overflow: hidden; }
 .gen-sampling-track i { transition: width .2s ease-out; }
+/* 普通出图请求没有步号：等待期间用不确定进度（来回填充），不是卡在 0%。 */
+.gen-sampling-track.is-pending i { width: 62%; animation: gen-prepare-fill 2.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
   .gen-prepare-spinner { animation-duration: 2s; }
-  .gen-prepare-track i { animation: none; width: 62%; }
+  .gen-prepare-track i, .gen-sampling-track.is-pending i { animation: none; width: 62%; }
 }
 
 /* 双图对照（PK）：左当前、右对照，窄窗改上下叠；两栏完全独立，不画连线，只用细分隔线和小标签。 */

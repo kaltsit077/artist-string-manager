@@ -72,29 +72,15 @@ const BENCH_ENABLED = false;
 
 /**
  * 工具条上的生成进度文案，全页只此一份。
+ * 只走普通出图请求，没有逐帧步号：这里只有「生成中」与批量时的当前张。
  * - 张数：done 是「已落盘张数」，所以当前张是 done + 1，但不得超过 total（原来 done 打满后
  *   会显示 第 2/2 张，单张也成了两张）。单张时不显示张数。
- * - 步数：不超过总步数；最后一帧 / 最后一步之后显示「收尾中」——那一段是服务端做最终解码再落盘，
- *   没有新的步号可报，停在 19/20 会看起来像卡死。
- * - retry：流式接口断了、主进程补一次普通请求，界面必须换文案，否则步数会僵在上一次的值上。
  */
-function progressLabel(p: {
-  done: number; total: number; step?: number; totalSteps?: number; finishing?: boolean; retry?: boolean;
-}): string {
+function progressLabel(p: { done: number; total: number }): string {
   const total = Math.max(1, Math.round(Number(p.total) || 1));
   const done = Math.max(0, Math.round(Number(p.done) || 0));
   const head = total > 1 ? `第 ${Math.min(done, total - 1) + 1}/${total} 张` : '';
-  let tail = '';
-  if (p.retry) tail = '流式中断，重画中';
-  else if (p.finishing) tail = '收尾中';
-  else {
-    const totalSteps = Math.max(0, Math.round(Number(p.totalSteps) || 0));
-    if (totalSteps > 0) {
-      const at = Math.min(Math.max(0, Math.round(Number(p.step) || 0)) + 1, totalSteps);
-      tail = at >= totalSteps ? '收尾中' : `${at}/${totalSteps} 步`;
-    }
-  }
-  return ['生成中', head, tail].filter(Boolean).join(' ');
+  return ['生成中', head].filter(Boolean).join(' ');
 }
 
 // 生图页：自由画布 + 常驻操作条（模式切换 / 生成）。
@@ -161,15 +147,11 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   const queueStoppingRef = useRef(false);
   const queueStatsRef = useRef({ done: 0, failed: 0 });
   // 每张落盘的进度与已到的图；runId 用来丢弃上一次生成的残留事件。
-  // finishing=最后一帧已到、在等解码落盘；retry=流式断了、主进程正补一次普通请求。
   const [genProgress, setGenProgress] = useState<{
     runId: string; done: number; total: number; images: Array<{ file: string; url: string; seed: number }>;
-    step?: number; totalSteps?: number; finishing?: boolean; retry?: boolean
   } | null>(null);
   const progressRunId = useRef('');
   const streamRevealed = useRef('');
-  // 当前正在生成的那一帧（data URL）：逐帧替换，落盘后由 image 事件清掉。
-  const [liveFrame, setLiveFrame] = useState<{ runId: string; dataUrl: string; seed: number; step: number; totalSteps: number; eventType: 'intermediate' | 'final' } | null>(null);
   const [result, setResult] = useState<any>(null);
   // 生成历史走共享 store（摘要列表）：生图页、历史页、图片创作是同一份数据，写入乐观更新。
   const historyState = useGenHistory();
@@ -372,16 +354,11 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   const trashHistory = useMemo(() => history.filter(rec => Boolean(rec.trashed)), [history]);
   const prompt = useMemo(() => buildPrompt(segments, mode), [segments, mode]);
   const negativePrompt = useMemo(() => buildPrompt(negSegments, mode), [negSegments, mode]);
-  // 流式预览：落盘图拼成临时记录顶到看图窗最前；首批还没落盘时先用当前流帧占位。
-  // 帧画面按 runId 绑定，上一轮残留不会混进来；genRun 正式返回后整条记录换成历史记录。
-  const streamRecord = useMemo(() => {
-    const runId = genProgress?.runId || liveFrame?.runId;
+  // 生成中预览：已落盘的张拼成临时记录顶到看图窗最前；genRun 正式返回后整条记录换成历史记录。
+  const pendingRecord = useMemo(() => {
+    const runId = genProgress?.runId;
     if (!runId) return null;
-    const landed = genProgress?.images || [];
-    const images = [...landed];
-    if (liveFrame && liveFrame.runId === runId && !images.some(img => img.seed === liveFrame.seed)) {
-      images.push({ url: liveFrame.dataUrl, file: '', seed: liveFrame.seed });
-    }
+    const images = genProgress.images || [];
     if (!images.length) return null;
     return {
       id: `stream-${runId}`,
@@ -392,21 +369,16 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       files: images.map(img => img.file),
       params: { seeds: images.map(img => img.seed) }
     };
-  }, [genProgress, liveFrame, params.model, prompt]);
-  const previewHistory = useMemo(() => streamRecord
-    ? [streamRecord, ...visibleHistory.filter(rec => String(rec.id) !== String(streamRecord.id))]
-    : visibleHistory, [streamRecord, visibleHistory]);
-  // 看图窗进度：首帧未到=准备卡片，流帧到达=采样横条；两者都随生成结束自动消失。
-  // 准备态靠 busy 判（此时还没有任何进度事件）；采样态只看帧/进度状态本身，避免事件早到时被 busy 漏掉。
-  const genStage: GenStage = liveFrame
-    ? { phase: 'sampling', step: liveFrame.step, totalSteps: liveFrame.totalSteps,
-        done: genProgress?.done || 0, total: genProgress?.total || 1 }
-    : genProgress
-      ? { phase: 'sampling', step: genProgress.step || 0, totalSteps: genProgress.totalSteps || 0,
-          done: genProgress.done, total: genProgress.total }
-      : busy || currentJob
-        ? { phase: 'preparing', step: 0, totalSteps: 0, done: 0, total: 1 }
-        : null;
+  }, [genProgress, params.model, prompt]);
+  const previewHistory = useMemo(() => pendingRecord
+    ? [pendingRecord, ...visibleHistory.filter(rec => String(rec.id) !== String(pendingRecord.id))]
+    : visibleHistory, [pendingRecord, visibleHistory]);
+  // 看图窗进度：提交后=准备卡片（还没收到 start），一轮开始后=底部等待横条；出图结束自动消失。
+  const genStage: GenStage = genProgress
+    ? { phase: 'sampling', done: genProgress.done, total: genProgress.total }
+    : busy || currentJob
+      ? { phase: 'preparing', done: 0, total: 1 }
+      : null;
   const promptTags = useMemo(() => countSegmentsTags(segments), [segments]);
   // 停用中的分段也算在段数里，但要让人一眼看出实际发出去几段。
   const enabledSegCount = segments.filter(item => item.enabled !== false).length;
@@ -692,31 +664,11 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       if (!evt?.runId) return;
       if (progressRunId.current && progressRunId.current !== evt.runId) return;
       progressRunId.current = evt.runId;
-      if (evt.stage === 'frame' && evt.frame) {
-        setLiveFrame({ runId: evt.runId, dataUrl: evt.frame.dataUrl, seed: evt.frame.seed,
-          step: Number(evt.step || 0), totalSteps: Number(evt.totalSteps || 0),
-          eventType: evt.eventType === 'final' ? 'final' : 'intermediate' });
-        setGenProgress(prev => ({ runId: evt.runId, done: evt.done, total: evt.total,
-          images: prev?.images || [], step: Number(evt.step || 0), totalSteps: Number(evt.totalSteps || 0),
-          finishing: evt.eventType === 'final', retry: false }));
-        return;
-      }
-      // 流式中断后主进程会补一次普通请求：这段时间没有步号，换成「重画中」。
-      if (evt.stage === 'retry') {
-        setLiveFrame(null);
-        setGenProgress(prev => ({
-          runId: evt.runId, done: evt.done, total: evt.total, images: prev?.images || [],
-          step: undefined, totalSteps: undefined, finishing: false, retry: true
-        }));
-        return;
-      }
-      const image = evt.image;
-      if (image) setLiveFrame(prev => (prev && prev.seed === image.seed ? null : prev));
+      const image = evt.stage === 'image' ? evt.image : undefined;
       setGenProgress(prev => {
-        const images = prev?.images ? [...prev.images] : [];
+        const images = prev?.runId === evt.runId ? [...prev.images] : [];
         if (image && !images.some(item => item.url === image.url)) images.push(image);
-        return { runId: evt.runId, done: evt.done, total: evt.total, images,
-          step: prev?.step, totalSteps: prev?.totalSteps, finishing: false, retry: false };
+        return { runId: evt.runId, done: evt.done, total: evt.total, images };
       });
     });
   }, [api]);
@@ -831,7 +783,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
         currentJobRef.current = next;
         syncQueueState();
         progressRunId.current = ''; streamRevealed.current = '';
-        setGenProgress(null); setLiveFrame(null);
+        setGenProgress(null);
         latestRef.current.revealPreview(); // 准备阶段就把看图窗叫到最前，让「正在准备生成」卡片可见
         let ok = false;
         let fatal = false;
@@ -857,7 +809,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
           }
         } finally {
           currentJobRef.current = null;
-          setGenProgress(null); setLiveFrame(null); progressRunId.current = ''; streamRevealed.current = '';
+          setGenProgress(null); progressRunId.current = ''; streamRevealed.current = '';
           if (ok) queueStatsRef.current = { ...queueStatsRef.current, done: queueStatsRef.current.done + 1 };
           else if (!queueStoppingRef.current) queueStatsRef.current = { ...queueStatsRef.current, failed: queueStatsRef.current.failed + 1 };
           syncQueueState();
@@ -956,7 +908,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       model: args.params.model, width: args.params.width, height: args.params.height,
       steps: args.params.steps, scale: args.params.scale, sampler: args.params.sampler
     }));
-    setGenProgress(null); setLiveFrame(null); progressRunId.current = '';
+    setGenProgress(null); progressRunId.current = '';
     const record = res?.record || res?.records?.[0] || null;
     if (!record) throw new Error((res as any)?.message || '没有返回生成结果');
     if (res?.summary) applyRunSummary(res.summary);
@@ -1477,7 +1429,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     if (PARAM_MODULES.has(id)) return paramModule(id as GenCanvasModule);
     if (id === 'preview') {
       return (
-        <ImagePreview result={streamRecord || result} history={previewHistory} favorites={favorites}
+        <ImagePreview result={pendingRecord || result} history={previewHistory} favorites={favorites}
           onToggleFavorite={toggleFavorite} onUseAsReference={file => { void useRefImage(file); }}
           prompt={prompt} onNaturalSize={fitPreview}
           pick={previewPick} focus={previewFocus}
@@ -1576,7 +1528,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       <section className="bench-preview">
         <header className="bench-head"><b>生成预览</b></header>
         <div className="bench-preview-body">
-          <ImagePreview result={streamRecord || result} history={previewHistory} favorites={favorites}
+          <ImagePreview result={pendingRecord || result} history={previewHistory} favorites={favorites}
             onToggleFavorite={toggleFavorite} onUseAsReference={file => { void useRefImage(file); }}
             prompt={prompt} onNaturalSize={fitPreview}
             pick={previewPick} focus={previewFocus}
@@ -1626,7 +1578,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       <section className="bench-preview">
         <header className="bench-head"><b>生成预览</b></header>
         <div className="bench-preview-body">
-          <ImagePreview result={streamRecord || result} history={previewHistory} favorites={favorites}
+          <ImagePreview result={pendingRecord || result} history={previewHistory} favorites={favorites}
             onToggleFavorite={toggleFavorite} onUseAsReference={file => { void useRefImage(file); }}
             prompt={prompt} onNaturalSize={fitPreview}
             pick={previewPick} focus={previewFocus}

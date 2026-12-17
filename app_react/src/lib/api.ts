@@ -14,17 +14,13 @@ import type { CodexResult } from '../../electron/lib/prompt-codex';
 
 type Unwrap<T> = T extends (...args: any[]) => Promise<infer R> ? R : never;
 
-/** 主进程推流进度：frame=每解出一帧（逐帧预览），image=落盘一张，retry=流式中断后补一次普通请求；runId 用来丢弃上一轮残留事件。 */
+/** 主进程推送的生成进度：start=一轮开始，image=落盘一张（只走普通出图请求，没有逐帧预览）；runId 用来丢弃上一轮残留事件。 */
 export type GenProgressEvent = {
   runId: string;
-  stage: 'start' | 'frame' | 'image' | 'retry';
+  stage: 'start' | 'image';
   done: number;
   total: number;
   batch?: number;
-  step?: number;
-  totalSteps?: number;
-  eventType?: 'intermediate' | 'final';
-  frame?: { dataUrl: string; seed: number };
   image?: { file: string; url: string; seed: number };
 };
 
