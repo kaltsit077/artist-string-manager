@@ -58,6 +58,8 @@ export type ScenePicture = {
    * 只影响多图拼接中的这一张：每张各自挪，不再是整块平移。单图不用它（走 scene.x）。
    */
   offsetX?: number;
+  /** 横排拼接里每张自己的上下偏移（百分比，50 = 居中）；竖排不用它（走 offsetX）。 */
+  offsetY?: number;
 };
 
 /** 画笔笔迹的一个点：画布百分比，与文字同一套语义（换画布尺寸 / 倍率都不漂）。 */
@@ -103,6 +105,8 @@ export type Scene = {
   y: number;
   /** 多图拼接的间距（画布坐标）。 */
   gap: number;
+  /** 多图拼接方向：竖排（自上而下，缺省）或横排（自左向右）。 */
+  direction?: 'vertical' | 'horizontal';
 };
 
 export type Size = { w: number; h: number };
@@ -163,11 +167,28 @@ export function pictureRects(scene: Scene, sizes: Size[]): Box[] {
     }];
   }
   const scale = Math.max(0.01, Number.isFinite(scene.scale) ? scene.scale : 1);
+  const gap = Math.max(0, scene.gap || 0);
+  // 横排：统一高度 = 画布高 × scale，按比例累加宽度并留间距；主方向位置走 scene.x，
+  // 每张的上下偏移走自己的 offsetY（竖排对称：主方向走 scene.y，左右偏移走 offsetX）。
+  if (scene.direction === 'horizontal') {
+    const heightUsed = height * scale;
+    const widths = sizes.map(size => size && size.h > 0
+      ? heightUsed * size.w / size.h
+      : heightUsed * 4 / 3);
+    const total = widths.reduce((sum, value) => sum + value, 0) + gap * (pics.length - 1);
+    const centered = (height - heightUsed) / 2;
+    let dx = (width - total) * clampPercent(scene.x) / 100;
+    return widths.map((w, index) => {
+      const offset = (clampPercent(pics[index].offsetY ?? 50) - 50) / 100 * heightUsed;
+      const box = { x: dx, y: centered + offset, w, h: heightUsed };
+      dx += w + gap;
+      return box;
+    });
+  }
   const widthUsed = width * scale;
   const heights = sizes.map((size, index) => size && size.w > 0
     ? widthUsed * size.h / size.w
     : widthUsed * 0.75);
-  const gap = Math.max(0, scene.gap || 0);
   const total = heights.reduce((sum, value) => sum + value, 0) + gap * (pics.length - 1);
   // 多图时横向只认每张自己的偏移：居中是 50，左右各可挪半张图宽（可以露出画布外）。
   const centered = (width - widthUsed) / 2;
@@ -302,8 +323,8 @@ export function imageHandles(scene: Scene): Point[] {
   ];
 }
 
-/** 拖动图片后的数据补丁：单图改场景 x/y，多图只改被拖那一张的 offsetX。 */
-export type ImagePanPatch = { x?: number; y?: number; offsetIndex?: number; offsetX?: number };
+/** 拖动图片后的数据补丁：单图改场景 x/y，多图只改被拖那一张的 offsetX（横排改 offsetY）。 */
+export type ImagePanPatch = { x?: number; y?: number; offsetIndex?: number; offsetX?: number; offsetY?: number };
 
 /**
  * 拖动图片的几何（预览与宿主共用一份）：单图按画框/图片尺寸差换算成 x/y 百分比，
@@ -313,7 +334,13 @@ export function panPicture(scene: Scene, rects: Box[], dx: number, dy: number, i
   if (scene.pictures.length > 1) {
     const picture = scene.pictures[index];
     if (!picture) return null;
-    const widthUsed = scene.width * Math.max(0.01, Number.isFinite(scene.scale) ? scene.scale : 1);
+    const scale = Math.max(0.01, Number.isFinite(scene.scale) ? scene.scale : 1);
+    if (scene.direction === 'horizontal') {
+      const heightUsed = scene.height * scale;
+      const offsetY = clampPercent((picture.offsetY ?? 50) + (dy / Math.max(1, heightUsed)) * 100);
+      return { offsetIndex: index, offsetY };
+    }
+    const widthUsed = scene.width * scale;
     const offsetX = clampPercent((picture.offsetX ?? 50) + (dx / Math.max(1, widthUsed)) * 100);
     return { offsetIndex: index, offsetX };
   }

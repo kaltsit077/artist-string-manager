@@ -8,7 +8,7 @@ export type ComicTextLayer = SceneText;
 /** 卡片里的一张图：`src` 就是画到卡片上的那张画面。
     裁剪过的图额外记住原图与裁剪矩形——重置能回到整张，再裁一次也还在原来的框上继续调。
     `offsetX` 是多图拼接时这一张自己的左右偏移（50 = 居中），每张独立，不跟着整块走。 */
-export type ComicPicture = { src: string; original?: string; crop?: CropRect; offsetX?: number };
+export type ComicPicture = { src: string; original?: string; crop?: CropRect; offsetX?: number; offsetY?: number };
 
 export type ComicCardData = {
   /** 卡片主图，按数组顺序自上而下拼接；单张时沿用原来的适配 / 缩放 / 位移逻辑。 */
@@ -695,6 +695,56 @@ export async function renderImageDoc(
     y: transform?.y ?? 50
   });
   await paintScene(ctx, scene, [im]);
+  const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b || new Blob()), 'image/png'));
+  return { blob, width: canvas.width, height: canvas.height };
+}
+
+/** 图片工具的多图文档：画布尺寸（拼好后的像素）+ 按顺序拼接的图片 + 变换 / 文字 / 打码 / 直播。 */
+export type ImageSceneData = {
+  width: number;
+  height: number;
+  pictures: ComicPicture[];
+  scale?: number;
+  x?: number;
+  y?: number;
+  gap?: number;
+  direction?: 'vertical' | 'horizontal';
+  textLayers?: ComicTextLayer[];
+  marks?: SceneMark[];
+  live?: LiveOverlay | null;
+};
+
+/**
+ * 图片工具导出：画布 = 拼好后的画面像素（单张即原图尺寸），图片 / 文字 / 打码 / 直播全交给同一个
+ * `paintScene`，与预览的 CanvasStage 同一份 Scene，不存在第二套排版或拼接换算。
+ */
+export async function renderImageScene(data: ImageSceneData, multiplier = 1): Promise<ComicCardRender> {
+  const width = Math.max(1, Math.round(data.width));
+  const height = Math.max(1, Math.round(data.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width * multiplier));
+  canvas.height = Math.max(1, Math.round(height * multiplier));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('无法创建图片画布');
+  ctx.scale(multiplier, multiplier);
+  const scene = createScene({
+    width,
+    height,
+    pictures: (data.pictures || [])
+      .filter(picture => picture && picture.src)
+      .map(picture => ({ src: picture.src, offsetX: picture.offsetX, offsetY: picture.offsetY })),
+    texts: (data.textLayers || []).map(layer => ({ ...layer })),
+    marks: (data.marks || []).map(mark => ({ width: mark.width, points: mark.points.map(point => ({ ...point })) })),
+    live: data.live ?? null,
+    fit: 'cover',
+    scale: data.scale ?? 1,
+    x: data.x ?? 50,
+    y: data.y ?? 50,
+    gap: comicGap(data.gap),
+    direction: data.direction === 'horizontal' ? 'horizontal' : 'vertical'
+  });
+  const imgs = await Promise.all(scene.pictures.map(picture => loadImage(picture.src)));
+  await paintScene(ctx, scene, imgs);
   const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b || new Blob()), 'image/png'));
   return { blob, width: canvas.width, height: canvas.height };
 }
