@@ -3,14 +3,25 @@
 .gen-view { overflow: hidden; }
 
 .cw { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: var(--gap-3) var(--gap-4) var(--gap-4); }
-.cw-toolbar { display: flex; align-items: center; gap: var(--gap-2); flex: none; padding-bottom: var(--gap-3); }
-.cw-toolbar select { height: 30px; padding: 0 calc(var(--gap-5) + 12px) 0 var(--gap-3); border: 1px solid var(--border); border-radius: var(--r-sm); background-color: var(--surface); color: var(--text-2); font-size: 12.5px; }
-.cw-sep { width: 1px; height: 18px; background: var(--border); margin: 0 var(--gap-1); }
-.cw-zoom { min-width: 42px; text-align: center; font: 11.5px var(--font-mono); color: var(--text-2); }
-.cw-toolbar .mini { display: inline-grid; place-items: center; }
+.cw-toolbar { display: flex; align-items: center; justify-content: center; flex: none; padding-bottom: var(--gap-3); }
+/* 居中胶囊：触发器与缩放常驻，其余工具在抽屉里横向展开；毛玻璃底色随主题走。 */
+.cw-toolbar-pill { display: inline-flex; align-items: center; gap: var(--gap-1); height: 32px; padding: 0 var(--gap-2); border: 1px solid var(--border); border-radius: var(--r-pill); background: color-mix(in srgb, var(--surface-2) 86%, transparent); backdrop-filter: blur(12px); box-shadow: var(--sh-1); }
+.cw-toolbar-trigger { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 var(--gap-2) 0 var(--gap-1); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-2); }
+.cw-toolbar-trigger:hover { color: var(--text); }
+.cw-toolbar-arrow { color: var(--muted); transition: transform 150ms var(--ease, ease); }
+.cw-toolbar:not(.is-folded) .cw-toolbar-arrow { transform: rotate(90deg); }
+.cw-pill-sep { width: 1px; height: 16px; flex: none; background: var(--border); margin: 0 2px; }
+.cw-toolbar .mini { min-width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; gap: var(--gap-1); padding: 0 var(--gap-1); white-space: nowrap; }
 .cw-toolbar .mini svg { display: block; }
-.cw-fold-btn { display: inline-flex !important; align-items: center; gap: var(--gap-1); white-space: nowrap; }
-.cw-toolbar.is-folded { padding-bottom: var(--gap-2); }
+.cw-zoom { min-width: 38px; text-align: center; font: 11.5px var(--font-mono); color: var(--text-2); }
+.cw-dot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--faint); }
+.cw-dot.is-on { background: var(--accent); box-shadow: 0 0 0 2px var(--accent-softer); }
+/* 抽屉默认收拢为 0 宽；展开用 max-width 过渡，整条保持单行不换行。 */
+.cw-toolbar-drawer { display: flex; align-items: center; gap: var(--gap-1); max-width: 0; opacity: 0; overflow: hidden; white-space: nowrap; pointer-events: none; transition: max-width 200ms var(--ease, ease), opacity 150ms var(--ease, ease); }
+.cw-toolbar:not(.is-folded) .cw-toolbar-drawer { max-width: 520px; opacity: 1; pointer-events: auto; }
+.cw-toolbar-drawer > * { flex: none; }
+.cw-toolbar select { height: 24px; padding: 0 calc(var(--gap-5) + 4px) 0 var(--gap-2); border: 1px solid var(--border); border-radius: var(--r-sm); background-color: var(--surface); color: var(--text-2); font-size: 12px; }
+.cw-toolbar.is-folded { padding-bottom: var(--gap-3); }
 /* 外壳同理用 clip：hidden 也是可滚动容器，窗口里的 focus / scrollIntoView 会把整个壳滚歪。 */
 .cw-shell { position: relative; display: flex; flex: 1; min-height: 0; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); overflow: clip; }
 /* 外壳里的右侧抽拉面板（角色提示词抽屉）：贴内缘、铺满外壳高度，压住画布但不压工具条。 */
@@ -21,9 +32,14 @@
 .cw-dock-toggle { width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); }
 .cw-dock-toggle:hover { border-color: var(--border-strong); background: var(--surface); color: var(--text); }
 .cw-dock-head .cw-dock-toggle { position: absolute; top: -4px; right: -4px; }
-.cw-dock.is-folded { width: 30px; flex: 0 0 30px; padding: var(--gap-3) 0; overflow: visible; }
-.cw-dock.is-folded .cw-dock-toggle { width: 26px; height: auto; min-height: 88px; display: flex; flex-direction: column; gap: var(--gap-2); padding: var(--gap-2) 0; }
-.cw-dock.is-folded .cw-dock-toggle span { writing-mode: vertical-rl; letter-spacing: .12em; font-size: var(--fs-xs); }
+/* 收起态只留小图标：40 宽图标列 + 顶部展开钮；文字隐藏但 title 兜住名称。 */
+.cw-dock.is-folded { width: 40px; flex: 0 0 40px; padding: var(--gap-3) 0; overflow-y: auto; }
+.cw-dock.is-folded .cw-dock-head { display: flex; justify-content: center; }
+.cw-dock.is-folded .cw-dock-head .cw-dock-toggle { position: static; }
+.cw-dock.is-folded .cw-chip { width: 34px; flex: 0 0 34px; min-height: 34px; padding: var(--gap-1) 0; gap: 0; }
+.cw-dock.is-folded .cw-chip span { display: none; }
+.cw-dock.is-folded .cw-chip svg { width: 17px; height: 17px; }
+.cw-dock.is-folded .cw-chip.is-open::after { right: 3px; top: 3px; }
 .cw-dock-head strong { display: block; font: 600 12px/1.4 var(--font-serif); }
 .cw-dock-head span { display: block; color: var(--faint); font-size: var(--fs-xs); line-height: 1.35; }
 .cw-chip { position: relative; width: 66px; min-height: 54px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 5px 1px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--muted); font-size: var(--fs-xs); line-height: 1.15; text-align: center; overflow-wrap: anywhere; transition: transform 150ms var(--ease, ease), background 150ms, color 150ms; }
@@ -103,15 +119,16 @@
   .cw-dock-head { width: auto; flex: 0 0 auto; padding: 0 8px 0 0; border-bottom: 0; border-right: 1px solid var(--border); text-align: left; }
   .cw-dock-head .cw-dock-toggle { right: -6px; }
   .cw-dock.is-folded { width: 100%; flex: 0 0 auto; padding: var(--gap-2); }
-  .cw-dock.is-folded .cw-dock-toggle { min-height: 0; flex-direction: row; }
-  .cw-dock.is-folded .cw-dock-toggle span { writing-mode: horizontal-tb; }
+  .cw-dock.is-folded .cw-chip { width: 34px; flex: 0 0 34px; min-height: 34px; }
   .cw-chip { width: 58px; flex: 0 0 58px; min-height: 50px; }
   .cw-canvas { overflow: visible; min-height: 1200px; }
   .cw-world { transform: none !important; }
   .cw-world { position: static; display: flex; flex-direction: column; gap: 10px; padding: 10px; }
   .cw-window { position: relative !important; left: auto !important; top: auto !important; width: auto !important; height: auto !important; min-width: 0; min-height: 200px; }
   .cw-rs, .cw-reg { display: none; }
-  .cw-zoom, .cw-toolbar .cw-sep { display: none; }
+  .cw-zoom { display: none; }
+  /* 窄窗胶囊展开后可能超出视口：抽屉限宽并可横向滚动，整条不换行。 */
+  .cw-toolbar:not(.is-folded) .cw-toolbar-drawer { max-width: calc(100vw - 210px); overflow-x: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cw-chip, .cw-act { transition: none !important; transform: none !important; }

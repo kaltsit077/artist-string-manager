@@ -1721,7 +1721,6 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
             <span className="quota-main">
               <Zap size={13} aria-hidden="true" />
               <span className="quota-count">{quote.freeQuota.remainingCount != null ? `约 ${quote.freeQuota.remainingCount.toLocaleString('zh-CN')} 张` : 'V5 免费额度'}</span>
-              <span className="quota-pct">电量 {Math.round(quote.freeQuota.percent)}%</span>
             </span>
             <span className="quota-track" aria-hidden="true">
               <span className="quota-fill" style={{ width: `${Math.min(100, Math.max(0, quote.freeQuota.percent))}%` }} />

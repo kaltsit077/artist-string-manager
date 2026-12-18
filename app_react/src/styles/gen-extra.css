@@ -73,16 +73,15 @@
 .trash-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .trash-main small { color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gen-cost-indicator{flex:0 0 auto;padding:6px 9px;border:1px solid var(--border);border-radius:var(--r-sm);color:var(--text-2);font-size: var(--fs-sm);white-space:nowrap;font-variant-numeric:tabular-nums}@media(max-width:760px){.gen-cost-indicator{font-size: var(--fs-xs);padding:4px 6px}}
-/* V5 免费额度徽章：绿色胶囊 + 电量条，与品牌令牌一致（--ok / --ok-soft）。
-   主体张数、电量百分比、底部进度条；Anlas 余额放 title，不挤占工具条宽度。 */
+/* V5 免费额度徽章：绿色胶囊 + 底部进度条，与品牌令牌一致（--ok / --ok-soft）。
+   主体只留张数（电量百分比收敛进 title），Anlas 余额也放 title，不挤占工具条宽度。 */
 .gen-quota-badge{display:flex;flex-direction:column;gap:3px;padding:4px 8px 5px;border-color:var(--ok);background:var(--ok-soft);color:var(--ok)}
 .gen-quota-badge .quota-main{display:flex;align-items:center;gap:var(--gap-2)}
 .gen-quota-badge .quota-main svg{flex:none}
 .gen-quota-badge .quota-count{font-weight:600}
-.gen-quota-badge .quota-pct{padding:1px 5px;border-radius:var(--r-pill);background:var(--ok);color:var(--on-accent);font-size:var(--fs-xs)}
 .gen-quota-badge .quota-track{display:block;height:3px;border-radius:99px;background:var(--border);background:color-mix(in srgb,var(--ok) 22%,transparent);overflow:hidden}
 .gen-quota-badge .quota-fill{display:block;height:100%;border-radius:99px;background:var(--ok)}
-@media(max-width:760px){.gen-quota-badge{padding:3px 5px 4px}.gen-quota-badge .quota-pct{display:none}}
+@media(max-width:760px){.gen-quota-badge{padding:3px 5px 4px}}
 /* 逐张进度：窄窗里让位给生成按钮，只保留最简短的计数 */
 .gen-progress{flex:0 0 auto;padding:5px 9px;border:1px solid var(--accent-line);border-radius:var(--r-sm);background:var(--accent-soft);color:var(--accent-down);font-size: var(--fs-sm);white-space:nowrap;font-variant-numeric:tabular-nums}@media(max-width:760px){.gen-progress{font-size: var(--fs-xs);padding:3px 5px}}
 @media(max-width:760px){.cost-remaining{display:none}}

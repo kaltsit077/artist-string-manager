@@ -4,7 +4,7 @@ import {
   clampWorldPos, clampWorldRect, fitViewToContent, getModuleMin, normalizeCanvas,
   removeWindow, type CanvasLayout, type CanvasModuleId, type CanvasPreset, type CanvasRect, type CanvasWindow
 } from '../../lib/canvas-layout';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Minus, Maximize2, Minimize2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, LayoutGrid, Minus, Maximize2, Minimize2, X, ZoomIn, ZoomOut } from 'lucide-react';
 
 const SNAP = 7, GRID = 8;
 
@@ -57,7 +57,8 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
   const [panning, setPanning] = useState(false);
   // 坞和工具条是看图辅助区，折起后把空间还给画布；状态只影响当前会话，不写进布局数据。
   const [dockFold, setDockFold] = useState(false);
-  const [toolbarFold, setToolbarFold] = useState(false);
+  // 工具条默认收起成居中胶囊（触发器 + 缩放常驻），点开才横向展开整条。
+  const [toolbarFold, setToolbarFold] = useState(true);
   const spaceDown = useRef(false);
 
   const bounds = useCallback((): Bounds => {
@@ -332,62 +333,64 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
 
   return (
     <div className="cw">
+      {/* 居中胶囊：触发器 + 缩放常驻，点触发器横向展开其余工具（同一份逻辑，不另建组件）。 */}
       <div className={`cw-toolbar${toolbarFold ? ' is-folded' : ''}`}>
-        <button type="button" className="mini cw-fold-btn" aria-label={toolbarFold ? '展开画布工具条' : '折叠画布工具条'}
-          title={toolbarFold ? '展开工具条' : '折叠工具条'}
-          onClick={() => setToolbarFold(value => !value)}>
-          {toolbarFold ? <ChevronDown size={14} /> : <ChevronUp size={14} />}<span>工具条</span>
-        </button>
-        {!toolbarFold && <>
-          <button type="button" className="mini" aria-pressed={layout.snap}
-            onClick={() => onLayoutChange({ ...layout, snap: !layout.snap })}>
-            对齐 {layout.snap ? '开' : '关'}
+        <div className="cw-toolbar-pill">
+          <button type="button" className="cw-toolbar-trigger" aria-expanded={!toolbarFold}
+            aria-label={toolbarFold ? '展开画布工具条' : '折叠画布工具条'}
+            title={toolbarFold ? '展开画布工具' : '折叠画布工具'}
+            onClick={() => setToolbarFold(value => !value)}>
+            <LayoutGrid size={14} />
+            <ChevronRight size={12} className="cw-toolbar-arrow" />
           </button>
-          <button type="button" className="mini" aria-pressed={layout.grid}
-            onClick={() => onLayoutChange({ ...layout, grid: !layout.grid })}>
-            网格 {layout.grid ? '开' : '关'}
-          </button>
-          <span className="cw-sep" />
-          <span className="muted small-text">画布</span>
+          <span className="cw-pill-sep" />
           <button type="button" className="mini" onClick={() => setZoom(layout.zoom / 1.15)} aria-label="缩小画布"><ZoomOut size={14} /></button>
           <span className="cw-zoom">{zoomLabel}</span>
           <button type="button" className="mini" onClick={() => setZoom(layout.zoom * 1.15)} aria-label="放大画布"><ZoomIn size={14} /></button>
-          <button type="button" className="mini" onClick={fitToContent} title="缩放到全部窗口">适应</button>
-          <span className="cw-sep" />
-          <select value={layout.preset} aria-label="布局预设" onChange={e => applyPreset(e.target.value as CanvasPreset)}>
-            {(Object.keys(PRESET_LABEL) as CanvasPreset[]).map(k => <option key={k} value={k}>{PRESET_LABEL[k]}</option>)}
-          </select>
-        </>}
+          <div className="cw-toolbar-drawer" aria-hidden={toolbarFold}>
+            <span className="cw-pill-sep" />
+            <button type="button" className="mini" onClick={fitToContent} title="缩放到全部窗口">适应</button>
+            <button type="button" className="mini" aria-pressed={layout.snap}
+              onClick={() => onLayoutChange({ ...layout, snap: !layout.snap })}>
+              <span className={`cw-dot${layout.snap ? ' is-on' : ''}`} />对齐
+            </button>
+            <button type="button" className="mini" aria-pressed={layout.grid}
+              onClick={() => onLayoutChange({ ...layout, grid: !layout.grid })}>
+              <span className={`cw-dot${layout.grid ? ' is-on' : ''}`} />网格
+            </button>
+            <span className="cw-pill-sep" />
+            <select value={layout.preset} aria-label="布局预设" onChange={e => applyPreset(e.target.value as CanvasPreset)}>
+              {(Object.keys(PRESET_LABEL) as CanvasPreset[]).map(k => <option key={k} value={k}>{PRESET_LABEL[k]}</option>)}
+            </select>
+          </div>
+        </div>
       </div>
 
       <div className="cw-shell">
+        {/* 坞收起只留小图标（title 兜住名称），展开才显示文字；同一组 chip，只切版式。 */}
         <aside className={`cw-dock${dockFold ? ' is-folded' : ''}`} aria-label="模块坞">
-          {dockFold ? (
-            <button type="button" className="cw-dock-toggle" aria-label="展开模块坞" title="展开模块坞"
-              onClick={() => setDockFold(false)}>
-              <ChevronRight size={15} /><span>模块坞</span>
+          <div className="cw-dock-head">
+            {!dockFold && <><strong>模块坞</strong><span>拖到画布<br />或点击添加</span></>}
+            <button type="button" className="cw-dock-toggle" aria-label={dockFold ? '展开模块坞' : '折叠模块坞'}
+              title={dockFold ? '展开模块坞' : '折叠模块坞'}
+              onClick={() => setDockFold(value => !value)}>
+              {dockFold ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
             </button>
-          ) : <>
-            <div className="cw-dock-head">
-              <strong>模块坞</strong><span>拖到画布<br />或点击添加</span>
-              <button type="button" className="cw-dock-toggle" aria-label="折叠模块坞" title="折叠模块坞"
-                onClick={() => setDockFold(true)}><ChevronLeft size={14} /></button>
-            </div>
-            {CANVAS_MODULES.map(meta => (
-              <button type="button" key={meta.id} className={`cw-chip${layout.windows.some(w => w.module === meta.id && !w.min) ? ' is-open' : ''}`}
-                draggable aria-pressed={layout.windows.some(w => w.module === meta.id && !w.min)}
-                title={meta.hint}
-                onClick={() => openModule(meta.id)}
-                onDragStart={e => { e.dataTransfer.setData('text/plain', meta.id); e.dataTransfer.effectAllowed = 'copy'; }}>
-                {icon(meta.id)}<span>{meta.title}</span>
-              </button>
-            ))}
-            {/* 词库不是画布窗口：它是置顶的词库小窗（与主窗同一份 LibraryModule）。 */}
-            <button type="button" className="cw-chip" title="词库小窗 · 置顶浮窗（词条检索 · 导入 · 词典）"
-              onClick={onOpenQuickLibrary}>
-              {icon('library')}<span>词库</span>
+          </div>
+          {CANVAS_MODULES.map(meta => (
+            <button type="button" key={meta.id} className={`cw-chip${layout.windows.some(w => w.module === meta.id && !w.min) ? ' is-open' : ''}`}
+              draggable aria-pressed={layout.windows.some(w => w.module === meta.id && !w.min)}
+              title={dockFold ? meta.title : meta.hint}
+              onClick={() => openModule(meta.id)}
+              onDragStart={e => { e.dataTransfer.setData('text/plain', meta.id); e.dataTransfer.effectAllowed = 'copy'; }}>
+              {icon(meta.id)}<span>{meta.title}</span>
             </button>
-          </>}
+          ))}
+          {/* 词库不是画布窗口：它是置顶的词库小窗（与主窗同一份 LibraryModule）。 */}
+          <button type="button" className="cw-chip" title={dockFold ? '词库' : '词库小窗 · 置顶浮窗（词条检索 · 导入 · 词典）'}
+            onClick={onOpenQuickLibrary}>
+            {icon('library')}<span>词库</span>
+          </button>
         </aside>
 
         <div className="cw-main">
