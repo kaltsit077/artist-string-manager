@@ -131,6 +131,14 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
     onLayoutChange({ ...next, windows: next.windows.map(w => w.id === added.id ? { ...w, x: pos.x, y: pos.y, min: false } : w) });
   };
 
+  /** 坞图标是切换键：已打开就关掉（复用标题栏 × 的 removeWindow），没开才用 openModule。
+      只作用于坞点击；拖放与模块内部互相调起仍走 openModule，不被误伤成关闭。 */
+  const toggleDockModule = (module: CanvasModuleId) => {
+    const opened = layout.windows.find(w => w.module === module && !w.min);
+    if (opened) onLayoutChange(removeWindow(layout, opened.id));
+    else openModule(module);
+  };
+
   const nearest = (value: number, list: number[]) => {
     let best: number | null = null, distance = SNAP;
     for (const target of list) {
@@ -381,7 +389,7 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
             <button type="button" key={meta.id} className={`cw-chip${layout.windows.some(w => w.module === meta.id && !w.min) ? ' is-open' : ''}`}
               draggable aria-pressed={layout.windows.some(w => w.module === meta.id && !w.min)}
               title={dockFold ? meta.title : meta.hint}
-              onClick={() => openModule(meta.id)}
+              onClick={() => toggleDockModule(meta.id)}
               onDragStart={e => { e.dataTransfer.setData('text/plain', meta.id); e.dataTransfer.effectAllowed = 'copy'; }}>
               {icon(meta.id)}<span>{meta.title}</span>
             </button>
@@ -425,7 +433,6 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
                       onKeyDown={e => onWindowKey(e, win)}>
                       <span className="cw-grip" aria-hidden="true" />
                       <span className="cw-win-title">{meta.title}</span>
-                      <span className="cw-win-badge" title={meta.hint}>{meta.hint}</span>
                       <span className="grow" />
                       {titleActions?.(win.module)}
                       <button type="button" className="cw-act" title="折叠内容" aria-label={`折叠${meta.title}`} onClick={() => act(win, 'fold')}>

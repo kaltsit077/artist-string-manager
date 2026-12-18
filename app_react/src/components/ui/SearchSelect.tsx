@@ -20,10 +20,15 @@ export function SearchSelect(props: {
   id?: string;
   ariaLabel?: string;
   disabled?: boolean;
+  /** 选项很少时关掉搜索框，只留列表；仍走同一套浮层与定位逻辑。 */
+  searchable?: boolean;
+  /** 套在触发器外层，供调用方给紧凑场景（筛选行 / 卡片脚）定尺寸。 */
+  className?: string;
 }) {
   const {
     value, onChange, options, placeholder = '待选择…',
-    searchPlaceholder = '输入关键词过滤…', emptyText = '没有匹配项', id, ariaLabel, disabled
+    searchPlaceholder = '输入关键词过滤…', emptyText = '没有匹配项', id, ariaLabel, disabled,
+    searchable = true, className = ''
   } = props;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -59,7 +64,7 @@ export function SearchSelect(props: {
       const height = Math.min(pop.current?.offsetHeight || 264, 300);
       const below = window.innerHeight - rect.bottom - 12;
       const up = below < height && rect.top > below;
-      const width = Math.max(rect.width, 200);
+      const width = Math.max(rect.width, searchable ? 200 : 120);
       const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
       setAnchor({ left, top: up ? rect.top - 4 : rect.bottom + 4, width, up });
     };
@@ -70,7 +75,7 @@ export function SearchSelect(props: {
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', measure, true);
     };
-  }, [open]);
+  }, [open, searchable]);
 
   useEffect(() => { if (!open) setQuery(''); }, [open]);
 
@@ -84,7 +89,7 @@ export function SearchSelect(props: {
   const pick = (key: string) => { onChange(key); setOpen(false); };
 
   return (
-    <div className="search-select" ref={box}>
+    <div className={`search-select${className ? ` ${className}` : ''}`} ref={box}>
       <button
         type="button"
         id={id}
@@ -107,7 +112,7 @@ export function SearchSelect(props: {
             transform: anchor.up ? 'translateY(-100%)' : undefined
           } : { left: 0, top: 0, width: 0, visibility: 'hidden' }}
         >
-          <input
+          {searchable && <input
             className="ss-search"
             type="search"
             value={query}
@@ -118,7 +123,7 @@ export function SearchSelect(props: {
             onKeyDown={event => {
               if (event.key === 'Enter' && shown.length) { event.preventDefault(); pick(shown[0].key); }
             }}
-          />
+          />}
           <div className="ss-list" role="listbox">
             {shown.map(option => (
               <button

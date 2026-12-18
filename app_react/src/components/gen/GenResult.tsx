@@ -4,6 +4,7 @@ import { useIncremental } from '../../lib/incremental';
 import { ContextMenu, Modal, type MenuItem } from '../ui/Modal';
 import { confirmAction } from '../ui/Confirm';
 import { GenThumb } from '../ui/GenThumb';
+import { SearchSelect } from '../ui/SearchSelect';
 import { VersionLine } from './VersionLine';
 import { BranchMap } from './BranchMap';
 import { VersionCompare } from './VersionCompare';
@@ -229,19 +230,16 @@ export function GenResult(props: {
       )}
 
       <div className="history-filter-row">
-        <select className="group-filter" value={dateFilter} onChange={e => setDateFilter(e.target.value)} aria-label="按日期筛选">
-          <option value="">全部日期</option>
-          {dates.map(day => <option key={day} value={day}>{day}</option>)}
-        </select>
-        <select className="group-filter" value={filter} onChange={e => setFilter(e.target.value)} aria-label="按分组筛选">
-          <option value="">全部分组</option>
-          <option value={UNGROUPED}>{UNGROUPED}</option>
-          {genGroups.map(name => <option key={name} value={name}>{name}</option>)}
-        </select>
-        <select className="group-filter" value={modelFilter} onChange={e => setModelFilter(e.target.value)} aria-label="按模型筛选">
-          <option value="">全部模型</option>
-          {models.map(model => <option key={model} value={model}>{model}</option>)}
-        </select>
+        {/* 原生 select 的弹层由系统绘制，既不认字体令牌也不随画布缩放；统一走 portal 到 body 的 SearchSelect。 */}
+        <SearchSelect className="group-filter" searchable={false} ariaLabel="按日期筛选"
+          value={dateFilter} onChange={setDateFilter} placeholder="全部日期"
+          options={[{ key: '', label: '全部日期' }, ...dates.map(day => ({ key: day, label: day }))]} />
+        <SearchSelect className="group-filter" searchable={false} ariaLabel="按分组筛选"
+          value={filter} onChange={setFilter} placeholder="全部分组"
+          options={[{ key: '', label: '全部分组' }, { key: UNGROUPED, label: UNGROUPED }, ...genGroups.map(name => ({ key: name, label: name }))]} />
+        <SearchSelect className="group-filter" searchable={false} ariaLabel="按模型筛选"
+          value={modelFilter} onChange={setModelFilter} placeholder="全部模型"
+          options={[{ key: '', label: '全部模型' }, ...models.map(model => ({ key: model, label: model }))]} />
         <button type="button" className={`mini${onlyFav ? ' is-active' : ''}`} onClick={() => setOnlyFav(prev => !prev)}>收藏</button>
       </div>
       <div className="history-group-create">
@@ -319,17 +317,12 @@ export function GenResult(props: {
                   <span className="history-card-model" title={rec.model || ''}>
                     {rec.number ? `第 ${rec.number} 版 · ` : ''}{rec.model || '—'}
                   </span>
-                  <select
-                    className="history-card-group"
-                    value={group === UNGROUPED ? '' : group}
-                    onClick={event => event.stopPropagation()}
-                    onChange={event => onMove(rec.id, event.target.value)}
-                    title="移动到分组"
-                    aria-label="移动到分组"
-                  >
-                    <option value="">{UNGROUPED}</option>
-                    {genGroups.map(name => <option key={name} value={name}>{name}</option>)}
-                  </select>
+                  <div className="history-card-group-wrap" onClick={event => event.stopPropagation()}>
+                    <SearchSelect className="history-card-group" searchable={false} ariaLabel="移动到分组"
+                      value={group === UNGROUPED ? '' : group} key={id}
+                      onChange={key => onMove(rec.id, key)} placeholder={UNGROUPED}
+                      options={[{ key: '', label: UNGROUPED }, ...genGroups.map(name => ({ key: name, label: name }))]} />
+                  </div>
                 </div>
               </article>
             );

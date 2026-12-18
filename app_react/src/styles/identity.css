@@ -412,12 +412,13 @@
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: var(--fs-xs); color: var(--muted); transition: opacity .12s ease;
 }
-.history-card-group {
-  position: absolute; inset: 3px 6px; max-width: none; font-size: var(--fs-xs); padding: 1px 4px;
+.history-card-group-wrap {
+  position: absolute; inset: 3px 6px; max-width: none;
   opacity: 0; pointer-events: none; transition: opacity .12s ease;
 }
-.history-card:hover .history-card-group,
-.history-card:focus-within .history-card-group { opacity: 1; pointer-events: auto; }
+.history-card-group-wrap .ss-trigger { height: 100%; padding: 0 4px; font-size: var(--fs-xs); }
+.history-card:hover .history-card-group-wrap,
+.history-card:focus-within .history-card-group-wrap { opacity: 1; pointer-events: auto; }
 .history-card:hover .history-card-model { opacity: 0; }
 
 /* 版本接续：操作条上的胶囊 + 历史卡片的接续点标记 */
@@ -457,7 +458,7 @@ button { flex-shrink: 0; }
 .history-group-create input { flex: 1 1 auto; min-width: 48px; max-width: none; }
 .history-group-create .mini { flex: 0 0 auto; }
 .history-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-3); }
-.history-card-group {
+.history-card-group-wrap {
   left: 6px; right: 6px; top: 3px; bottom: 3px;
   width: calc(100% - 12px); max-width: none; margin: 0; box-sizing: border-box;
 }

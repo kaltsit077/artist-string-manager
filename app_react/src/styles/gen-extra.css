@@ -1,5 +1,8 @@
 /* ===== 生图：历史分组 / 大图预览 / 种子操作 ===== */
 .group-filter, .new-group-input { max-width: 150px; }
+/* 筛选行的自定义下拉：触发器与原生控件同高，弹层走 body 不受画布缩放影响。 */
+.history-filter-row .group-filter.search-select { flex: 1; min-width: 0; }
+.history-filter-row .group-filter .ss-trigger { width: 100%; }
 
 .history-rename { display: flex; gap: var(--gap-2); margin: 2px 0 var(--gap-3); }
 .history-rename input { max-width: 200px; }
