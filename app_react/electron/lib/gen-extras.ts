@@ -16,7 +16,7 @@ const clampNum = (value: any, min: number, max: number, fallback: number): numbe
  * 官方响应没有顶层 anlas：余额在 trainingStepsLeft.fixedTrainingStepsLeft + purchasedTrainingSteps。
  * 中转站若直接给 anlas 则作为兜底；tier 是数字档位（3=Opus），也可能给字符串，两种情况都留得住。
  */
-export function parseSubscription(sub: any): { anlas: number | null; tier: string | number; expiresAt: string; active: boolean } {
+export function parseSubscription(sub: any): { anlas: number | null; tier: string | number; expiresAt: string; active: boolean; usage: { percent: number; isNegative: boolean; purchasedPercent: number; timeUntilNextPercent: number | null } | null } {
   const steps = sub?.trainingStepsLeft;
   const fixed = steps?.fixedTrainingStepsLeft;
   const purchased = steps?.purchasedTrainingSteps;
@@ -38,11 +38,49 @@ export function parseSubscription(sub: any): { anlas: number | null; tier: strin
       expiresAt = new Date(ms).toISOString().slice(0, 10);
     } else expiresAt = String(exp);
   }
-  return { anlas, tier, expiresAt, active: sub?.active != null ? Boolean(sub.active) : true };
+  // V5 免费额度电池：官方 /user/subscription 的 usage（Opus 专属，非 Opus 无此字段）。
+  // 官方只给百分比，不直接给「还能免费出几张」；张数由 estimateAnlas 按当前参数估算。
+  const usageRaw = sub?.usage;
+  const usage = usageRaw && typeof usageRaw === 'object' && Number.isFinite(Number(usageRaw.percent))
+    ? {
+      percent: Number(usageRaw.percent),
+      isNegative: Boolean(usageRaw.isNegative),
+      purchasedPercent: Number.isFinite(Number(usageRaw.purchasedPercent)) ? Number(usageRaw.purchasedPercent) : 0,
+      timeUntilNextPercent: Number.isFinite(Number(usageRaw.timeUntilNextPercent)) ? Number(usageRaw.timeUntilNextPercent) : null
+    }
+    : null;
+  return { anlas, tier, expiresAt, active: sub?.active != null ? Boolean(sub.active) : true, usage };
+}
+
+/**
+ * V5 免费额度（Opus 电量池）按当前参数换算还能免费出几张。
+ * 官方口径：≤1MP / 23 步时 1% ≈ 17 张；耗电量随像素面积与步数线性增长。
+ * 只做估算，不是官方精确值；非 Opus、无 usage 或电量透支时不给张数。
+ */
+export function estimateFreeQuota(subscription: any, options: any = {}): { percent: number; remainingCount: number | null; isNegative: boolean; purchasedPercent: number; timeUntilNextPercent: number | null } | null {
+  const usage = subscription?.usage;
+  if (!usage || !Number.isFinite(Number(usage.percent))) return null;
+  const tierText = String(subscription.tier ?? '');
+  const isOpus = /opus/i.test(tierText) || Number(subscription.tier) === 3;
+  if (!isOpus || subscription.active === false || usage.isNegative === true) return null;
+  const width = clampInt(options.width, 64, 2048, 1024);
+  const height = clampInt(options.height, 64, 2048, 1024);
+  const steps = clampInt(options.steps, 1, 50, 14);
+  // 官方口径 1% ≈ 17 张 @ 1MP·23 步 → 单张耗电 1/17 %；按当前面积/步数折算。
+  const perImagePercent = (1 / 17) * (steps / 23) * ((width * height) / 1048576);
+  const available = Math.max(0, Number(usage.percent) + (Number(usage.purchasedPercent) || 0));
+  const remainingCount = perImagePercent > 0 ? Math.floor(available / perImagePercent) : null;
+  return {
+    percent: Math.max(0, Number(usage.percent)),
+    remainingCount,
+    isNegative: Boolean(usage.isNegative),
+    purchasedPercent: Math.max(0, Number(usage.purchasedPercent) || 0),
+    timeUntilNextPercent: usage.timeUntilNextPercent
+  };
 }
 
 // 官方前端估算公式（与参考项目 anlas.ts 同系数），无订阅优惠与账号余额信息。
-export function estimateAnlas(options: any = {}): { amount: number; perImage: number; count: number; details: string[]; balance: number | null; remaining: number | null; remainingCount: number | null; free: boolean } {
+export function estimateAnlas(options: any = {}): { amount: number; perImage: number; count: number; details: string[]; balance: number | null; remaining: number | null; remainingCount: number | null; free: boolean; freeQuota: ReturnType<typeof estimateFreeQuota> } {
   const width = clampInt(options.width, 64, 2048, 1024);
   const height = clampInt(options.height, 64, 2048, 1024);
   const pixels = Math.max(width * height, 65536);
@@ -82,7 +120,7 @@ export function estimateAnlas(options: any = {}): { amount: number; perImage: nu
   // 免费条件成立且没有附加费时成本为 0，张数没有意义，交给界面显示「订阅条件内免费」。
   const avgPerImage = count > 0 ? Math.ceil(amount / count) : perImageCost;
   const remainingCount = balance == null || avgPerImage <= 0 ? null : Math.floor(balance / avgPerImage);
-  return { amount, perImage: perImageCost, count, details, balance, remaining, remainingCount, free: opusFree };
+  return { amount, perImage: perImageCost, count, details, balance, remaining, remainingCount, free: opusFree, freeQuota: estimateFreeQuota(subscription, options) };
 }
 
 // 批量种子：固定模式全部相同；随机模式每张给不同种子，避免只用同一个 seed。

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Plus, X } from 'lucide-react';
+import { ChevronDown, Plus, X, Zap } from 'lucide-react';
 import { getApi, type GenProgressEvent } from '../../lib/api';
 import {
   applyRunSummary, deleteHistoryRecord, deleteHistoryRecords, getHistoryRecords, loadGenRecord,
@@ -1716,12 +1716,23 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
           </span>
         )}
         <span className="muted small-text">{enabledSegCount === segments.length ? `${segments.length} 段` : `${enabledSegCount}/${segments.length} 段`} · {promptTags} 词条</span>
-        {quote && <span className="gen-cost-indicator" title="本次预估扣费与订阅余额；实际扣费以 NovelAI 为准">
-          约 {quote.amount} Anlas{quote.balance != null ? ` · 余额 ${Number(quote.balance).toLocaleString('zh-CN')}` : ''}
-          {quote.free
-            ? <span className="cost-remaining"> · 订阅条件内免费</span>
-            : quote.remainingCount != null && <span className="cost-remaining"> · 还够约 {quote.remainingCount} 张</span>}
-        </span>}
+        {quote && (quote.freeQuota
+          ? <span className="gen-cost-indicator gen-quota-badge" title={`V5 免费额度约 ${quote.freeQuota.remainingCount != null ? quote.freeQuota.remainingCount.toLocaleString('zh-CN') : '—'} 张（电量 ${Math.round(quote.freeQuota.percent)}%${quote.freeQuota.purchasedPercent > 0 ? ` + 附加 ${Math.round(quote.freeQuota.purchasedPercent)}%` : ''}，按当前分辨率与步数估算）\nAnlas 余额 ${quote.balance != null ? Number(quote.balance).toLocaleString('zh-CN') : '—'} · 本次预估 ${quote.amount} Anlas${quote.free ? '（订阅条件内免费）' : ''}；实际扣费以 NovelAI 为准`}>
+            <span className="quota-main">
+              <Zap size={13} aria-hidden="true" />
+              <span className="quota-count">{quote.freeQuota.remainingCount != null ? `约 ${quote.freeQuota.remainingCount.toLocaleString('zh-CN')} 张` : 'V5 免费额度'}</span>
+              <span className="quota-pct">电量 {Math.round(quote.freeQuota.percent)}%</span>
+            </span>
+            <span className="quota-track" aria-hidden="true">
+              <span className="quota-fill" style={{ width: `${Math.min(100, Math.max(0, quote.freeQuota.percent))}%` }} />
+            </span>
+          </span>
+          : <span className="gen-cost-indicator" title="本次预估扣费与订阅余额；实际扣费以 NovelAI 为准">
+            约 {quote.amount} Anlas{quote.balance != null ? ` · 余额 ${Number(quote.balance).toLocaleString('zh-CN')}` : ''}
+            {quote.free
+              ? <span className="cost-remaining"> · 订阅条件内免费</span>
+              : quote.remainingCount != null && <span className="cost-remaining"> · 还够约 {quote.remainingCount} 张</span>}
+          </span>)}
         {currentJob && (
           <span className="gen-progress" role="status" aria-live="polite">
             {queueCounts.total > 1 ? `队列 ${queueCounts.done + queueCounts.failed + 1}/${queueCounts.total} · ` : ''}

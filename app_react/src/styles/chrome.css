@@ -80,10 +80,14 @@ button.xs { height: var(--h-xs); padding: 0 9px; font-size: var(--fs-sm); border
 }
 .modal-foot button.small, .drawer-foot button.small { height: var(--h-md); font-size: 13px; padding: 0 16px; }
 .key-row button { height: var(--h-md); padding: 0 14px; }
-/* 生图页常驻操作条：模式切换 + 读图/复制 + 生成 */
+/* 生图页常驻操作条：模式切换 + 读图/复制 + 生成。
+   按工作台视觉稿放到画布下方成一条悬浮圆角条；只用 flex order 调位置，
+   DOM 与逻辑不动（下拉面板 portal 到 body，不受这里的 transform/overflow 影响）。 */
 .gen-bar {
   display: flex; align-items: center; gap: 8px; flex: none;
-  padding: 8px 12px 0;
+  order: 3; margin: 0 12px 10px; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: var(--r-lg);
+  background: var(--surface); box-shadow: var(--sh-1);
 }
 .gen-bar .gen-mode-tabs { flex: 0 0 auto; width: max-content; }
 .gen-bar .gen-mode-tabs button { flex: 0 0 auto; height: 24px; padding: 0 10px; white-space: nowrap; }
@@ -95,7 +99,7 @@ button.xs { height: var(--h-xs); padding: 0 9px; font-size: var(--fs-sm); border
 /* ===== 生图队列：操作条下方的可折叠面板（点击生成入队、串行执行） =====
    只在队列活跃（有当前任务或等待任务）时出现；列表最高 120px 内滚动，收起点进度条仍可见。 */
 .gen-queue-panel {
-  flex: none; margin: 8px 12px 0; padding: 6px 10px 8px;
+  flex: none; order: 2; margin: 8px 12px 0; padding: 6px 10px 8px;
   border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
   box-shadow: var(--sh-1); font-size: var(--fs-sm);
 }
