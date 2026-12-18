@@ -5,6 +5,7 @@
  * canvas，同一个场景因此长得一模一样。这里只做绘制，不认指针、不认 React 状态。
  */
 import { paintStrokes, paperMosaic } from './mosaic';
+import { ensureFontFamily, fontStack } from '../../lib/art-font-store';
 import {
   clampFontSize, imageHandles, liveLayout, pictureRects, textFrames, textHandles, textRotateGrip,
   LIVE_FONT_EMOJI, LIVE_FONT_MONO, LIVE_FONT_SANS,
@@ -48,6 +49,8 @@ export async function paintScene(
   options: PaintOptions = {}
 ): Promise<PaintResult> {
   const { width, height } = scene;
+  // 字测量与绘制都要用已注册的字体：await 后再算 textFrames，预览/导出才不会一个用一个系统字。
+  await Promise.all(Array.from(new Set(scene.texts.map(text => text.fontFamily))).map(family => ensureFontFamily(family)));
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, 0, width, height);
@@ -388,7 +391,7 @@ function drawText(ctx: CanvasRenderingContext2D, text: SceneText, canvasWidth: n
   const size = clampFontSize(text.fontSize, canvasWidth);
   const rows = String(text.text ?? '').split('\n');
   ctx.save();
-  ctx.font = `${text.bold ? '700' : '500'} ${size}px sans-serif`;
+  ctx.font = `${text.bold ? '700' : '500'} ${size}px ${fontStack(text.fontFamily)}`;
   ctx.textBaseline = 'top';
   ctx.lineJoin = 'round';
   ctx.lineWidth = text.outlineWidth * 2;

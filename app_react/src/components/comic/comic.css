@@ -462,6 +462,10 @@
 /* 气泡样式选择：与字号/颜色行同款，占满一行 */
 .comic-bubble-field { display: flex; align-items: center; gap: var(--gap-2); }
 .comic-bubble-field select { flex: 1 1 auto; min-width: 0; }
+/* 艺术字体行：字体下拉与未下载字体的下载按钮同一行，窄栏允许折行不溢出。 */
+.comic-art-font { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-1) var(--gap-2); margin: 8px 0; }
+.comic-art-font .comic-bubble-field { flex: 1 1 120px; min-width: 0; }
+.comic-art-font .ghost.small { flex: 0 0 auto; }
 .image-tool-page .comic-fields input[readonly] { background: var(--surface-2); color: var(--muted); }
 /* 裁好的图交给卡片：两个入口并排，窄栏时自动折行 */
 .image-send-row { display: flex; flex-wrap: wrap; gap: var(--gap-2); }

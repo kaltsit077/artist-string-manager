@@ -14,6 +14,7 @@ import * as pngMeta from './lib/png-metadata';
 import * as nai from './lib/nai-api';
 import * as naiStream from './lib/nai-stream';
 import * as genExtras from './lib/gen-extras';
+import { ART_FONTS, artFontOf, isArtFontId } from './lib/art-fonts';
 import * as zipWriter from './lib/zip-writer';
 import * as translationService from './lib/translation-service';
 import * as lineage from './lib/lineage';
@@ -1680,6 +1681,46 @@ ipcMain.handle('dict:download', async () => {
   return { ...dictMeta, filled, sourceUrl: url };
 });
 ipcMain.handle('dict:urls', () => DICT_DOWNLOAD_URLS.slice());
+
+// 内置艺术字体包：字体文件落在 data/fonts/，只由主进程下载与读取；渲染层拿字节注册 FontFace。
+// 与词典下载同一策略：CDN → 镜像 → raw 逐个回退，单地址只跑一轮（fetchOnce 内部已竞速两条网络栈）。
+const artFontDir = () => path.join(rootDir, 'fonts');
+const artFontPath = (id: string) => path.join(artFontDir(), artFontOf(id as any).file);
+const artFontList = () => ART_FONTS.map(font => ({
+  id: font.id, label: font.label, family: font.family,
+  downloaded: fs.existsSync(artFontPath(font.id))
+}));
+ipcMain.handle('font:list', () => artFontList());
+ipcMain.handle('font:buffer', (_e, id: string) => {
+  if (!isArtFontId(id)) return null;
+  const file = artFontPath(id);
+  return fs.existsSync(file) ? new Uint8Array(fs.readFileSync(file)) : null;
+});
+ipcMain.handle('font:download', async (_e, id: string) => {
+  if (!isArtFontId(id)) throw new Error('未知字体');
+  const font = artFontOf(id);
+  const failures: string[] = [];
+  let buffer: Buffer | null = null;
+  for (const url of font.urls) {
+    try {
+      const response = await fetchOnce(url, { 'User-Agent': 'artist-string-manager' }, 30000);
+      if (!response.ok) { failures.push(`HTTP ${response.status}`); continue; }
+      const data = Buffer.from(await response.arrayBuffer());
+      // TTF 头部必须是 00 01 00 00（或 OTTO）；下载到 HTML 错误页时就拒绝落盘。
+      if (data.length < 1024 || !(['\x00\x01\x00\x00', 'OTTO'].includes(data.subarray(0, 4).toString('latin1')))) {
+        failures.push(`内容不是字体文件（${data.length}B）`); continue;
+      }
+      buffer = data;
+      break;
+    } catch (error: any) {
+      failures.push(error?.message || '失败');
+    }
+  }
+  if (!buffer) throw new Error(`字体下载失败：${failures.slice(0, 3).join('；')}`);
+  fs.mkdirSync(artFontDir(), { recursive: true });
+  fs.writeFileSync(artFontPath(id), buffer);
+  return artFontList();
+});
 ipcMain.handle('dict:import', async (_e, chosenPath) => {
   let file = typeof chosenPath === 'string' ? chosenPath : '';
   if (!file) {

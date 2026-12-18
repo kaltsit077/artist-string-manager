@@ -39,6 +39,10 @@ contextBridge.exposeInMainWorld('artistApp', {
   dictImport: () => ipcRenderer.invoke('dict:import'),
   dictDownload: () => ipcRenderer.invoke('dict:download'),
   dictUrls: () => ipcRenderer.invoke('dict:urls'),
+  // 艺术字体包：下载与读取都在主进程，渲染层只拿字节注册 FontFace。
+  fontList: () => ipcRenderer.invoke('font:list'),
+  fontDownload: (id: any) => ipcRenderer.invoke('font:download', id),
+  fontBuffer: (id: any) => ipcRenderer.invoke('font:buffer', id),
   // 法典（nai4.top 三套）：首次进入无缓存时由主进程联网拉取，之后读写 data/.cache 快照。
   codexLoad: () => ipcRenderer.invoke('codex:load'),
   codexUpdate: () => ipcRenderer.invoke('codex:update'),

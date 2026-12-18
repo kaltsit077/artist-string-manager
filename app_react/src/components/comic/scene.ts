@@ -41,6 +41,8 @@ export type SceneText = {
   vertical: boolean;
   /** 气泡样式；缺省按 none 处理，兼容旧数据。 */
   bubble?: BubbleStyle;
+  /** 艺术字体的 FontFace 名；缺省走系统 sans-serif，兼容旧数据。 */
+  fontFamily?: string;
   /** 文字旋转（度，顺时针，绕左上角锚点）；缺省为 0。 */
   rotate?: number;
 };

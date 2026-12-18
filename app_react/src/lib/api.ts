@@ -14,6 +14,9 @@ import type { CodexResult } from '../../electron/lib/prompt-codex';
 
 type Unwrap<T> = T extends (...args: any[]) => Promise<infer R> ? R : never;
 
+/** 艺术字体状态：id 决定选字体写进图层的值，family 是 FontFace / ctx.font 用的名字。 */
+export type ArtFontStatus = { id: string; label: string; family: string; downloaded: boolean; };
+
 /** 主进程推送的生成进度：start=一轮开始，image=落盘一张（只走普通出图请求，没有逐帧预览）；runId 用来丢弃上一轮残留事件。 */
 export type GenProgressEvent = {
   runId: string;
@@ -176,6 +179,11 @@ export type ArtistApi = {
   dictImport: () => Promise<DictStatus & { filled?: number } | null>;
   dictDownload: () => Promise<DictStatus & { filled?: number; sourceUrl?: string }>;
   dictUrls: () => Promise<string[]>;
+
+  /** 内置艺术字体包：清单、下载、取字节（渲染层注册 FontFace 用）。 */
+  fontList: () => Promise<Array<ArtFontStatus>>;
+  fontDownload: (id: string) => Promise<Array<ArtFontStatus>>;
+  fontBuffer: (id: string) => Promise<Uint8Array | null>;
   /** 法典：有缓存直接回缓存（离线可用）；没有有效缓存时由主进程联网拉取三套页面并写 data/.cache。 */
   codexLoad: () => Promise<CodexResult>;
   /** 法典：强制从 nai4.top 重新拉取；失败返回 ok:false，旧缓存保留。 */

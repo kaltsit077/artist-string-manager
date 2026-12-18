@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { useArtFonts } from '../../lib/art-font-store';
 import { Copy, Plus, Trash2 } from 'lucide-react';
 import type { ComicTextLayer } from './render';
 import { BUBBLE_STYLES, duplicateTextLayer, newTextLayer } from './scene';
@@ -109,6 +110,7 @@ export function TextLayerPanel(props: {
         onChange={event => onPatch(layer.id, { bubble: event.target.value as ComicTextLayer['bubble'] })}>
         {BUBBLE_STYLES.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
       </select></label>
+      <ArtFontRow value={layer.fontFamily} onChange={family => onPatch(layer.id, { fontFamily: family })} />
       <div className="comic-text-options">
         <label><input type="checkbox" checked={layer.bold} onChange={event => onPatch(layer.id, { bold: event.target.checked })}/> 粗体</label>
         <label><input type="checkbox" checked={layer.vertical} onChange={event => onPatch(layer.id, { vertical: event.target.checked })}/> 竖排</label>
@@ -116,4 +118,21 @@ export function TextLayerPanel(props: {
       </div>
     </div>)}
   </section>;
+}
+
+/** 字体行：已下载的字体可选，未下载的就地拉取；三处图片工具共用这一个实现。 */
+function ArtFontRow(props: { value: string | undefined; onChange: (family: string | undefined) => void }) {
+  const { fonts, loading, error, download } = useArtFonts();
+  const downloaded = fonts.filter(font => font.downloaded);
+  return <div className="comic-art-font">
+    <label className="comic-bubble-field">字体<select value={props.value || ''}
+      onChange={event => props.onChange(event.target.value || undefined)}>
+      <option value="">系统默认</option>
+      {downloaded.map(font => <option key={font.id} value={font.family}>{font.label}</option>)}
+    </select></label>
+    {fonts.filter(font => !font.downloaded).map(font => <button type="button" key={font.id}
+      className="ghost small" disabled={loading} title={error || `下载 ${font.label}（约 14MB）`}
+      onClick={() => { void download(font.id); }}>↓ {font.label}</button>)}
+    {!fonts.length && <small className="comic-hint">字体清单加载失败：{error || '请稍后重试'}</small>}
+  </div>;
 }
