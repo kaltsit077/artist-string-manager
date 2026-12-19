@@ -723,3 +723,9 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 **导出文件名（`ImageWorkbench.tsx`）**：图片工具右栏底部导出区新增「文件名」行（`comic-export-name`）——可编辑名称 + 固定后缀 `-001.png`，完整展示导出名；名称与序号存本地 `localStorage['image-tool-export-naming']` 跨会话沿用，名称非法字符（`\ / : * ? " < > |`）在失焦与导出前清洗，空名回落默认「图片创作」。点击「导出 PNG」时用当前名称锁定 `preview.fileName`（导出预览副标题同步显示），**每次实际点击「下载 PNG」后序号加一**；取消预览不计数。文件名逻辑只服务图片工具，卡片导出仍沿用各自固定名。
 
 **打码方式（`MosaicBrush.tsx` + `scene.ts#SceneMark.kind` + `mosaic.ts#paintMarks`）**：`SceneMark` 增加可选 `kind: 'mosaic' | 'bar-white' | 'bar-black'`（缺省按 `mosaic`，兼容旧卡片数据与渲染克隆 `render.ts`）；打码面板新增「画笔 / 白横杠 / 黑横杠」三选一。画笔保持原马赛克涂抹；白/黑横杠在画布上按住左右拖动：落笔点固定 y，只跟手改终点 x，粗细沿用「笔刷粗细」滑杆（改显示为「横杠粗细」），预览与导出统一走 `mosaic.ts#paintMarks`（连续画笔合批调 `paintStrokes`，横杠 `paintBar` 直接盖 `#ffffff` / `#000000` 实心条，按笔迹先后叠放，`paint.ts` 是唯一调用方）。**右键退出**：`CanvasStage` 在 `painting` 状态忽略非左键落笔，`onContextMenu` 阻止菜单、丢弃当前草稿并调 `onEndPainting`（三处工具都传 `marksHook.end` 置回 `brushing=false`），已画笔迹保留。
+
+### 图片创作：生成历史点选切换 + 「添加」才入画（2026-12-19）
+
+**交互**：图片工具左栏「生成历史」的缩略图点击不再直接叠图/追加，而是切换点选态——点一次选中（按点选顺序在缩略图右上角标 `1/2/3…`），再点取消；点「添加」才把已选文件按顺序读成图片加入画面。空画布时第一张作底图、其余按当前 `compose` 叠成覆盖层或拼接；已有图片时按 `compose === 'overlay'` 作为覆盖层（居中阶梯偏移）追加，或 `stitch` 追加到拼接末尾，加入后清空点选并复位缩放位置。**只有按下「添加」才会进入多图 / 叠图模式**，单纯点缩略图不再改变画面。
+
+**复用**：`HistoryList` 新增可选 `picked?: string[]`（缺省时漫画卡 / 文字卡照旧直接 `onPick`）；只有图片创作传入，缩略图加 `.is-picked` 与序号徽标 `.comic-history-pick`。数据仍走原有 `historyImageDataUrl`，不改历史数据与导出链路。

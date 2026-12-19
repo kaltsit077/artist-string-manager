@@ -302,6 +302,7 @@
 }
 .comic-bench-assets .comic-history-list > .comic-hint { margin: 0; }
 .comic-bench-assets .comic-history-list .comic-history-tile {
+  position: relative;
   flex: 0 0 auto; display: grid; gap: 5px; width: 100%; min-width: 0; padding: 5px;
   border: 1px solid var(--line); border-radius: var(--r-sm);
   background: var(--surface-2); cursor: pointer; text-align: left;
@@ -311,7 +312,17 @@
 .comic-bench-assets .comic-history-list .comic-history-tile:focus-visible {
   border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-softer);
 }
+.comic-bench-assets .comic-history-list .comic-history-tile.is-picked {
+  border-color: var(--accent); background: var(--accent-softer); box-shadow: 0 0 0 2px var(--accent-soft);
+}
 .comic-bench-assets .comic-history-list .comic-history-tile:focus-visible { outline: none; }
+.comic-bench-assets .comic-history-list .comic-history-tile span.comic-history-pick {
+  position: absolute; top: 9px; right: 9px; width: 20px; height: 20px; padding: 0;
+  display: grid; place-items: center; overflow: visible;
+  border-radius: 999px; background: var(--accent); color: var(--on-accent);
+  font-size: var(--fs-xs); font-weight: 600; line-height: 1;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .25);
+}
 .comic-bench-assets .comic-history-list .comic-history-tile img {
   width: 100%; aspect-ratio: 4 / 3; height: auto; object-fit: cover; display: block; border-radius: 4px;
 }

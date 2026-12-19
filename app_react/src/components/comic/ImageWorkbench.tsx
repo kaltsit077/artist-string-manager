@@ -49,8 +49,8 @@ function loadExportNaming(): ExportNaming {
  * 图片工具：多张图可合成一张（覆盖叠加 / 并排拼接可切换），每张可先裁剪一部分再合成，三处工具共用同一套编辑能力。
  *
  * 文档 = 按顺序排列的图片（每张各自 src / 原图 / 裁剪矩形 / 覆盖层落点或拼接偏移）+ 缩放 / 位置 / 间距 + 文字图层 + 打码 + 直播外观；
- * 默认只有一张、不拼接：导入图片（按钮选文件 / 拖入画布）始终替换当前画面；点左栏「生成历史」里的其他图片才追加进来，
- * 追加后按「合成方式」处理——默认覆盖叠加（第 1 张铺底，新图截取一部分盖在底图上，可拖动位置、调大小），也可切换为并排拼接（竖排 / 横排）。
+ * 默认只有一张、不拼接：导入图片（按钮选文件 / 拖入画布）始终替换当前画面；左栏「生成历史」里的图片点击只切换点选、再点取消，
+ * 按「添加」后才进入画面（追加后按「合成方式」处理——默认覆盖叠加（第 1 张铺底，新图截取一部分盖在底图上，可拖动位置、调大小），也可切换为并排拼接（竖排 / 横排））。
  * 画布尺寸随合成结果自动算出（单张或覆盖叠加 = 底图像素，并排拼接 = 统一宽 / 高后累加），预览与导出都走同一个 paintScene。
  */
 export function ImageWorkbench({ active = true, onSend }: {
@@ -59,6 +59,8 @@ export function ImageWorkbench({ active = true, onSend }: {
   onSend?: (payload: { image: string; width: number; height: number }, target: 'comic' | 'textcard') => void;
 }) {
   const [pictures, setPictures] = useState<StitchedPicture[]>([]);
+  /** 生成历史里点选待添加的文件（按点选先后，再点一次取消）；只有按「添加」才进画面，点击本身不叠图。 */
+  const [pickedHistory, setPickedHistory] = useState<string[]>([]);
   /** 每张图当前的像素尺寸（按 srcKey 重量的），用来算拼好后的画布大小。 */
   const [sizes, setSizes] = useState<Array<{ w: number; h: number }>>([]);
   const [scale, setScaleState] = useState(SCALE_DEFAULT);
@@ -166,20 +168,39 @@ export function ImageWorkbench({ active = true, onSend }: {
   const importFiles = async (files: File[]) => {
     importImages([await readImage(files[0])]);
   };
-  /** 添加 = 追加到列表末尾（点生成历史里的其他图片）：覆盖叠加时作为覆盖层居中盖上去，并排拼接时接在末尾。 */
-  const addPicture = (data: string) => {
-    setPictures(prev => {
-      if (compose === 'stitch') return [...prev, newPicture(data)];
-      const step = Math.min(prev.length * 4, 24);
-      return [...prev, newPicture(data, { x: 50 + step, y: 50 + step, w: DEFAULT_OVERLAY.w })];
-    });
-    resetScalePosition();
+  /** 点生成历史里的图片只切换点选（不入画布）；再点一次取消。 */
+  const toggleHistoryPick = (file: string) => {
+    setPickedHistory(prev => (prev.includes(file) ? prev.filter(item => item !== file) : [...prev, file]));
   };
-  const chooseHistoryImage = async (file: string) => {
-    const data = await historyImageDataUrl(file);
-    if (!data) return;
-    if (pictures.length) addPicture(data);
-    else importImages([data]);
+  /** 按「添加」才把已选图片加入画面：空画布时第一张作底图，其余按合成方式成为覆盖层 / 拼接项；覆盖叠加时叠在底图上，并排拼接时接在末尾。 */
+  const addPickedHistory = async () => {
+    if (!pickedHistory.length) return;
+    const datas = (await Promise.all(pickedHistory.map(file => historyImageDataUrl(file))))
+      .filter((data): data is string => Boolean(data));
+    if (!datas.length) return;
+    setPictures(prev => {
+      const [first, ...rest] = datas;
+      if (!prev.length) {
+        if (compose === 'stitch') return [newPicture(first), ...rest.map(data => newPicture(data))];
+        return [
+          newPicture(first),
+          ...rest.map((data, i) => {
+            const step = Math.min((i + 1) * 4, 24);
+            return newPicture(data, { x: 50 + step, y: 50 + step, w: DEFAULT_OVERLAY.w });
+          })
+        ];
+      }
+      if (compose === 'stitch') return [...prev, ...datas.map(data => newPicture(data))];
+      return [
+        ...prev,
+        ...datas.map((data, i) => {
+          const step = Math.min((prev.length + i) * 4, 24);
+          return newPicture(data, { x: 50 + step, y: 50 + step, w: DEFAULT_OVERLAY.w });
+        })
+      ];
+    });
+    setPickedHistory([]);
+    resetScalePosition();
   };
   const moveImage = (index: number, delta: -1 | 1) => {
     setPictures(prev => {
@@ -266,7 +287,7 @@ export function ImageWorkbench({ active = true, onSend }: {
   return <div className="comic-page image-tool-page" style={active ? undefined : { display: 'none' }}>
     <ComicWorkbench
       assets={<>
-        {/* 导入只换当前这一张（选文件 / 拖入画布）；要多图合成，点左栏「生成历史」里的其他图片加进来（默认覆盖叠加）。 */}
+        {/* 导入只换当前这一张（选文件 / 拖入画布）；要多图合成，点左栏「生成历史」里的图片切换点选，按「添加」才加入（默认覆盖叠加）。 */}
         <label className="comic-upload" title="导入一张图片，替换当前画面（不拼接）">
           <input ref={uploadRef} type="file" accept="image/*" onChange={e => { void importFiles(Array.from(e.target.files || [])); e.target.value = ''; }}/>
           <ImagePlus size={20}/>
@@ -316,11 +337,15 @@ export function ImageWorkbench({ active = true, onSend }: {
           <div className="comic-assets-head">
             <span>生成历史</span><small>{historyImages.length ? `${historyImages.length} 张` : ''}</small>
           </div>
-          <p className="comic-assets-note">{pictures.length
-            ? (compose === 'overlay' ? '点击图片添加到画布：截取一部分覆盖在当前画面上' : '点击图片追加到拼接列表末尾')
-            : '点击图片导入，作为当前画面'}</p>
-          <HistoryList items={historyImages} active={active}
-            onPick={file => void chooseHistoryImage(file)}
+          <p className="comic-assets-note">{pickedHistory.length
+            ? `已选 ${pickedHistory.length} 张（按点选顺序编号）`
+            : (pictures.length
+                ? (compose === 'overlay' ? '点击图片切换选择，按「添加」后作为覆盖层叠加上来' : '点击图片切换选择，按「添加」后追加到拼接列表末尾')
+                : '点击图片切换选择，按「添加」后导入画面')}
+            <button type="button" className="primary xs" disabled={!pickedHistory.length} onClick={() => void addPickedHistory()}>添加{pickedHistory.length ? ` ${pickedHistory.length}` : ''}</button>
+          </p>
+          <HistoryList items={historyImages} active={active} picked={pickedHistory}
+            onPick={file => toggleHistoryPick(file)}
             onMenu={(event, file) => thumbMenu.open(event, file)}/>
         </div>
       </>}
@@ -386,7 +411,7 @@ export function ImageWorkbench({ active = true, onSend }: {
                 ? (compose === 'overlay'
                     ? `第 1 张是底图铺满画布，其余 ${pictures.length - 1} 张作为「覆盖层」叠在上面：每张可在左栏单独裁剪（只截取框内部分覆盖上来）、调「大小」滑杆，在画布上直接拖覆盖层改位置；缩放与位置滑杆作用于底图；导出与预览同一份。「导入图片」会替换全部已选，只留一张。`
                     : `第 1 → 第 ${pictures.length} 张按顺序${direction === 'horizontal' ? '自左向右' : '自上而下'}拼接：画布随拼接结果自动变大；每张可在左栏单独裁剪、排序、删除与调${axisLabel}位置（也可直接在画布上拖那一张）；缩放与${direction === 'horizontal' ? '水平' : '垂直'}位置作用于整张拼接结果，导出与预览用同一份。「导入图片」会替换全部已选，只留一张。`)
-                : '缩放不锁档位（0.2×–8×）：滑杆、滚轮或拖画面四角连续缩放；拖动图片调整位置；导出与预览用同一份缩放和位置。默认只编辑这一张、不拼接；点左栏「生成历史」里的其他图片，会叠加到这张上成为覆盖层（可截取一部分盖上来）。'}</p>
+                : '缩放不锁档位（0.2×–8×）：滑杆、滚轮或拖画面四角连续缩放；拖动图片调整位置；导出与预览用同一份缩放和位置。默认只编辑这一张、不拼接；点左栏「生成历史」里的图片切换点选、按「添加」后才加入画面（默认叠成覆盖层，可截取一部分盖上来，也可在「合成方式」切成并排拼接）。'}</p>
             </section>
           </>
         },
