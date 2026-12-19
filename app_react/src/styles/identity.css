@@ -407,6 +407,18 @@
   position: absolute; bottom: 5px; left: 6px; z-index: 2; padding: 1px 5px; border-radius: 8px;
   background: rgba(0,0,0,.55); color: #fff; font-size: var(--fs-xs); font-variant-numeric: tabular-nums;
 }
+/* 备份多选：勾选态描边 + 左上角序号（序号即导出文件名顺序），悬浮收藏/分组在勾选时隐藏。 */
+.history-card.is-picking .history-card-img { cursor: pointer; }
+.history-card.is-picking:hover { border-color: var(--accent); }
+.history-card.is-picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.history-card-pick {
+  position: absolute; top: 5px; left: 6px; z-index: 3;
+  display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 5px;
+  border: 1px solid rgba(255,255,255,.8); border-radius: 11px;
+  background: rgba(0,0,0,.45); color: transparent;
+  font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.history-card.is-picked .history-card-pick { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .history-card-foot { position: relative; height: 26px; display: flex; align-items: center; padding: 0 8px; }
 .history-card-model {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

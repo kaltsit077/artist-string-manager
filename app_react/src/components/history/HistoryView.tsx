@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Check, CheckSquare, CornerUpRight, FolderOpen, ImageOff, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Check, CheckSquare, CornerUpRight, Download, FolderOpen, ImageOff, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { getApi } from '../../lib/api';
 import { deleteHistoryImage, deleteHistoryImages, imageCountOf } from '../../lib/gen-history';
 import { loadGenRecord, refreshHistory, refreshHistoryIfStale, useGenHistory } from '../../lib/gen-history-store';
@@ -51,6 +51,7 @@ export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string;
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const [removing, setRemoving] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const load = () => refreshHistory(true);
 
@@ -203,6 +204,26 @@ export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string;
     }
   };
 
+  // 备份导出：按勾选先后顺序编号 001.png…；只读原图，副本去元数据（主进程处理）。
+  const exportPicked = async (mode: 'zip' | 'folder') => {
+    if (!api || !picked.size || exporting) return;
+    const byKey = new Map(items.map(item => [keyOf(item), item]));
+    const picks = [...picked]
+      .map(key => byKey.get(key))
+      .filter((item): item is Item => Boolean(item?.img?.file))
+      .map(item => ({ id: String(item.rec.id), file: String(item.img.file) }));
+    if (!picks.length) return;
+    setExporting(true);
+    try {
+      const done = await api.genBackupExport(picks, mode);
+      if (done) toast(mode === 'zip' ? `已导出备份 ZIP（${picks.length} 张）` : `已导出 ${picks.length} 张到文件夹`);
+    } catch (err: any) {
+      toast(`导出失败：${String(err?.message || err)}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const parsed = meta?.status === 'done' ? meta.data : null;
   const prompt = String(parsed?.prompt || detail?.prompt || open?.rec?.prompt || '');
   const negative = String(parsed?.negative || detail?.negative || '');
@@ -253,6 +274,12 @@ export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string;
           <div className="hv-batch-actions">
             <button type="button" className="ghost small" onClick={selectPage} disabled={!paged.length}>全选本页</button>
             <button type="button" className="ghost small" onClick={() => setPicked(new Set())} disabled={!picked.size}>清空</button>
+            <button type="button" className="ghost small" onClick={() => { void exportPicked('zip'); }} disabled={!picked.size || exporting}>
+              {exporting ? <Loader2 size={13} className="hv-spin" /> : <Download size={13} />} 导出备份 ZIP
+            </button>
+            <button type="button" className="ghost small" onClick={() => { void exportPicked('folder'); }} disabled={!picked.size || exporting}>
+              <Download size={13} /> 导出到文件夹
+            </button>
             <button type="button" className="danger small" onClick={() => { void removePicked(); }} disabled={!picked.size || removing}>
               {removing ? <Loader2 size={13} className="hv-spin" /> : <Trash2 size={13} />} 删除选中
             </button>

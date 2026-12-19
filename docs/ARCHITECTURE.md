@@ -707,3 +707,13 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 - 调度在 `components/gen/GenView.tsx`（队列 ref 是调度真源，React state 只负责绘制）：`pumpQueue` 串行出队；暂停只停在任务之间（当前任务照常完成）；`callGenRun` 复用现有 `gen:run`，遇「上一张还在生成」（AI 授权生图 / 抽卡占用主进程锁）每 500ms 重试最多 60 秒、不计失败；失败非致命继续下一个，401/403/未配 Key/空提示词等确定性错误清空剩余排队并提示；成功沿用原单次生成全套收尾（种子、接续点、历史摘要、看图窗 focus、报价、偏好落盘）；`inheritLineage` 把后续排队任务的 `parentId` 接到刚生成的记录（排队 = 连点生成，作品线不岔开）。队列只在内存，关闭窗口即清空，不写 `settings.json` / `data/`。
 - 主进程新增 `gen:cancel` / `gen:pause`（通道 102 → 104，复用 `gen:run`）：`genControl` 记录当前运行；`gen:pause` 只改 `paused`（在 `waitGenTurn` 的 250ms 分片等待与张间间隔里生效，暂停不计入间隔）；`gen:cancel` 置 `cancelled` 并 abort 在飞请求，`electron/lib/nai-api.ts` 的 `callApi`（`generateBuilt` 经它发请求）兼容外部 `signal`（与既有超时信号合并）；取消时已落盘的张仍按原逻辑写成一条记录并在返回值带 `cancelled:true`、跳过余额刷新；一张都没有则抛「已停止生成」。非流式请求若底层网络栈不响应中止信号，主进程会在响应返回后丢弃、不落盘（该次扣费可能已发生）。
 - 界面：`GenView` 工具条进度徽标显示「队列 x/y · 已暂停 · 进度」，`src/styles/chrome.css` 的 `.gen-queue-*` 样式沿用既有令牌；面板只在队列活跃时出现，结束/失败/停止后消失并清零统计。
+
+### 历史图片备份导出：按勾选序号、去元数据、原图不动（2026-12-19）
+
+**目标与形态**：历史页（顶部「历史」与画布模块「历史与素材」）多选图片后提供两个出口：「导出备份 ZIP」与「导出到文件夹」。导出副本统一命名为 `001.png`、`002.png`…，编号顺序 = 勾选先后顺序（取消再勾选会排到末尾）；只读原图字节，原始 `data/` 图片与 `generate/history.json` 不做任何修改。
+
+**去元数据（唯一实现 `electron/lib/image-sanitize.ts`，纯字节模块）**：PNG 只保留 `IHDR/PLTE/IDAT/IEND/tRNS`，其余辅助块（`tEXt/zTXt/iTXt/eXIf/tIME/iCCP` 等，含 NovelAI 提示词/参数与软件名）全部剔除，块字节原样拷贝（CRC 无需重算、像素无损）；JPEG 去掉 `APP1..APP15` 与 `COM` 段、保留 `APP0` 与熵编码数据；WebP 去掉 `EXIF` / `XMP ` 块并重写 RIFF 长度。**为什么不复用 `png-metadata.ts`**：它只读取文本块用于解析提示词，不做通用块过滤、不处理 JPEG/WebP，也没有「输出无损副本」职责；新模块不改读取逻辑。**为什么不做 canvas 重编码**：重编码会改变体积/损失像素，无法保证「备份 = 原图像素」。
+
+**IPC 与写盘（主进程 `gen:backup-export`）**：渲染层只传 `{ id, file }[]`（按勾选顺序）与 `mode: 'zip' | 'folder'`；主进程按 `history.json#files` 校验归属并限定在 `generate/` 根下，去重后读取原图 → 去元数据 → `zipWriter.makeZip`（复用既有 ZIP 写入器）或逐个写入所选目录。文件夹已有同名序号文件时先弹确认覆盖（默认取消），提示原图不受影响。渲染层不出网、不碰 fs；原有 `gen:export-zip` 保留（整批按分组导出，不去元数据）。
+
+**界面复用**：顶部「历史」沿用既有 `picking/picked` 多选（Set 插入序即编号序）；「历史与素材」新增同形态勾选模式（取消再勾选重排到末尾，换筛选自动退出多选，卡片左上角显示序号），两处共用同一个 IPC 与主进程实现，不为两个出口各写一套导出。

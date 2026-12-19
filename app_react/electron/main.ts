@@ -16,6 +16,7 @@ import * as naiStream from './lib/nai-stream';
 import * as genExtras from './lib/gen-extras';
 import { ART_FONTS, artFontOf, isArtFontId } from './lib/art-fonts';
 import * as zipWriter from './lib/zip-writer';
+import * as imageSanitize from './lib/image-sanitize';
 import * as translationService from './lib/translation-service';
 import * as lineage from './lib/lineage';
 import { registerAiIpc } from './ipc/ai';
@@ -1304,6 +1305,52 @@ ipcMain.handle('gen:export-zip', async (_e, ids: string[]) => {
   if (!entries.length) throw new Error('历史图片文件都已不存在');
   const result = await dialog.showSaveDialog(win!, {
     defaultPath: `novelai-history-${new Date().toISOString().slice(0, 10)}.zip`,
+    filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }]
+  });
+  if (result.canceled || !result.filePath) return false;
+  fs.writeFileSync(result.filePath, zipWriter.makeZip(entries));
+  return true;
+});
+// 备份导出：按勾选顺序把选中的历史图片导出为 001.png / 002.png…；只读原图，导出副本去掉内嵌元数据（PNG 文本/EXIF 等）。
+// zip = 保存为一个压缩包；folder = 选择目录后逐个写出（同名序号文件已存在时先确认覆盖）。
+ipcMain.handle('gen:backup-export', async (_e, items = [], mode = 'zip') => {
+  const list = Array.isArray(items) ? items : [];
+  if (!list.length) throw new Error('没有选中的图片');
+  const byId = new Map(readGenHistory().map((rec: any) => [String(rec.id), rec]));
+  const entries: Array<{ name: string; data: Buffer }> = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    const rec: any = byId.get(String(item?.id ?? ''));
+    const file = String(item?.file ?? '');
+    const files = Array.isArray(rec?.files) ? rec.files.map(String) : [];
+    if (!rec || !file || !files.includes(file)) continue;
+    const abs = path.resolve(rootDir, file);
+    if (!abs.startsWith(`${genRoot()}${path.sep}`) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
+    if (seen.has(abs)) continue;
+    seen.add(abs);
+    const name = `${String(entries.length + 1).padStart(3, '0')}${path.extname(abs).toLowerCase() || '.png'}`;
+    entries.push({ name, data: imageSanitize.stripImageMetadata(fs.readFileSync(abs)) });
+  }
+  if (!entries.length) throw new Error('选中的图片文件都已不存在');
+  if (mode === 'folder') {
+    const picked = await dialog.showOpenDialog(win!, { title: '选择备份导出文件夹', properties: ['openDirectory', 'createDirectory'] });
+    const dir = picked.filePaths?.[0];
+    if (picked.canceled || !dir) return false;
+    const clashes = entries.filter(entry => fs.existsSync(path.join(dir, entry.name)));
+    if (clashes.length) {
+      const confirm = await dialog.showMessageBox(win!, {
+        type: 'warning', buttons: ['取消', '覆盖'], defaultId: 0, cancelId: 0,
+        title: '目标文件夹已有同名文件',
+        message: `目标文件夹已有 ${clashes.length} 个同名序号文件（如 ${clashes[0].name}）`,
+        detail: '继续会覆盖这些旧文件；原始历史图片不会被改动。'
+      });
+      if (confirm.response !== 1) return false;
+    }
+    for (const entry of entries) fs.writeFileSync(path.join(dir, entry.name), entry.data);
+    return true;
+  }
+  const result = await dialog.showSaveDialog(win!, {
+    defaultPath: `novelai-backup-${new Date().toISOString().slice(0, 10)}.zip`,
     filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }]
   });
   if (result.canceled || !result.filePath) return false;

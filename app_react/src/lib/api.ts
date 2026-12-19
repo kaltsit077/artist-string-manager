@@ -228,6 +228,8 @@ export type ArtistApi = {
   genShowInFolder: (rel: string) => Promise<boolean>;
   genQuote: (payload: any) => Promise<{ amount: number; perImage: number; count: number; details: string[]; balance: number | null; remaining: number | null; remainingCount: number | null; free: boolean }>;
   genExportZip: (ids?: string[]) => Promise<boolean>;
+  /** 备份导出：按选中顺序编号 001.png…，导出副本去内嵌元数据，原图不动。 */
+  genBackupExport: (items: Array<{ id: string; file: string }>, mode: 'zip' | 'folder') => Promise<boolean>;
   genConvertIndex: () => Promise<string[]>;
   genCopyImage: (file: string) => Promise<boolean>;
 

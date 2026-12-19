@@ -1374,6 +1374,14 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     try { toast(await api.genExportZip(ids) ? '已导出 ZIP' : '已取消'); }
     catch (e: any) { toast(`导出失败：${e?.message || e}`); }
   };
+  // 备份导出：按勾选顺序逐个编号，只读原图；副本由主进程去掉内嵌元数据。
+  const exportBackup = async (items: Array<{ id: string; file: string }>, mode: 'zip' | 'folder') => {
+    if (!api) return;
+    try {
+      const done = await api.genBackupExport(items, mode);
+      if (done) toast(mode === 'zip' ? `已导出备份 ZIP（${items.length} 张）` : `已导出 ${items.length} 张到文件夹`);
+    } catch (e: any) { toast(`导出失败：${e?.message || e}`); }
+  };
   const copyImage = async (file: string) => {
     if (!api) return;
     try { toast(await api.genCopyImage(file) ? '图片已复制到剪贴板' : '复制失败：图片不存在'); }
@@ -1461,7 +1469,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
         onArchive={(rec, image) => setArchiveTarget({ record: rec, image })}
         onMove={moveRecord} onCreateGroup={createGroup} onRenameGroup={renameGroup} onDeleteGroup={deleteGroup}
         onUseAsReference={file => { void useRefImage(file); }} onToggleFavorite={toggleFavorite}
-        onExportZip={ids => { void exportZip(ids); }} onConvertIndex={() => { void convertIndex(); }}
+        onExportZip={ids => { void exportZip(ids); }} onExportBackup={(items, mode) => { void exportBackup(items, mode); }} onConvertIndex={() => { void convertIndex(); }}
         onShowRecord={showRecord} onCopyImage={file => { void copyImage(file); }}
         onDeleteImage={(rec, index) => { void deleteImage(rec, index); }} />;
     }

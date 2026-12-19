@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Check, Star } from 'lucide-react';
 import { useIncremental } from '../../lib/incremental';
 import { ContextMenu, Modal, type MenuItem } from '../ui/Modal';
@@ -41,6 +41,8 @@ export function GenResult(props: {
   onUseAsReference: (file: string) => void;
   onToggleFavorite: (id: string) => void;
   onExportZip: (ids: string[]) => void;
+  /** 备份导出：items 按勾选先后顺序，主进程编号 001.png… 并去掉导出副本的元数据。 */
+  onExportBackup: (items: Array<{ id: string; file: string }>, mode: 'zip' | 'folder') => void;
   onConvertIndex: () => void;
   onShowRecord: (record: any, index: number) => void;
   onCopyImage: (file: string) => void;
@@ -57,7 +59,7 @@ export function GenResult(props: {
   lineageParentId?: string;
 }) {
   const { result, history, loading, genGroups, favorites, onDelete, onTrash, trash, onRestore, onRestoreMany, onDeleteMany, onOpenFolder, onShowInFolder, onMove,
-    onCreateGroup, onRenameGroup, onDeleteGroup, onUseAsReference, onToggleFavorite, onExportZip,
+    onCreateGroup, onRenameGroup, onDeleteGroup, onUseAsReference, onToggleFavorite, onExportZip, onExportBackup,
     onConvertIndex, onShowRecord, onCopyImage, onDeleteImage, onLoadParams, onLoadSeed, onLoadPrompt, onArchive, lineageParentId } = props;
   const images = Array.isArray(result?.images) ? result.images : [];
 
@@ -77,6 +79,17 @@ export function GenResult(props: {
   const [trashBusy, setTrashBusy] = useState(false);
   const [query, setQuery] = useState('');
   const [modelFilter, setModelFilter] = useState('');
+  // 备份多选：picked 是卡片键的数组，数组顺序即导出编号顺序（勾选先后）。
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const cardKey = (rec: any, index: number) => `${String(rec.id)}::${index}`;
+  const togglePick = (key: string, file?: string) => {
+    if (!file) return;
+    setPicked(old => old.includes(key) ? old.filter(item => item !== key) : [...old, key]);
+  };
+  const exitPicking = () => { setPicking(false); setPicked([]); };
+  // 换筛选条件就退出多选：卡片换成另一批，留着上一批勾选再导出会张冠李戴。
+  useEffect(() => { setPicking(false); setPicked([]); }, [dateFilter, filter, modelFilter, query, onlyFav]);
 
   const dates = useMemo(
     () => [...new Set(history.map(dayOf))].sort().reverse(),
@@ -102,6 +115,14 @@ export function GenResult(props: {
       : [{ rec, img: null, index: 0 }])),
     [filtered]
   );
+  const pickedCards = useMemo(() => {
+    const map = new Map(cards.map(card => [cardKey(card.rec, card.index), card]));
+    return picked.map(key => map.get(key)).filter((card): card is CardItem => Boolean(card?.img?.file));
+  }, [picked, cards]);
+  const exportBackupPicked = (mode: 'zip' | 'folder') => {
+    if (!pickedCards.length) return;
+    onExportBackup(pickedCards.map(card => ({ id: String(card.rec.id), file: String(card.img.file) })), mode);
+  };
   // 网格与回收站列表都按需增量渲染：历史 1300+ 条时 DOM 与缩略图请求只覆盖当前滚动到的部分。
   const cardsPaged = useIncremental(cards.length, {
     step: 60,
@@ -257,11 +278,32 @@ export function GenResult(props: {
 
       <div className="history-toolbar">
         <button type="button" className="mini" disabled={!filteredIds.length} onClick={() => onExportZip(filteredIds)}>导出 ZIP</button>
+        <button type="button" className={`mini${picking ? ' is-active' : ''}`} onClick={picking ? exitPicking : () => { setPicking(true); setPicked([]); }}>
+          {picking ? '退出多选' : '选择'}
+        </button>
         <button type="button" className="mini" disabled={!groupIsReal} onClick={() => setRenaming({ from: filter, value: filter })}>重命名</button>
         <button type="button" className="mini danger" disabled={!groupIsReal} onClick={() => onDeleteGroup(filter)}>删除</button>
         <span className="grow" />
         <span className="muted small-text">{dateFilter || '全部日期'} · {filter || '全部分组'} · {cards.length} 张</span>
       </div>
+
+      {picking && view === 'cards' && (
+        <div className="trash-batch">
+          <span className="trash-batch-count">已选 <b>{picked.length}</b> 张</span>
+          <div className="trash-batch-actions">
+            <button type="button" className="mini" disabled={!cards.some(card => card.img?.file)}
+              onClick={() => setPicked(old => {
+                const exists = new Set(old);
+                const rest = cards.filter(card => card.img?.file).map(card => cardKey(card.rec, card.index)).filter(key => !exists.has(key));
+                return [...old, ...rest];
+              })}>全选</button>
+            <button type="button" className="mini" disabled={!picked.length} onClick={() => setPicked([])}>清空</button>
+            <button type="button" className="mini" disabled={!pickedCards.length} onClick={() => exportBackupPicked('zip')}>导出备份 ZIP</button>
+            <button type="button" className="mini" disabled={!pickedCards.length} onClick={() => exportBackupPicked('folder')}>导出到文件夹</button>
+            <button type="button" className="mini" onClick={exitPicking}>退出多选</button>
+          </div>
+        </div>
+      )}
 
       {renaming && (
         <div className="history-rename">
@@ -285,44 +327,49 @@ export function GenResult(props: {
             const fav = favorites.includes(id);
             const group = groupOf(rec);
             const multi = (rec.images?.length || 0) > 1;
+            const key = cardKey(rec, index);
+            const pickOrder = picked.indexOf(key);
             return (
               <article
                 key={`${id}-${index}`}
-                className={`history-card${lineageParentId === id ? ' is-parent' : ''}`}
+                className={`history-card${lineageParentId === id ? ' is-parent' : ''}${picking ? ' is-picking' : ''}${pickOrder >= 0 ? ' is-picked' : ''}`}
                 title={rec.prompt || ''}
                 onContextMenu={event => {
                   event.preventDefault();
                   setMenu({ x: event.clientX, y: event.clientY, rec, index });
                 }}
               >
-                <button type="button" className="history-card-img" onClick={() => onShowRecord(rec, index)} title="放大预览">
+                <button type="button" className="history-card-img"
+                  onClick={() => { if (picking) togglePick(key, img?.file); else onShowRecord(rec, index); }}
+                  title={picking ? (pickOrder >= 0 ? '取消选择' : '选择这张图') : '放大预览'}>
                   {img?.file
                     ? <GenThumb rel={img.file} alt={id} waitClassName="no-thumb" />
                     : <span className="no-thumb">无图</span>}
-                  {multi && <span className="history-card-multi">{index + 1}/{(rec.images?.length || 0)}</span>}
-                  {rec.archive && <span className="history-card-archived" title="已归档到词库">已归档</span>}
-                  {rec.cost?.anlas != null && <span className="history-card-cost"
+                  {multi && !picking && <span className="history-card-multi">{index + 1}/{(rec.images?.length || 0)}</span>}
+                  {rec.archive && !picking && <span className="history-card-archived" title="已归档到词库">已归档</span>}
+                  {rec.cost?.anlas != null && !picking && <span className="history-card-cost"
                     title={`本次实测扣费 ${rec.cost.anlas} Anlas（余额前后差）${rec.cost.before != null && rec.cost.after != null ? `：${rec.cost.before} → ${rec.cost.after}` : ''}`}
                   >−{rec.cost.anlas}</span>}
+                  {picking && <span className="history-card-pick" aria-hidden="true">{pickOrder >= 0 ? pickOrder + 1 : ''}</span>}
                 </button>
-                {/* 星标直接收藏：点图进预览、点星收藏，两件事都在卡片上完成。 */}
-                <button type="button" className={`history-card-fav${fav ? ' is-on' : ''}`}
+                {/* 星标直接收藏：点图进预览、点星收藏，两件事都在卡片上完成；多选时只做勾选。 */}
+                {!picking && <button type="button" className={`history-card-fav${fav ? ' is-on' : ''}`}
                   aria-label={fav ? '取消收藏' : '收藏图片'}
                   aria-pressed={fav}
                   title={fav ? '取消收藏' : '收藏图片'}
                   onClick={event => { event.stopPropagation(); onToggleFavorite(id); }}>
                   <Star size={13} fill={fav ? 'currentColor' : 'none'} strokeWidth={1.9}/>
-                </button>
+                </button>}
                 <div className="history-card-foot">
                   <span className="history-card-model" title={rec.model || ''}>
                     {rec.number ? `第 ${rec.number} 版 · ` : ''}{rec.model || '—'}
                   </span>
-                  <div className="history-card-group-wrap" onClick={event => event.stopPropagation()}>
+                  {!picking && <div className="history-card-group-wrap" onClick={event => event.stopPropagation()}>
                     <SearchSelect className="history-card-group" searchable={false} ariaLabel="移动到分组"
                       value={group === UNGROUPED ? '' : group} key={id}
                       onChange={key => onMove(rec.id, key)} placeholder={UNGROUPED}
                       options={[{ key: '', label: UNGROUPED }, ...genGroups.map(name => ({ key: name, label: name }))]} />
-                  </div>
+                  </div>}
                 </div>
               </article>
             );

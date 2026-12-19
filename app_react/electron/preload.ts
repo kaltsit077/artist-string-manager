@@ -83,6 +83,7 @@ contextBridge.exposeInMainWorld('artistApp', {
   genShowInFolder: (rel: any) => ipcRenderer.invoke('gen:show-in-folder', rel),
   genQuote: (p: any) => ipcRenderer.invoke('gen:quote', p),
   genExportZip: (ids: any) => ipcRenderer.invoke('gen:export-zip', ids),
+  genBackupExport: (items: any, mode: any) => ipcRenderer.invoke('gen:backup-export', items, mode),
   genConvertIndex: () => ipcRenderer.invoke('gen:convert-index'),
   genCopyImage: (f: any) => ipcRenderer.invoke('gen:copy-image', f),
   // AI 创作（阶段 1）：服务商配置与真实连接测试。密钥只在主进程解密，渲染层只拿 hasKey / 尾号。
