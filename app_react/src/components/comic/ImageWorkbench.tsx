@@ -25,6 +25,26 @@ type StitchedPicture = ComicPicture & { uid: string };
 const newPicture = (src: string, overlay?: PictureOverlay): StitchedPicture =>
   ({ src, uid: crypto.randomUUID(), ...(overlay ? { overlay } : {}) });
 
+// 导出文件名：可编辑的名称 + 三位序号（每次实际下载后加一），存本机 localStorage 跨会话沿用。
+const EXPORT_NAME_KEY = 'image-tool-export-naming';
+const DEFAULT_EXPORT_BASE = '图片创作';
+type ExportNaming = { base: string; seq: number };
+const cleanExportBase = (value: string) => value.replace(/[\\/:*?"<>|]+/g, '').trim() || DEFAULT_EXPORT_BASE;
+const exportSeqText = (seq: number) => String(Math.max(1, Math.floor(seq))).padStart(3, '0');
+const exportFileNameOf = (naming: ExportNaming) => `${cleanExportBase(naming.base)}-${exportSeqText(naming.seq)}.png`;
+const saveExportNaming = (naming: ExportNaming) => {
+  try { localStorage.setItem(EXPORT_NAME_KEY, JSON.stringify(naming)); } catch { /* 存不下也不影响本次导出 */ }
+};
+function loadExportNaming(): ExportNaming {
+  try {
+    const raw = JSON.parse(localStorage.getItem(EXPORT_NAME_KEY) || 'null');
+    if (raw && typeof raw.base === 'string') {
+      return { base: raw.base, seq: Math.max(1, Math.floor(Number(raw.seq) || 1)) };
+    }
+  } catch { /* 损坏值按默认处理 */ }
+  return { base: DEFAULT_EXPORT_BASE, seq: 1 };
+}
+
 /**
  * 图片工具：多张图可合成一张（覆盖叠加 / 并排拼接可切换），每张可先裁剪一部分再合成，三处工具共用同一套编辑能力。
  *
@@ -55,6 +75,17 @@ export function ImageWorkbench({ active = true, onSend }: {
   const [cropTarget, setCropTarget] = useState<number | null>(null);
   const [multiplier, setMultiplier] = useState<1 | 2 | 4>(2);
   const [preview, setPreview] = useState<ComicPreview | null>(null);
+  const [exportNaming, setExportNaming] = useState<ExportNaming>(loadExportNaming);
+  const patchExportNaming = (patch: Partial<ExportNaming>) => setExportNaming(prev => {
+    const next = { ...prev, ...patch };
+    saveExportNaming(next);
+    return next;
+  });
+  const advanceExportSeq = () => setExportNaming(prev => {
+    const next = { ...prev, seq: Math.max(1, Math.floor(prev.seq)) + 1 };
+    saveExportNaming(next);
+    return next;
+  });
   /** 发送到卡片要现成成像，大图解码需要几百毫秒：按钮上给出进度，避免连点与「没反应」。 */
   const [sending, setSending] = useState<'comic' | 'textcard' | ''>('');
   const { images: historyImages } = useComicHistory(active);
@@ -212,7 +243,9 @@ export function ImageWorkbench({ active = true, onSend }: {
   const openPreview = async () => {
     if (!canvas || !pictures.length) return;
     const { blob, width, height } = await renderImageScene(sceneData(true), multiplier);
-    setPreview({ src: await blobToDataUrl(blob), blob, fileName: 'image-tool.png', width, height });
+    const base = cleanExportBase(exportNaming.base);
+    if (base !== exportNaming.base) patchExportNaming({ base });
+    setPreview({ src: await blobToDataUrl(blob), blob, fileName: exportFileNameOf({ base, seq: exportNaming.seq }), width, height });
   };
 
   const sendTo = async (target: 'comic' | 'textcard') => {
@@ -373,9 +406,9 @@ export function ImageWorkbench({ active = true, onSend }: {
         },
         {
           key: 'marks', label: '打码', content: <BrushMarksPanel
-            marks={marksHook.marks} brush={marksHook.brush} canvasWidth={canvas?.w ?? 0}
+            marks={marksHook.marks} brush={marksHook.brush} kind={marksHook.kind} canvasWidth={canvas?.w ?? 0}
             painting={marksHook.brushing} disabled={!ready}
-            onBrush={marksHook.setBrush}
+            onBrush={marksHook.setBrush} onKind={marksHook.setKind}
             onToggle={marksHook.toggle}
             onUndo={marksHook.undo}
             onClear={marksHook.clear}
@@ -389,6 +422,16 @@ export function ImageWorkbench({ active = true, onSend }: {
         }
       ]}
       footer={<>
+        {/* 导出前先看到完整文件名；名称可改，序号每次实际下载后加一。 */}
+        <div className="comic-export-name">
+          <span className="comic-export-name-label">文件名</span>
+          <span className="comic-export-name-field">
+            <input value={exportNaming.base} aria-label="导出文件名" placeholder={DEFAULT_EXPORT_BASE} spellCheck={false}
+              onChange={e => patchExportNaming({ base: e.target.value })}
+              onBlur={() => { const base = cleanExportBase(exportNaming.base); if (base !== exportNaming.base) patchExportNaming({ base }); }} />
+            <span className="comic-export-name-seq">-{exportSeqText(exportNaming.seq)}.png</span>
+          </span>
+        </div>
         <label className="comic-bench-export">导出尺寸
           <select value={multiplier} onChange={e => setMultiplier(Number(e.target.value) as 1 | 2 | 4)}>
             <option value={1}>1× 原尺寸</option><option value={2}>2×</option><option value={4}>4×</option>
@@ -425,6 +468,8 @@ export function ImageWorkbench({ active = true, onSend }: {
             selectedImage={selectedImage}
             painting={marksHook.brushing}
             brushWidth={brushWidthOf(scene.width, marksHook.brush)}
+            markKind={marksHook.kind}
+            onEndPainting={marksHook.end}
             onStroke={marksHook.add}
             onSelectText={selectText}
             onSelectImage={selectImage}
@@ -471,7 +516,7 @@ export function ImageWorkbench({ active = true, onSend }: {
       </div>
     </ComicWorkbench>
 
-    <Modal open={Boolean(preview)} title="导出预览" subtitle={`${croppedCount ? '裁剪后成像' : '完整画面'}${pictures.length > 1 ? (compose === 'overlay' ? ` · ${pictures.length - 1} 张覆盖叠加` : ` · ${pictures.length} 张${direction === 'horizontal' ? '横排' : '竖排'}拼接`) : ''} · ${preview?.width ?? 0} × ${preview?.height ?? 0} px`}
+    <Modal open={Boolean(preview)} title="导出预览" subtitle={`${croppedCount ? '裁剪后成像' : '完整画面'}${pictures.length > 1 ? (compose === 'overlay' ? ` · ${pictures.length - 1} 张覆盖叠加` : ` · ${pictures.length} 张${direction === 'horizontal' ? '横排' : '竖排'}拼接`) : ''} · ${preview?.width ?? 0} × ${preview?.height ?? 0} px${preview?.fileName ? ` · ${preview.fileName}` : ''}`}
       onClose={() => setPreview(null)} size="md"
       footer={<>
         <button type="button" className="ghost" onClick={() => setPreview(null)}>关闭</button>
@@ -480,6 +525,7 @@ export function ImageWorkbench({ active = true, onSend }: {
           const url = URL.createObjectURL(preview.blob);
           downloadUrl(url, preview.fileName);
           setTimeout(() => URL.revokeObjectURL(url), 1000);
+          advanceExportSeq();
         }}><Download size={15}/> 下载 PNG</button>
       </>}>
       {preview && <div className="comic-export-preview image-export"><img src={preview.src} alt="导出预览"/></div>}

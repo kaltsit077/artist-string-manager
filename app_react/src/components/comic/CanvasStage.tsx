@@ -4,7 +4,7 @@ import { paintScene } from './paint';
 import {
   clampFontSize, hitTest, imageHandles, measureTextRect, normalizeDegrees, panPicture, textHandles,
   textLocalToWorld, textRotateGrip, toTextLocal,
-  type Box, type ImagePanPatch, type Point, type Scene, type SceneMark, type SceneText, type TextFrame
+  type Box, type ImagePanPatch, type Point, type Scene, type SceneMark, type SceneMarkKind, type SceneText, type TextFrame
 } from './scene';
 
 /** 原位编辑框的量字上下文：与画布绘制同一套 measureTextRect，只用来给 textarea 定尺寸。 */
@@ -61,6 +61,10 @@ export function CanvasStage(props: {
   painting?: boolean;
   /** 笔刷直径（画布设计坐标），与已交回的笔迹同一单位。 */
   brushWidth?: number;
+  /** 当前打码方式：画笔（马赛克）/ 白横杠 / 黑横杠；横杠按起点固定 y 左右拖出来。 */
+  markKind?: SceneMarkKind;
+  /** 打码状态下右键画面：退出打码（由宿主把 painting 置回 false）。 */
+  onEndPainting?: () => void;
   onStroke?: (mark: SceneMark) => void;
   onSelectText?: (id: string | null) => void;
   onSelectImage?: (selected: boolean) => void;
@@ -88,7 +92,7 @@ export function CanvasStage(props: {
 }) {
   const {
     scene, view = DEFAULT_STAGE_VIEW, onViewChange, selectedId, selectedImage = false,
-    interactive = true, painting = false, brushWidth = 36, onStroke, onSelectText, onSelectImage,
+    interactive = true, painting = false, brushWidth = 36, markKind = 'mosaic', onEndPainting, onStroke, onSelectText, onSelectImage,
     onMoveText, onResizeText, onRotateText, onScaleImage, onMoveImage, fadeBottom, className,
     editingId, onEditText, onTextChange, onEndEdit
   } = props;
@@ -267,7 +271,14 @@ export function CanvasStage(props: {
     }
     // 涂抹优先：这一层此刻只用来画，不再选中或拖图。
     if (painting) {
-      const mark: SceneMark = { points: [toPercent(toCanvas(event))], width: Math.max(4, brushWidth) };
+      // 右键不落笔：交给 contextmenu 退出打码；只认左键（触摸 / 手写笔也是 0）。
+      if (event.button !== 0) return;
+      const point = toPercent(toCanvas(event));
+      const mark: SceneMark = {
+        kind: markKind,
+        points: markKind === 'mosaic' ? [point] : [point, point],
+        width: Math.max(4, brushWidth)
+      };
       draftRef.current = mark;
       setDraft(mark);
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -364,6 +375,17 @@ export function CanvasStage(props: {
       if (!stroke) return;
       const point = toCanvas(event);
       const next = toPercent(point);
+      // 横杠：只跟手左右延伸，y 固定在落笔处，始终是水平的。
+      if (stroke.kind && stroke.kind !== 'mosaic') {
+        const start = stroke.points[0];
+        const mark: SceneMark = {
+          ...stroke,
+          points: [start, { x: Math.max(0, Math.min(100, next.x)), y: start.y }]
+        };
+        draftRef.current = mark;
+        setDraft(mark);
+        return;
+      }
       const last = stroke.points[stroke.points.length - 1];
       // 按画布像素判距离：太密的点没有信息量，只会让重绘变慢。
       const dx = (next.x - last.x) / 100 * scene.width;
@@ -439,6 +461,13 @@ export function CanvasStage(props: {
     setDraft(null);
     drag.current = null;
   };
+  /** 打码状态下右键：丢掉正在画的那一笔并退出打码，不弹右键菜单。 */
+  const onContextMenu = (event: ReactMouseEvent<HTMLCanvasElement>) => {
+    if (!painting) return;
+    event.preventDefault();
+    cancel();
+    onEndPainting?.();
+  };
 
   // 原位编辑框：位置 / 字号 / 旋转与 canvas 同一套「画布坐标 → 视图变换」，字形样式跟随图层。
   // 它是覆盖在 canvas 上的临时 DOM，只存在于编辑期，不参与导出。
@@ -472,6 +501,7 @@ export function CanvasStage(props: {
       className="scene-canvas"
       style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none' }}
       onDoubleClick={onDoubleClick}
+      onContextMenu={onContextMenu}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={end}

@@ -147,6 +147,9 @@
   box-decoration-break: clone; -webkit-box-decoration-break: clone;
 }
 .comic-brush-count { margin-left: auto; color: var(--muted); font-size: var(--fs-xs); }
+/* 打码方式选择：画笔 / 白横杠 / 黑横杠，三个等宽按钮一行；窄栏自动折行不挤扁。 */
+.comic-mark-kinds { display: flex; flex-wrap: wrap; gap: var(--gap-2); }
+.comic-mark-kinds > button { flex: 1 1 64px; white-space: nowrap; }
 
 /* 预览里就地改标题 / 正文：字号行高与静态文字一致，位置不跳。 */
 .comic-caption strong, .comic-caption p, .text-card-body { cursor: text; }
@@ -385,6 +388,20 @@
   box-shadow: 0 -4px 12px color-mix(in srgb, var(--bg) 55%, transparent);
 }
 .comic-bench-export { display: grid; gap: 5px; font-size: var(--fs-sm); color: var(--text-2); }
+/* 导出文件名：名称可改 + 固定后缀显示完整导出名（序号随每次下载加一）。 */
+.comic-export-name { display: flex; align-items: center; gap: var(--gap-2); min-width: 0; font-size: var(--fs-sm); color: var(--text-2); }
+.comic-export-name-label { flex: none; }
+.comic-export-name-field {
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 1px;
+  height: var(--h-sm); padding: 0 8px;
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2);
+}
+.comic-export-name-field:focus-within { border-color: var(--accent); }
+.comic-export-name-field input {
+  flex: 1 1 auto; min-width: 0; height: 100%; padding: 0; border: 0; outline: none;
+  background: transparent; color: var(--text); font: inherit;
+}
+.comic-export-name-seq { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .comic-bench-export select { width: 100%; }
 .comic-bench-export-size { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
 .comic-bench-footer > .primary, .comic-bench-footer > .ghost { width: 100%; }

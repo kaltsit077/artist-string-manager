@@ -214,9 +214,9 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
         },
         {
           key: 'marks', label: '打码', content: <BrushMarksPanel
-            marks={marksHook.marks} brush={marksHook.brush} canvasWidth={TEXT_CARD_IMAGE.w}
+            marks={marksHook.marks} brush={marksHook.brush} kind={marksHook.kind} canvasWidth={TEXT_CARD_IMAGE.w}
             painting={marksHook.brushing} disabled={!image}
-            onBrush={marksHook.setBrush}
+            onBrush={marksHook.setBrush} onKind={marksHook.setKind}
             onToggle={marksHook.toggle}
             onUndo={marksHook.undo}
             onClear={marksHook.clear}
@@ -280,6 +280,8 @@ export function TextCardView({ active = true, handoff, onHandoffDone }: {
                   selectedImage={selectedImage}
                   painting={marksHook.brushing}
                   brushWidth={brushWidthOf(TEXT_CARD_IMAGE.w, marksHook.brush)}
+                  markKind={marksHook.kind}
+                  onEndPainting={marksHook.end}
                   onStroke={marksHook.add}
                   onSelectText={selectText}
                   onSelectImage={selectImage}

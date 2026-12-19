@@ -717,3 +717,9 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 **IPC 与写盘（主进程 `gen:backup-export`）**：渲染层只传 `{ id, file }[]`（按勾选顺序）与 `mode: 'zip' | 'folder'`；主进程按 `history.json#files` 校验归属并限定在 `generate/` 根下，去重后读取原图 → 去元数据 → `zipWriter.makeZip`（复用既有 ZIP 写入器）或逐个写入所选目录。文件夹已有同名序号文件时先弹确认覆盖（默认取消），提示原图不受影响。渲染层不出网、不碰 fs；原有 `gen:export-zip` 保留（整批按分组导出，不去元数据）。
 
 **界面复用**：顶部「历史」沿用既有 `picking/picked` 多选（Set 插入序即编号序）；「历史与素材」新增同形态勾选模式（取消再勾选重排到末尾，换筛选自动退出多选，卡片左上角显示序号），两处共用同一个 IPC 与主进程实现，不为两个出口各写一套导出。
+
+### 图片创作：导出前文件名 + 打码白/黑横杠与右键退出（2026-12-19）
+
+**导出文件名（`ImageWorkbench.tsx`）**：图片工具右栏底部导出区新增「文件名」行（`comic-export-name`）——可编辑名称 + 固定后缀 `-001.png`，完整展示导出名；名称与序号存本地 `localStorage['image-tool-export-naming']` 跨会话沿用，名称非法字符（`\ / : * ? " < > |`）在失焦与导出前清洗，空名回落默认「图片创作」。点击「导出 PNG」时用当前名称锁定 `preview.fileName`（导出预览副标题同步显示），**每次实际点击「下载 PNG」后序号加一**；取消预览不计数。文件名逻辑只服务图片工具，卡片导出仍沿用各自固定名。
+
+**打码方式（`MosaicBrush.tsx` + `scene.ts#SceneMark.kind` + `mosaic.ts#paintMarks`）**：`SceneMark` 增加可选 `kind: 'mosaic' | 'bar-white' | 'bar-black'`（缺省按 `mosaic`，兼容旧卡片数据与渲染克隆 `render.ts`）；打码面板新增「画笔 / 白横杠 / 黑横杠」三选一。画笔保持原马赛克涂抹；白/黑横杠在画布上按住左右拖动：落笔点固定 y，只跟手改终点 x，粗细沿用「笔刷粗细」滑杆（改显示为「横杠粗细」），预览与导出统一走 `mosaic.ts#paintMarks`（连续画笔合批调 `paintStrokes`，横杠 `paintBar` 直接盖 `#ffffff` / `#000000` 实心条，按笔迹先后叠放，`paint.ts` 是唯一调用方）。**右键退出**：`CanvasStage` 在 `painting` 状态忽略非左键落笔，`onContextMenu` 阻止菜单、丢弃当前草稿并调 `onEndPainting`（三处工具都传 `marksHook.end` 置回 `brushing=false`），已画笔迹保留。

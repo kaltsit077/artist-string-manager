@@ -116,7 +116,44 @@ export function pixelate(ctx: CanvasRenderingContext2D, rect: Rect, cell = MOSAI
 }
 
 /** 一笔涂抹：画布坐标下的笔迹点 + 笔刷直径（都是设计坐标，不是设备像素）。 */
-export type StrokePath = { points: Array<{ x: number; y: number }>; width: number };
+export type StrokePath = { points: Array<{ x: number; y: number }>; width: number; kind?: 'mosaic' | 'bar-white' | 'bar-black' };
+
+/** 实心横杠：以起止点的中点为中心、粗细 = width 的横条（白 / 黑），夹回画布范围。 */
+function paintBar(ctx: CanvasRenderingContext2D, stroke: StrokePath, area: Rect): void {
+  const first = stroke.points[0];
+  const last = stroke.points[stroke.points.length - 1] || first;
+  if (!first || !last) return;
+  const height = Math.max(1, Math.min(stroke.width, area.h));
+  const left = Math.min(first.x, last.x);
+  const right = Math.max(first.x, last.x);
+  const length = Math.max(1, Math.min(Math.max(right - left, height), area.w));
+  const x = Math.max(area.x, Math.min((left + right) / 2 - length / 2, area.x + area.w - length));
+  const centerY = (first.y + last.y) / 2;
+  const y = Math.max(area.y, Math.min(centerY - height / 2, area.y + area.h - height));
+  ctx.save();
+  ctx.fillStyle = stroke.kind === 'bar-white' ? '#ffffff' : '#000000';
+  ctx.fillRect(x, y, length, height);
+  ctx.restore();
+}
+
+/** 打码统一入口：按笔迹顺序画，画笔走马赛克（相邻多笔合批），白/黑横杠直接盖实心条；先后顺序 = 叠放顺序。 */
+export function paintMarks(ctx: CanvasRenderingContext2D, marks: StrokePath[], area: Rect, cell = MOSAIC_CELL): void {
+  let batch: StrokePath[] = [];
+  const flush = () => {
+    if (!batch.length) return;
+    paintStrokes(ctx, batch, area, cell);
+    batch = [];
+  };
+  for (const mark of marks) {
+    if (mark.kind === 'bar-white' || mark.kind === 'bar-black') {
+      flush();
+      paintBar(ctx, mark, area);
+    } else {
+      batch.push(mark);
+    }
+  }
+  flush();
+}
 
 /**
  * 画笔涂抹打码：只把**笔迹覆盖到**的像素就地打码，笔迹之外一个像素都不动。

@@ -4,7 +4,7 @@
  * 预览与导出**只走这一个函数**——预览给一个「显示尺寸」的 canvas，导出给「设计尺寸 × 倍率」的
  * canvas，同一个场景因此长得一模一样。这里只做绘制，不认指针、不认 React 状态。
  */
-import { paintStrokes, paperMosaic } from './mosaic';
+import { paintMarks, paperMosaic } from './mosaic';
 import { ensureFontFamily, fontStack } from '../../lib/art-font-store';
 import {
   clampFontSize, imageHandles, liveLayout, pictureRects, textFrames, textHandles, textRotateGrip,
@@ -93,7 +93,8 @@ export async function paintScene(
   }
 
   // 涂抹打码画在最后：笔迹要能盖住字，也能盖住图；取样的就是这一块已经画好的像素。
-  paintStrokes(ctx, scene.marks.map(mark => ({
+  paintMarks(ctx, scene.marks.map(mark => ({
+    kind: mark.kind ?? 'mosaic',
     width: mark.width,
     points: mark.points.map(point => ({ x: width * point.x / 100, y: height * point.y / 100 }))
   })), { x: 0, y: 0, w: width, h: height });

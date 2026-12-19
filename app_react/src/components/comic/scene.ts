@@ -72,8 +72,13 @@ export type PictureOverlay = { x: number; y: number; w: number };
 /** 画笔笔迹的一个点：画布百分比，与文字同一套语义（换画布尺寸 / 倍率都不漂）。 */
 export type SceneMarkPoint = { x: number; y: number };
 
-/** 一笔涂抹：一条笔迹 + 笔刷直径（画布设计坐标）。打码不再按文字块盖，改成在画面上画。 */
+/** 涂抹打码的笔迹类型：画笔 = 就地马赛克，白横杠 / 黑横杠 = 实心横条。 */
+export type SceneMarkKind = 'mosaic' | 'bar-white' | 'bar-black';
+
+/** 一笔涂抹：一条笔迹 + 笔刷直径（画布设计坐标）。打码不再按文字块盖，改成在画面上画。
+ *  横杠只存起止两点（同一 y，宽度取横杠粗细）；缺省 kind 按 mosaic 处理，兼容旧数据。 */
 export type SceneMark = {
+  kind?: SceneMarkKind;
   points: SceneMarkPoint[];
   width: number;
 };
