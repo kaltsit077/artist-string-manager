@@ -413,6 +413,15 @@
   background: transparent; color: var(--text); font: inherit;
 }
 .comic-export-name-seq { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* 序号可直接改：做成文件名里内嵌的小输入，宽度随位数由内联 ch 给出 */
+.comic-export-name-field input.comic-export-name-number {
+  flex: none; height: auto; padding: 1px 2px; margin: 0 1px;
+  border-radius: 3px; background: transparent; color: var(--text);
+  font-variant-numeric: tabular-nums; text-align: center;
+}
+.comic-export-name-field input.comic-export-name-number:focus {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
 .comic-bench-export select { width: 100%; }
 .comic-bench-export-size { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
 .comic-bench-footer > .primary, .comic-bench-footer > .ghost { width: 100%; }

@@ -248,7 +248,7 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 
 ## 图片创作三工具统一（同一套图片编辑 + 自由缩放）
 
-「图片创作」里的三个工具——漫画动态卡片（`ComicCardView.tsx`）、图片工具（`ImageWorkbench.tsx`）、文字卡片（`TextCardView.tsx`）——共用同一套图片编辑能力：**画面变换（适配 / 自由缩放 / 位置）、裁剪（弹窗烘焙成新画面 + 撤销）、文字图层（拖动 / 缩放 / 旋转 / 原位编辑 / 复制）、涂抹打码、画布视图缩放**。以前三处各写一套（卡片内联 1~2.5× 档位、图片工具只在「文字」页签可调、文字卡片没有缩放 / 文字层 / 打码，裁剪也有「内嵌窗口」与「弹窗烘焙」两种模型），现在收成一份：
+「图片创作」里的三个模板——漫画动态卡片、图片工具、文字卡片——已合并进同一个 `ComicCardView.tsx`（原来独立的 `ImageWorkbench.tsx` / `TextCardView.tsx` 已并入并删除；切换模板只换中栏画板与对应页签内容，其余状态全共用，见文末「图片创作合并为一个工作台」），并继续共用同一套图片编辑能力：**画面变换（适配 / 自由缩放 / 位置）、裁剪（弹窗烘焙成新画面 + 撤销）、文字图层（拖动 / 缩放 / 旋转 / 原位编辑 / 复制）、涂抹打码、画布视图缩放**。以前三处各写一套（卡片内联 1~2.5× 档位、图片工具只在「文字」页签可调、文字卡片没有缩放 / 文字层 / 打码，裁剪也有「内嵌窗口」与「弹窗烘焙」两种模型），现在收成一份：
 
 - **缩放分三件事、互不混用**：
   - `Scene.scale` = **画面缩放**（写进数据、进导出）。边界唯一在 `lib/image-edit.ts`（`SCALE_MIN 0.2` / `SCALE_MAX 8` / `SCALE_STEP 0.1` / `clampScale` / `nudgeScale` / `formatScale`；位置 `clampPosition` 0~100），`scene.ts#pictureRects` 不再把小于 1 的倍率钳回 1。入口：侧栏 `PictureControls.tsx#ScaleSlider`、工具条 `ScaleStepper`、画布滚轮、选中图片后拖画框四角把手（`CanvasStage` 的 `scale-image`）。
@@ -729,3 +729,13 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 **交互**：图片工具左栏「生成历史」的缩略图点击不再直接叠图/追加，而是切换点选态——点一次选中（按点选顺序在缩略图右上角标 `1/2/3…`），再点取消；点「添加」才把已选文件按顺序读成图片加入画面。空画布时第一张作底图、其余按当前 `compose` 叠成覆盖层或拼接；已有图片时按 `compose === 'overlay'` 作为覆盖层（居中阶梯偏移）追加，或 `stitch` 追加到拼接末尾，加入后清空点选并复位缩放位置。**只有按下「添加」才会进入多图 / 叠图模式**，单纯点缩略图不再改变画面。
 
 **复用**：`HistoryList` 新增可选 `picked?: string[]`（缺省时漫画卡 / 文字卡照旧直接 `onPick`）；只有图片创作传入，缩略图加 `.is-picked` 与序号徽标 `.comic-history-pick`。数据仍走原有 `historyImageDataUrl`，不改历史数据与导出链路。
+
+### 图片创作合并为一个工作台 + 导出序号可编辑（2026-12-19）
+
+**目标与形态**：用户要求「整个图片创作进行一次合并，切换页面只是切换中间模板，其他功能不变，免得每次改错」。三个模板（漫画动态卡片 / 图片工具 / 文字卡片）合并进单一 `ComicCardView.tsx`，原独立实现的 `ImageWorkbench.tsx`、`TextCardView.tsx` 已删除；顶部 `nav.comic-subnav` 只切 `tool`，下方同一个 `ComicWorkbench` 三栏外壳，左栏素材（上传、已选图片、生成历史）、右栏页签与固定导出区、文字图层 / 打码 / 直播 / 画布视图状态全部共用一份。
+
+**共用状态（唯一来源）**：`tool`、`pictures: StitchedPicture[]`、`textLayers`（`useTextLayers`）、`marksHook`（`useBrushMarks`）、`liveHook`（`useLiveOverlay`）、`stageView`（`useStageView`）、`selectedImage`、`cropTarget`、`multiplier`、`exportNaming`（`{ base, seq }`，`localStorage['image-tool-export-naming']`）。切换模板走 `switchTool(next)`：只改 `tool` 并清掉临时态（`cropTarget`、`selectedImage`、`textLayers.editingId(null)`），已上传图片 / 文字 / 打码 / 直播 / 导出名原样带入下一个模板。三个派生 Scene 仍在 `scene.ts` / `paintScene` 唯一链路里：`cardScene`（漫画卡）、`createScene`（图片工具）、`textCardScene`（文字卡），导出分别走 `renderComicCard` / `renderImageScene` / `renderTextCard`，不新增渲染入口。
+
+**导出文件名共用 + 序号可编辑**：右栏底部导出区对三个模板都显示「文件名」行（`.comic-export-name`）：名称输入 + 短横线 + **可编辑的序号输入**（`input.comic-export-name-number`，`inputMode="numeric"`，宽度按位数由内联 `ch` 给出，`comic.css` 里 `.comic-export-name-field input.comic-export-name-number` 去掉边框/背景使其内嵌在 `.png` 前）+ `.png`。`seqDraft` 是编辑中间态：聚焦填入当前数字、失焦或回车 `commitSeqDraft` 写回 `exportNaming.seq`（最小 1、最多 6 位）；`openPreview` 与 `exportBatch` 取 `seqDraft ?? exportNaming.seq`；实际点「下载 PNG」后 `advanceExportSeq()` 加一；批量导出每下载一张 `seq += 1`。系列漫画可保持同一名称、手动改序号到下一话或依赖自动递增。旧节里「文件名逻辑只服务图片工具」的描述已被本节取代。
+
+**图片工具生成历史：添加开关**（取代前节「只有按添加才入画」）：左栏生成历史区提供「添加」开关按钮（`addMode`，默认 `true`，开启时 `.is-on` 高亮）；开启状态下点击历史图直接 `addOrToggleHistoryImage`——未加入则按当前 `compose` 添加（空画布／`overlay` 作覆盖层、`stitch` 追加末尾、首张作底图；记录 `historyFile` 便于再点移出），已加入则移出；关闭「添加」后点击只 `switchBaseHistoryImage`（替换第一张／底图，其余叠加层保留），实现「关闭添加后只切换底图」。`HistoryList` 用 `picked={addedHistoryFiles}` 标出当前已入画的图（`.is-picked` + 序号徽标）。未新增 IPC、未改历史数据结构与导出链路。
