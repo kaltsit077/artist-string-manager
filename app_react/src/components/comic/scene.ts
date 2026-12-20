@@ -11,6 +11,7 @@
  * 于是同一份场景既能 1:1 画进预览 canvas，也能乘 2 / 4 画进导出 canvas，不需要第二套换算。
  */
 import type { CropRect } from '../../lib/image-edit';
+import type { PictureTransform } from './picture-transform';
 
 /** 漫画气泡样式。none = 纯文字，其余六种共用同一套 canvas 绘制（paint.ts#drawBubble）。 */
 export type BubbleStyle = 'none' | 'speech' | 'thought' | 'shout' | 'narration' | 'duo' | 'sms' | 'oval' | 'box' | 'whisper' | 'electric';
@@ -53,6 +54,7 @@ export type SceneText = {
 
 export type ScenePicture = {
   src: string;
+  transform?: PictureTransform;
   /**
    * 取景窗口（原图像素）。**只有「画布就是取景窗口」时才传**（图片工具）：
    * 此时 src 是原图，画布 1:1 映射后再平移 -crop.x / -crop.y。
@@ -104,6 +106,8 @@ export type LiveOverlay = {
 };
 
 export type Scene = {
+  /** 自由拼接使用每张图独立的变换。 */
+  freeLayout?: boolean;
   /** 画布尺寸（设计坐标）。绘制与导出都用它，预览只负责缩放显示。 */
   width: number;
   height: number;
@@ -201,6 +205,16 @@ export function pictureRects(scene: Scene, sizes: Size[]): Box[] {
   const { width, height } = scene;
   const pics = scene.pictures;
   if (!pics.length) return [];
+  if (scene.freeLayout) return pics.map((picture, index) => {
+    const size = sizes[index];
+    const ratio = size?.w && size.h ? size.w / size.h : 1;
+    const w = Math.min(width, height * ratio) * (index ? .65 : 1);
+    const h = w / ratio;
+    const t = picture.transform;
+    return t ? { x: width * (t.x - t.w / 2) / 100, y: height * (t.y - t.h / 2) / 100,
+      w: width * t.w / 100, h: height * t.h / 100 }
+      : { x: (width - w) / 2 + Math.min(index * 12, width / 5), y: (height - h) / 2 + Math.min(index * 12, height / 5), w, h };
+  });
   if (scene.compose === 'overlay' && pics.length > 1) {
     return pics.map((picture, index) => {
       if (index === 0) return basePictureRect(scene, sizes[0]);

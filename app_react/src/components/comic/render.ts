@@ -1,4 +1,5 @@
 import type { CropRect } from '../../lib/image-edit';
+import type { PictureTransform } from './picture-transform';
 import { paperCell, paperMosaic, paperTileSize, paperTileUrl } from './mosaic';
 import { paintScene } from './paint';
 import { createScene, type LiveOverlay, type PictureOverlay, type Scene, type SceneMark, type SceneText } from './scene';
@@ -11,10 +12,12 @@ export type ComicTextLayer = SceneText;
     `overlay` 是覆盖叠加时这张图（第 2 张起）的落点（中心 x / y + 宽度，画布百分比）。 */
 export type ComicPicture = {
   src: string; original?: string; crop?: CropRect;
+  transform?: PictureTransform;
   offsetX?: number; offsetY?: number; overlay?: PictureOverlay | null;
 };
 
 export type ComicCardData = {
+  freeLayout?: boolean;
   /** 卡片主图，按数组顺序自上而下拼接；单张时沿用原来的适配 / 缩放 / 位移逻辑。 */
   images: ComicPicture[];
   avatar: string;
@@ -407,6 +410,7 @@ function layoutComicCard(ctx: CanvasRenderingContext2D, data: ComicCardData): Co
     导出（renderComicCard）与预览（CanvasStage）都拿它去画，不存在两份换算。 */
 export function cardScene(data: ComicCardData): Scene {
   return createScene({
+    freeLayout: data.freeLayout,
     width: FRAME_W,
     height: comicFrameHeight(data.frameH),
     // 只传 src：卡片画面在确认裁剪时已经裁成新画面存进 src，`original` / `crop` 只是
@@ -414,7 +418,7 @@ export function cardScene(data: ComicCardData): Scene {
     // 走 1:1 平移，裁过的卡片就会整块错位（图片工具才是该传 crop 的地方）。
     pictures: (data.images || [])
       .filter(picture => picture && picture.src)
-      .map(picture => ({ src: picture.src, offsetX: picture.offsetX })),
+      .map(picture => ({ src: picture.src, offsetX: picture.offsetX, transform: picture.transform })),
     texts: (data.textLayers || []).map(layer => ({ ...layer })),
     marks: (data.marks || []).map(mark => ({ ...(mark.kind ? { kind: mark.kind } : {}), width: mark.width, points: mark.points.map(point => ({ ...point })) })),
     live: data.live ?? null,
@@ -549,6 +553,8 @@ export const TEXT_CARD_IMAGE = { w: 556, h: 372 } as const;
 /** 卡片配图 + 图上编辑的统一数据：三处图片工具共用同一套 fit / scale / x / y / 文字 / 打码。 */
 export type TextCardImageData = {
   image: string;
+  pictures?: ComicPicture[];
+  freeLayout?: boolean;
   fit?: 'cover' | 'contain';
   scale?: number;
   x?: number;
@@ -572,7 +578,8 @@ export function textCardScene(data: TextCardImageData): Scene {
   return createScene({
     width: TEXT_CARD_IMAGE.w,
     height: TEXT_CARD_IMAGE.h,
-    pictures: data.image ? [{ src: data.image }] : [],
+    freeLayout: data.freeLayout,
+    pictures: data.freeLayout && data.pictures ? data.pictures : data.image ? [{ src: data.image }] : [],
     texts: (data.textLayers || []).map(layer => ({ ...layer })),
     marks: (data.marks || []).map(mark => ({ ...(mark.kind ? { kind: mark.kind } : {}), width: mark.width, points: mark.points.map(point => ({ ...point })) })),
     live: data.live ?? null,
@@ -641,8 +648,9 @@ export async function renderTextCard(data: TextCardData, multiplier = 1): Promis
   rounded(ctx, TEXT_IMAGE.x, TEXT_IMAGE.y, TEXT_IMAGE.w, TEXT_IMAGE.h, TEXT_IMAGE.r);
   ctx.clip();
   ctx.translate(TEXT_IMAGE.x, TEXT_IMAGE.y);
-  const im = data.image ? await loadImage(data.image) : null;
-  await paintScene(ctx, textCardScene(data), [im]);
+  const scene = textCardScene(data);
+  const images = await Promise.all(scene.pictures.map(picture => loadImage(picture.src)));
+  await paintScene(ctx, scene, images);
   ctx.restore();
 
   const size = 44;
@@ -706,6 +714,7 @@ export async function renderImageDoc(
 
 /** 图片工具的多图文档：画布尺寸（拼好后的像素）+ 按顺序拼接的图片 + 变换 / 文字 / 打码 / 直播。 */
 export type ImageSceneData = {
+  freeLayout?: boolean;
   width: number;
   height: number;
   pictures: ComicPicture[];
@@ -737,9 +746,10 @@ export async function renderImageScene(data: ImageSceneData, multiplier = 1): Pr
   const scene = createScene({
     width,
     height,
+    freeLayout: data.freeLayout,
     pictures: (data.pictures || [])
       .filter(picture => picture && picture.src)
-      .map(picture => ({ src: picture.src, offsetX: picture.offsetX, offsetY: picture.offsetY, overlay: picture.overlay })),
+      .map(picture => ({ src: picture.src, offsetX: picture.offsetX, offsetY: picture.offsetY, overlay: picture.overlay, transform: picture.transform })),
     texts: (data.textLayers || []).map(layer => ({ ...layer })),
     marks: (data.marks || []).map(mark => ({ ...(mark.kind ? { kind: mark.kind } : {}), width: mark.width, points: mark.points.map(point => ({ ...point })) })),
     live: data.live ?? null,

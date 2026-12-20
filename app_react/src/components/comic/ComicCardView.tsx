@@ -30,6 +30,8 @@ import {
 } from './useComicShared';
 import type { ComicPreview } from './useComicShared';
 import { ComicLayoutEditor } from './ComicLayoutEditor';
+import type { PictureTransform } from './picture-transform';
+import { PictureLayoutPanel } from './PictureLayoutPanel';
 import './comic.css';
 
 /**
@@ -92,6 +94,10 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const [tool, setTool] = useState<Tool>('comic');
   const [layoutEditor, setLayoutEditor] = useState(false);
   const [pictures, setPictures] = useState<StitchedPicture[]>([]);
+  const [freeLayout, setFreeLayout] = useState(true);
+  const [snapPictures, setSnapPictures] = useState(true);
+  const [pictureIndex, setPictureIndex] = useState(0);
+  const [freeCanvasSize, setFreeCanvasSize] = useState<{ w: number; h: number } | null>(null);
   const textLayers = useTextLayers();
   const marksHook = useBrushMarks();
   const liveHook = useLiveOverlay();
@@ -168,8 +174,8 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
 
   // ===== 共用派生：三套 Scene 与历史图标 =====
   const comicScene = useMemo(() => cardScene({
-    ...card, images: pictures, textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live
-  }), [card, pictures, textLayers.layers, marksHook.marks, liveHook.live]);
+    ...card, freeLayout, images: pictures, textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live
+  }), [card, pictures, freeLayout, textLayers.layers, marksHook.marks, liveHook.live]);
 
   /** 图片 src 可能很长：按长度 + 尾部做短签名，偏移滑杆拖动时不触发重新解码。 */
   const srcKey = pictures.map(picture => `${picture.src.length}:${picture.src.slice(-40)}`).join('|');
@@ -188,6 +194,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const imageCanvas = useMemo(() => {
     if (!pictures.length || sizes.length !== pictures.length) return null;
     if (sizes.some(size => !size.w || !size.h)) return null;
+    if (freeLayout) return freeCanvasSize || { w: sizes[0].w, h: sizes[0].h };
     if (pictures.length === 1 || compose === 'overlay') return { w: sizes[0].w, h: sizes[0].h };
     const g = comicGap(imageGap);
     if (direction === 'horizontal') {
@@ -200,24 +207,26 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     const heights = sizes.map(size => width * size.h / size.w);
     const total = heights.reduce((sum, value) => sum + value, 0) + g * (sizes.length - 1);
     return { w: width, h: Math.max(1, Math.round(total)) };
-  }, [pictures.length, sizes, direction, imageGap, compose]);
+  }, [pictures.length, sizes, direction, imageGap, compose, freeLayout, freeCanvasSize]);
   const imageReady = Boolean(imageCanvas);
 
   const imageScene = useMemo(() => imageCanvas ? createScene({
     width: imageCanvas.w,
     height: imageCanvas.h,
-    pictures: pictures.map(picture => ({ src: picture.src, offsetX: picture.offsetX, offsetY: picture.offsetY, overlay: picture.overlay })),
+    freeLayout,
+    pictures: pictures.map(picture => ({ src: picture.src, offsetX: picture.offsetX, offsetY: picture.offsetY, overlay: picture.overlay, transform: picture.transform })),
     texts: textLayers.layers,
     marks: marksHook.marks,
     live: liveHook.live,
     fit: 'cover', scale: imageScale, x: imagePos.x, y: imagePos.y,
     gap: comicGap(imageGap), direction, compose
-  }) : null, [imageCanvas, pictures, textLayers.layers, marksHook.marks, liveHook.live, imageScale, imagePos.x, imagePos.y, imageGap, direction, compose]);
+  }) : null, [imageCanvas, pictures, freeLayout, textLayers.layers, marksHook.marks, liveHook.live, imageScale, imagePos.x, imagePos.y, imageGap, direction, compose]);
 
   const imageSceneData = (withLayers: boolean) => ({
     width: imageCanvas?.w ?? 0,
     height: imageCanvas?.h ?? 0,
-    pictures: pictures.map(picture => ({ src: picture.src, offsetX: picture.offsetX, offsetY: picture.offsetY, overlay: picture.overlay })),
+    freeLayout,
+    pictures: pictures.map(picture => ({ src: picture.src, offsetX: picture.offsetX, offsetY: picture.offsetY, overlay: picture.overlay, transform: picture.transform })),
     scale: imageScale, x: imagePos.x, y: imagePos.y, gap: imageGap, direction, compose,
     textLayers: withLayers ? textLayers.layers : [],
     marks: withLayers ? marksHook.marks : [],
@@ -227,9 +236,9 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const textPicture = pictures[0];
   const textImage = textPicture?.src ?? '';
   const textScene = useMemo(() => textCardScene({
-    image: textImage, fit: textFit, scale: textScale, x: textPos.x, y: textPos.y,
+    image: textImage, pictures, freeLayout, fit: textFit, scale: textScale, x: textPos.x, y: textPos.y,
     textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live
-  }), [textImage, textFit, textScale, textPos.x, textPos.y, textLayers.layers, marksHook.marks, liveHook.live]);
+  }), [textImage, pictures, freeLayout, textFit, textScale, textPos.x, textPos.y, textLayers.layers, marksHook.marks, liveHook.live]);
   const textLikers = likerNames(textLikedBy);
 
   const croppedCount = pictures.filter(isCropped).length;
@@ -276,6 +285,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   };
 
   const movePicture = (index: number, delta: -1 | 1) => {
+    if (freeLayout) setPictureIndex(Math.max(0, Math.min(pictures.length - 1, index + delta)));
     setPictures(prev => {
       const to = index + delta;
       if (to < 0 || to >= prev.length) return prev;
@@ -284,6 +294,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     if (tool === 'image') resetImageTransform();
   };
   const removePicture = (index: number) => {
+    if (freeLayout) setPictureIndex(current => current === index ? Math.max(0, index - 1) : current > index ? current - 1 : current);
     setPictures(prev => prev.filter((_, i) => i !== index));
     if (tool === 'image') {
       resetImageTransform();
@@ -342,6 +353,11 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   // ===== 共用：导入 / 拖入（按当前模板走各自语义） =====
   const uploadFiles = async (files: File[]) => {
     if (!files.length) return;
+    if (freeLayout) {
+      const list = (await Promise.all(files.map(readImage))).filter(Boolean);
+      setPictures(prev => [...prev, ...list.map(src => newPicture(src))]);
+      return;
+    }
     if (tool === 'comic') {
       const list = (await Promise.all(files.map(readImage))).filter((data): data is string => Boolean(data));
       if (!list.length) return;
@@ -366,6 +382,14 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
 
   // ===== 图片工具：生成历史点击（与本地导入共用 placeImagePicture） =====
   const pickImageHistory = (file: string) => {
+    if (freeLayout) {
+      if (pictures.some(p => p.historyFile === file)) {
+        setPictures(prev => prev.filter(p => p.historyFile !== file));
+      } else {
+        void historyImageDataUrl(file).then(data => { if (data) setPictures(prev => [...prev, newPicture(data, undefined, file)]); });
+      }
+      return;
+    }
     // 添加开启时，再点已在画面里的历史图 = 移出；未开启时点图一律整张替换，不做移出。
     if (addMode && pictures.some(picture => picture.historyFile === file)) {
       setPictures(prev => prev.filter(picture => picture.historyFile !== file));
@@ -450,7 +474,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
 
   /** 导出内容就是卡片本身：圆角外透明，不带预览页的灰底。 */
   const buildComicCard = (images: ComicPicture[] = pictures, factor = multiplier) => renderComicCard({
-    ...card, images, textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live
+    ...card, freeLayout, images, textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live
   }, factor);
   /** 评论统一从这里改：全部走 setCard 的函数式更新，连续操作不会互相覆盖。 */
   const patchComments = (update: (list: ComicCardData['comments']) => ComicCardData['comments']) =>
@@ -546,6 +570,11 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     const data = await historyImageDataUrl(file);
     if (!data) return;
     if (textHistoryTarget === 'main') {
+      if (freeLayout) {
+        setPictures(prev => prev.some(p => p.historyFile === file)
+          ? prev.filter(p => p.historyFile !== file) : [...prev, newPicture(data, undefined, file)]);
+        return;
+      }
       setPictures(prev => (prev.length ? [newPicture(data, undefined, file), ...prev.slice(1)] : [newPicture(data, undefined, file)]));
       resetTextTransform();
       marksHook.clear();
@@ -574,6 +603,12 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   // ===== 图片工具：合成与发送 =====
   const sendTo = async (target: 'comic' | 'textcard') => {
     if (!imageCanvas || !pictures.length || sending) return;
+    if (freeLayout) {
+      setTool(target);
+      setCropTarget(null);
+      setSelectedImage(false);
+      return;
+    }
     setSending(target);
     try {
       // 只发当前画面：图层留在这边，进卡片后由同一套编辑器再加，避免文字被烤成像素。
@@ -615,7 +650,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
       rendered = await renderImageScene(imageSceneData(true), multiplier);
     } else {
       rendered = await renderTextCard({
-        image: textImage, fit: textFit, scale: textScale, x: textPos.x, y: textPos.y,
+        image: textImage, pictures, freeLayout, fit: textFit, scale: textScale, x: textPos.x, y: textPos.y,
         textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live,
         avatar: textAvatar, username: textUsername, body: textBody, likedBy: textLikers
       }, multiplier);
@@ -659,17 +694,17 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   };
 
   const uploadDropId = tool === 'comic' ? 'main' : 'upload';
-  const uploadTitle = tool === 'comic'
+  const uploadTitle = freeLayout ? '导入图片图层，可多选追加' : tool === 'comic'
     ? '上传漫画图片，可多选追加'
     : tool === 'image'
       ? (addMode ? '导入一张图片，追加到当前画面（叠加 / 拼接）' : '导入一张图片，整张替换当前画面')
       : '上传 / 更换文字卡片配图';
-  const uploadMain = tool === 'comic'
+  const uploadMain = freeLayout ? '添加图片图层' : tool === 'comic'
     ? (pictures.length ? `已选 ${pictures.length} 张 · 点击追加` : '上传漫画图片')
     : tool === 'image'
       ? '导入图片'
       : (textImage ? '更换图片' : '上传图片');
-  const uploadHint = tool === 'comic'
+  const uploadHint = freeLayout ? '可多选，也可拖入画布；每张图片独立调整' : tool === 'comic'
     ? '可多选，按顺序拼接；也可直接拖入预览'
     : tool === 'image'
       ? (addMode ? '追加到当前画面（叠加 / 拼接）' : (pictures.length ? '整张替换当前画面' : '选一张图，或直接拖入画布'))
@@ -718,7 +753,33 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
 
   const livePanel = <LiveOverlayPanel live={liveHook.live} onPatch={liveHook.patch}/>;
 
+  const activeScene = tool === 'comic' ? comicScene : tool === 'textcard' ? textScene : imageScene;
+  const transformPicture = (index: number, transform: PictureTransform) => {
+    setPictures(prev => prev.map((p, i) => i === index ? { ...p, transform } : p));
+  };
+  const freeStageProps = freeLayout ? {
+    onTransformPicture: transformPicture, snapPictures, selectedPictureIndex: pictureIndex,
+    onSelectPictureIndex: setPictureIndex
+  } : {};
   const tabs: WorkbenchTab[] = [
+    ...(freeLayout && activeScene ? [{
+      key: 'free-layout', label: '自由拼接', content: <>
+      {tool === 'comic' && <label>图片框高度 {comicFrameHeight(card.frameH)} px
+        <input type="range" min={FRAME_H_MIN} max={FRAME_H_MAX} step="10" value={comicFrameHeight(card.frameH)}
+          onChange={e => patchCard({ frameH: Number(e.target.value) })}/></label>}
+      {tool === 'image' && imageCanvas && <div className="comic-inline">
+        {(['w', 'h'] as const).map(key => <label key={key}>{key === 'w' ? '画布宽' : '画布高'}
+          <input type="number" min="64" max="8192" value={imageCanvas[key]} onChange={e => {
+            const value = Math.max(64, Math.min(8192, Math.round(Number(e.target.value) || 64)));
+            setFreeCanvasSize({ ...imageCanvas, [key]: value });
+          }}/></label>)}
+        <button type="button" className="ghost small" onClick={() => setFreeCanvasSize(null)}>恢复原图尺寸</button>
+      </div>}
+      <PictureLayoutPanel
+        scene={activeScene} sizes={sizes} index={Math.min(pictureIndex, Math.max(0, pictures.length - 1))}
+        onSelect={i => { setPictureIndex(i); selectImage(true); }}
+        onTransform={transformPicture} onMove={movePicture} onCrop={setCropTarget} onRemove={removePicture}/></>
+    }] : []),
     {
       key: 'picture', label: '画面', content: tool === 'comic' ? <>
         <section className="comic-fields">
@@ -902,7 +963,8 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
       </> }] : [])
   ];
 
-  const toolbar = tool === 'comic' ? <>
+  const visibleTabs = tabs.filter(tab => !freeLayout || tab.key !== 'picture');
+  const templateToolbar = tool === 'comic' ? <>
     <ScaleStepper value={card.scale} disabled={!pictures.length}
       onChange={next => patchCard({ scale: next })}
       onReset={() => {
@@ -920,6 +982,15 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     <span className="comic-bench-spacer"/>
     <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!textImage}/>
   </>;
+  const toolbar = <>
+    <button type="button" className={freeLayout ? 'primary small' : 'ghost small'}
+      aria-pressed={freeLayout} onClick={() => { setFreeLayout(v => !v); setSelectedImage(false); }}>自由拼接</button>
+    {freeLayout && <label className="comic-snap-toggle"><input type="checkbox" checked={snapPictures}
+      onChange={e => setSnapPictures(e.target.checked)}/> 吸附</label>}
+    {freeLayout
+      ? <><span className="comic-bench-spacer"/><StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!pictures.length}/></>
+      : templateToolbar}
+  </>;
 
   return <div className="comic-studio" style={active ? undefined : { display: 'none' }}>
     <nav className="comic-subnav" aria-label="图片创作模板">
@@ -935,12 +1006,12 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
           <label className={`comic-upload${drop.target === uploadDropId ? ' is-drag-over' : ''}`} title={uploadTitle}
             onDragOver={e => drop.over(e, uploadDropId)} onDragLeave={e => drop.leave(e, uploadDropId)}
             onDrop={e => void drop.drop(e, uploadDropId, files => void uploadFiles(files))}>
-            <input ref={uploadRef} type="file" accept="image/*" multiple={tool === 'comic'}
+            <input ref={uploadRef} type="file" accept="image/*" multiple={freeLayout || tool === 'comic'}
               onChange={e => { const files = Array.from(e.target.files || []); e.target.value = ''; void uploadFiles(files); }}/>
             <ImagePlus size={20}/>
             <span><b>{uploadMain}</b><small>{uploadHint}</small></span>
           </label>
-          {tool !== 'textcard' && pictures.length > 0 && <div className="comic-assets-section">
+          {tool !== 'textcard' && pictures.length > 0 && !freeLayout && <div className="comic-assets-section">
             <div className="comic-assets-head"><span>已选图片</span><small>{pictures.length} 张</small></div>
             <div className="comic-image-list" ref={imageDrag.listRef}>
               {tool === 'comic' ? pictures.map((picture, i) => <div className="comic-image-item" {...imageDrag.rowProps(i)} key={picture.uid}>
@@ -1014,12 +1085,12 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             </>}
             {tool === 'image' && <>
               <p className="comic-assets-note">
-                {addMode
+                {freeLayout ? '点击加入图层，再点移出' : addMode
                   ? '点击图片加入画面 / 再点移出（按当前合成方式叠加或拼接）'
                   : '点击图片整张替换当前画面'}
-                <button type="button" className={`ghost xs${addMode ? ' is-on' : ''}`} aria-pressed={addMode}
+                {!freeLayout && <button type="button" className={`ghost xs${addMode ? ' is-on' : ''}`} aria-pressed={addMode}
                   title={addMode ? '添加已开：点击图片叠加 / 拼接，再点移出；点此关闭，恢复整张替换' : '默认整张替换：点此打开添加，点击图片才叠加 / 拼接'}
-                  onClick={() => setAddMode(value => !value)}>添加</button>
+                  onClick={() => setAddMode(value => !value)}>添加</button>}
               </p>
               <HistoryList items={historyImages} active={active} picked={addedHistoryFiles}
                 onPick={pickImageHistory}
@@ -1027,17 +1098,17 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             </>}
             {tool === 'textcard' && <>
               <p className="comic-assets-note">
-                点击图片用作{textHistoryTarget === 'main' ? '卡片配图' : '发布者头像'}
+                {freeLayout && textHistoryTarget === 'main' ? '点击加入图层，再点移出' : `点击图片用作${textHistoryTarget === 'main' ? '卡片配图' : '发布者头像'}`}
                 {textHistoryTarget === 'publisher' && <button type="button" className="quiet small" onClick={() => setTextHistoryTarget('main')}>改为用于配图</button>}
               </p>
-              <HistoryList items={historyImages} active={active}
+              <HistoryList items={historyImages} active={active} picked={freeLayout && textHistoryTarget === 'main' ? addedHistoryFiles : undefined}
                 onPick={file => void chooseTextHistoryImage(file)}
                 onMenu={(event, file) => thumbMenu.open(event, file)}/>
             </>}
           </div>
         </>}
         toolbar={toolbar}
-        tabs={tabs}
+        tabs={visibleTabs}
         footer={<>
           {/* 导出前先看到完整文件名；名称与序号都可改，序号每次实际下载后加一。 */}
           <div className="comic-export-name">
@@ -1081,6 +1152,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             onDrop={e => void drop.drop(e, 'preview-main', files => void uploadFiles(files))}>
             {pictures.length === 0 && <div className="comic-empty-image"><button type="button" onClick={() => uploadRef.current?.click()}><ImagePlus/><span>选择漫画图片，或拖入图片</span></button></div>}
             <CanvasStage className="comic-scene"
+              {...freeStageProps}
               scene={comicScene}
               view={stageView.view}
               onViewChange={stageView.setView}
@@ -1252,6 +1324,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             {!pictures.length && <div className="comic-empty-image"><button type="button" onClick={() => uploadRef.current?.click()}><ImagePlus size={18}/><span>导入图片，或拖入图片</span></button></div>}
             {pictures.length > 0 && !imageReady && <div className="image-stage-loading">正在读取图片…</div>}
             {imageReady && imageScene && <CanvasStage className="image-tool-scene"
+              {...freeStageProps}
               scene={imageScene}
               view={stageView.view}
               onViewChange={stageView.setView}
@@ -1315,6 +1388,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
               onDrop={event => void drop.drop(event, 'preview', files => void uploadFiles(files))}>
               {textImage
                 ? <CanvasStage className="comic-scene"
+                    {...freeStageProps}
                     scene={textScene}
                     view={stageView.view}
                     onViewChange={stageView.setView}

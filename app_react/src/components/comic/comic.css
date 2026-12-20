@@ -574,6 +574,11 @@
 .comic-layout-editor > aside, .comic-layout-editor > main { min-width: 0; overflow: auto; }
 .comic-layout-editor > main { display: flex; flex-direction: column; align-items: center; gap: var(--gap-2); }
 .comic-layout-editor canvas { display: block; width: min(100%, 620px); height: auto; background: white; touch-action: none; cursor: crosshair; }
+.comic-layout-workbench .comic-bench-pasteboard canvas {
+  display: block; width: min(100%, 620px); height: auto; background: white; touch-action: none; cursor: crosshair;
+}
+.comic-snap-toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); font-size: var(--fs-sm); }
+.comic-snap-toggle input { accent-color: var(--accent); }
 .comic-layout-toolbar, .comic-layout-layer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-2); }
 .comic-layout-layer { margin: var(--gap-2) 0; }
 .comic-layout-layer img { width: 44px; height: 44px; object-fit: cover; }

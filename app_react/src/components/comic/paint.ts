@@ -6,6 +6,7 @@
  */
 import { paintMarks, paperMosaic } from './mosaic';
 import { ensureFontFamily, fontStack } from '../../lib/art-font-store';
+import { pictureHandles } from './picture-transform';
 import {
   clampFontSize, imageHandles, liveLayout, pictureRects, textFrames, textHandles, textRotateGrip,
   LIVE_FONT_EMOJI, LIVE_FONT_MONO, LIVE_FONT_SANS,
@@ -13,6 +14,8 @@ import {
 } from './scene';
 
 export type PaintOptions = {
+  selectedPictureIndex?: number;
+  guides?: { x?: number; y?: number } | null;
   /** 选中态：给这段文字描一圈虚线，方便看出拖的是哪一块。 */
   selectedId?: string | null;
   /** 画布底色（图片没铺满时露出来的部分）。 */
@@ -61,7 +64,17 @@ export async function paintScene(
   const rects = pictureRects(scene, images.map(im => ({ w: im?.naturalWidth ?? 0, h: im?.naturalHeight ?? 0 })));
   rects.forEach((box, index) => {
     const im = images[index];
-    if (im) ctx.drawImage(im, box.x, box.y, box.w, box.h);
+    if (!im) return;
+    const angle = scene.freeLayout ? scene.pictures[index]?.transform?.rotate || 0 : 0;
+    ctx.save();
+    if (angle) {
+      const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+      ctx.translate(cx, cy);
+      ctx.rotate(angle * Math.PI / 180);
+      ctx.translate(-cx, -cy);
+    }
+    ctx.drawImage(im, box.x, box.y, box.w, box.h);
+    ctx.restore();
   });
 
   // 底部渐隐在图片之后、文字与涂抹之前：图片柔和地融进下方纸面，文字与打码仍然清晰。
@@ -103,8 +116,54 @@ export async function paintScene(
   const live = liveLayout(ctx, scene);
   if (live) paintLive(ctx, scene, live);
 
+  if (options.guides) {
+    ctx.save();
+    ctx.strokeStyle = '#e04490';
+    ctx.lineWidth = Math.max(1, width / 700);
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    if (options.guides.x != null) {
+      const x = width * options.guides.x / 100;
+      ctx.moveTo(x, 0); ctx.lineTo(x, height);
+    }
+    if (options.guides.y != null) {
+      const y = height * options.guides.y / 100;
+      ctx.moveTo(0, y); ctx.lineTo(width, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // 图片图层的选中态（预览专用）：虚线画框 + 四角缩放把手。
-  if (options.showHandles && options.selectedImage) drawImageSelection(ctx, scene);
+  if (options.showHandles && options.selectedImage) {
+    if (scene.freeLayout && options.selectedPictureIndex != null) {
+      const box = rects[options.selectedPictureIndex];
+      if (box) {
+        const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate((scene.pictures[options.selectedPictureIndex]?.transform?.rotate || 0) * Math.PI / 180);
+        ctx.translate(-cx, -cy);
+        ctx.strokeStyle = '#13a89c';
+        ctx.fillStyle = '#fff';
+        ctx.lineWidth = Math.max(1, scene.width / 600);
+        ctx.strokeRect(box.x, box.y, box.w, box.h);
+        const r = Math.max(3, scene.width / 120);
+        for (const p of pictureHandles(box)) {
+          ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+          ctx.strokeRect(p.x - r, p.y - r, r * 2, r * 2);
+        }
+        ctx.beginPath();
+        ctx.moveTo(cx, box.y);
+        ctx.lineTo(cx, box.y - 4 * r);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, box.y - 4 * r, r, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+        ctx.restore();
+      }
+    } else drawImageSelection(ctx, scene);
+  }
 
   ctx.restore();
   return { frames, rects };

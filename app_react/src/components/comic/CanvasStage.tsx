@@ -2,6 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { DEFAULT_STAGE_VIEW, clampScale, clampViewZoom, type StageView } from '../../lib/image-edit';
 import { paintScene } from './paint';
 import {
+  localPicturePoint, pictureContains, pictureGuides, pictureHandles, resizePicture, snapPicture, transformFromBox, type PictureTransform
+} from './picture-transform';
+import {
   clampFontSize, hitTest, imageHandles, measureTextRect, normalizeDegrees, panPicture, textHandles,
   textLocalToWorld, textRotateGrip, toTextLocal,
   type Box, type ImagePanPatch, type Point, type Scene, type SceneMark, type SceneMarkKind, type SceneText, type TextFrame
@@ -28,6 +31,8 @@ function sourceSignature(src: string): string {
 const clamp = (value: number) => Math.max(0, Math.min(100, value));
 
 type DragState =
+  | { mode: 'free-picture'; index: number; action: 'move' | 'resize' | 'rotate'; start: Point; box: Box;
+      transform: PictureTransform; corner: number; others: PictureTransform[] }
   | { mode: 'pan-view'; client: Point; pan: Point }
   | { mode: 'move-text'; id: string; start: Point; origin: Point }
   | { mode: 'resize-text'; id: string; anchor: Point; opposite: Point; startDist: number; fontSize: number }
@@ -76,6 +81,10 @@ export function CanvasStage(props: {
   onRotateText?: (id: string, rotate: number) => void;
   /** 图片四角把手 / 滚轮缩放：交回夹好的绝对倍率，宿主写回 scale。 */
   onScaleImage?: (nextScale: number) => void;
+  onTransformPicture?: (index: number, transform: PictureTransform) => void;
+  snapPictures?: boolean;
+  selectedPictureIndex?: number;
+  onSelectPictureIndex?: (index: number) => void;
   /** 正在原位编辑的文字 id：命中时画布隐藏该段字，改由叠在画面上的输入框显示。 */
   editingId?: string | null;
   /** 双击画面上的文字：宿主把 editingId 指向它，开始原位编辑。 */
@@ -97,6 +106,9 @@ export function CanvasStage(props: {
     editingId, onEditText, onTextChange, onEndEdit
   } = props;
   const wrapRef = useRef<HTMLDivElement>(null);
+  const [localPictureIndex, setLocalPictureIndex] = useState(0);
+  const [guides, setGuides] = useState<{ x?: number; y?: number } | null>(null);
+  const pictureIndex = props.selectedPictureIndex ?? localPictureIndex;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const imagesRef = useRef<Array<HTMLImageElement | null>>([]);
@@ -110,14 +122,16 @@ export function CanvasStage(props: {
   const drag = useRef<DragState | null>(null);
   const [loaded, setLoaded] = useState(0);
   const srcKey = scene.pictures.map(picture => sourceSignature(picture.src)).join(',');
-  const showHandles = Boolean(onResizeText || onRotateText || onScaleImage);
+  const showHandles = Boolean(onResizeText || onRotateText || onScaleImage || props.onTransformPicture);
   /** 同一帧里的多次状态更新只画一次；旧绘制结果到达时直接丢掉，避免拖动手感发黏。 */
   const paintFrame = useRef(0);
   const paintSeq = useRef(0);
 
   // 原生滚轮需要 latest 值（effect 只挂一次），用 ref 持有最新 props。
-  const latest = useRef({ scene, view, interactive, onViewChange, onScaleImage });
-  latest.current = { scene, view, interactive, onViewChange, onScaleImage };
+  const latest = useRef({ scene, view, interactive, onViewChange, onScaleImage,
+    onTransformPicture: props.onTransformPicture, pictureIndex });
+  latest.current = { scene, view, interactive, onViewChange, onScaleImage,
+    onTransformPicture: props.onTransformPicture, pictureIndex };
 
   // 图片解码：同一张图只解一次；换图/追加图时补解，解完重绘。
   useEffect(() => {
@@ -187,7 +201,7 @@ export function CanvasStage(props: {
       ctx.translate(-scene.width / 2, -scene.height / 2);
       const target = draft ? { ...scene, marks: [...scene.marks, draft] } : scene;
       void paintScene(ctx, target, imagesRef.current, {
-        selectedId, selectedImage, fadeBottom, showHandles, hiddenTextId: editingId
+        selectedId, selectedImage, selectedPictureIndex: pictureIndex, guides, fadeBottom, showHandles, hiddenTextId: editingId
       }).then(result => {
         if (seq !== paintSeq.current) return;
         framesRef.current = result.frames;
@@ -198,7 +212,7 @@ export function CanvasStage(props: {
       if (paintFrame.current) cancelAnimationFrame(paintFrame.current);
       paintFrame.current = 0;
     };
-  }, [scene, size, view, selectedId, selectedImage, loaded, draft, fadeBottom, showHandles, editingId]);
+  }, [scene, size, view, selectedId, selectedImage, pictureIndex, guides, loaded, draft, fadeBottom, showHandles, editingId]);
 
   // 滚轮：Ctrl/⌘ + 滚轮缩放画布视图（围绕指针）；不带修饰键时缩放画面（写回 scale）。
   // 用原生监听 + passive:false，避免浏览器把滚轮当页面滚动抢走 preventDefault。
@@ -221,6 +235,16 @@ export function CanvasStage(props: {
         const ratio = zoom / Math.max(0.01, prev.zoom);
         // 保持指针下的内容不动：p' = p - ratio * (p - pan)。
         current.onViewChange({ zoom, panX: px - ratio * (px - prev.panX), panY: py - ratio * (py - prev.panY) });
+        return;
+      }
+      if (current.scene.freeLayout && current.onTransformPicture) {
+        const box = rectsRef.current[current.pictureIndex];
+        if (!box) return;
+        const t = current.scene.pictures[current.pictureIndex]?.transform
+          ?? transformFromBox(box, current.scene.width, current.scene.height);
+        event.preventDefault();
+        current.onTransformPicture(current.pictureIndex, { ...t,
+          w: Math.max(.5, t.w * factor), h: Math.max(.5, t.h * factor) });
         return;
       }
       if (!current.onScaleImage) return;
@@ -324,8 +348,34 @@ export function CanvasStage(props: {
       }
     }
 
-    // 2) 选中的图片：画框四角把手，拖四角连续缩放。
-    if (selectedImage && onScaleImage && scene.pictures.length > 0) {
+    const startFree = (index: number, action: 'move' | 'resize' | 'rotate', corner = 0) => {
+      const box = rectsRef.current[index];
+      if (!box) return;
+      const transforms = rectsRef.current.map((b, i) =>
+        scene.pictures[i]?.transform ?? transformFromBox(b, scene.width, scene.height));
+      setLocalPictureIndex(index);
+      props.onSelectPictureIndex?.(index);
+      onSelectImage?.(true);
+      onSelectText?.(null);
+      drag.current = { mode: 'free-picture', index, action, corner, start: point, box,
+        transform: transforms[index], others: transforms.filter((_, i) => i !== index) };
+      event.currentTarget.setPointerCapture(event.pointerId);
+    };
+    if (scene.freeLayout && props.onTransformPicture && selectedImage) {
+      const box = rectsRef.current[pictureIndex];
+      if (box) {
+        const local = localPicturePoint(point, box, scene.pictures[pictureIndex]?.transform?.rotate || 0);
+        const r = Math.max(3, scene.width / 120);
+        const grip = { x: box.x + box.w / 2, y: box.y - 4 * r };
+        if (Math.hypot(local.x - grip.x, local.y - grip.y) <= radius * 1.5) {
+          startFree(pictureIndex, 'rotate'); return;
+        }
+        const corner = pictureHandles(box).findIndex(p => Math.hypot(local.x - p.x, local.y - p.y) <= radius * 1.5);
+        if (corner >= 0) { startFree(pictureIndex, 'resize', corner); return; }
+      }
+    }
+    // 2) 旧拼接模式的画面缩放。
+    if (!scene.freeLayout && selectedImage && onScaleImage && scene.pictures.length > 0) {
       const hit = imageHandles(scene).some(handle => Math.hypot(handle.x - point.x, handle.y - point.y) <= radius);
       if (hit) {
         const center = { x: scene.width / 2, y: scene.height / 2 };
@@ -350,6 +400,15 @@ export function CanvasStage(props: {
     } else {
       onSelectText?.(null);
       const hasPictures = scene.pictures.length > 0 && rectsRef.current.length > 0;
+      if (scene.freeLayout && props.onTransformPicture && hasPictures) {
+        for (let i = rectsRef.current.length - 1; i >= 0; i--) {
+          if (pictureContains(point, rectsRef.current[i], scene.pictures[i]?.transform?.rotate || 0)) {
+            startFree(i, 'move'); return;
+          }
+        }
+        onSelectImage?.(false);
+        return;
+      }
       onSelectImage?.(hasPictures);
       if (!onMoveImage || !hasPictures) return;
       const index = scene.pictures.length > 1 ? pictureAt(rectsRef.current, point) : 0;
@@ -399,6 +458,28 @@ export function CanvasStage(props: {
     if (!current) return;
     const point = toCanvas(event);
     switch (current.mode) {
+      case 'free-picture': {
+        const t = current.transform;
+        let next: PictureTransform;
+        if (current.action === 'resize') {
+          next = resizePicture(current.box, t.rotate, current.corner, point, scene.width, scene.height);
+        } else if (current.action === 'rotate') {
+          const cx = current.box.x + current.box.w / 2, cy = current.box.y + current.box.h / 2;
+          const delta = Math.atan2(point.y - cy, point.x - cx) - Math.atan2(current.start.y - cy, current.start.x - cx);
+          next = { ...t, rotate: t.rotate + delta * 180 / Math.PI };
+          if (props.snapPictures !== false && Math.abs(next.rotate - Math.round(next.rotate / 15) * 15) < 3)
+            next.rotate = Math.round(next.rotate / 15) * 15;
+        } else {
+          next = { ...t, x: t.x + (point.x - current.start.x) / scene.width * 100,
+            y: t.y + (point.y - current.start.y) / scene.height * 100 };
+          if (props.snapPictures !== false && !event.altKey) {
+            next = snapPicture(next, current.others, scene.width, scene.height, hitRadius(7));
+            setGuides(pictureGuides(next, current.others, scene.width, scene.height));
+          } else setGuides(null);
+        }
+        props.onTransformPicture?.(current.index, next);
+        return;
+      }
       case 'move-text': {
         const dx = point.x - current.start.x;
         const dy = point.y - current.start.y;
@@ -449,6 +530,7 @@ export function CanvasStage(props: {
 
   /** 松手：这一笔交给宿主存档；拖动则只是收尾。 */
   const end = () => {
+    setGuides(null);
     const stroke = draftRef.current;
     draftRef.current = null;
     if (stroke) {
@@ -458,6 +540,7 @@ export function CanvasStage(props: {
     drag.current = null;
   };
   const cancel = () => {
+    setGuides(null);
     draftRef.current = null;
     setDraft(null);
     drag.current = null;

@@ -6,6 +6,7 @@ import { createScene, hitTest, textFrames, type TextFrame } from './scene';
 import { paintScene } from './paint';
 import { TextLayerPanel, useTextLayers } from './TextLayers';
 import { PanelPreview } from './PanelPreview';
+import { ComicWorkbench } from './Workbench';
 
 type Panel = { points: ComicPanel; image?: string; x: number; y: number; scale: number };
 const W = 900, H = 1200;
@@ -133,8 +134,7 @@ export function ComicLayoutEditor() {
       downloadUrl(output.toDataURL('image/png'), '漫画分镜.png');
     } catch { setError('导出失败'); }
   };
-  return <div className="comic-layout-editor">
-    <aside>
+  const assets = <>
       <h3>分镜预设</h3>
       <div className="comic-layout-presets">{presets.map((item, index) =>
         <button type="button" key={item.name} className={preset === index ? 'primary' : 'ghost'}
@@ -177,15 +177,14 @@ export function ComicLayoutEditor() {
         setPanels(old => [...old, { points: [{ x: 20, y: 20 }, { x: 80, y: 20 }, { x: 80, y: 80 }, { x: 20, y: 80 }], x: 50, y: 50, scale: 1 }]);
         setSelected(panels.length); setMode('frame');
       }}>添加分镜框</button>
-    </aside>
-    <main>
-      <div className="comic-layout-toolbar">
+    </>;
+  const toolbar = <div className="comic-layout-toolbar">
         <button type="button" className={mode === 'image' ? 'primary' : 'ghost'} onClick={() => setMode('image')}>移动图片</button>
         <button type="button" className={mode === 'frame' ? 'primary' : 'ghost'} onClick={() => setMode('frame')}>调整分镜</button>
         <button type="button" className="ghost" onClick={() => setSelected(-1)}>隐藏把手</button>
         <button type="button" className="primary" onClick={() => void save()}>导出 PNG</button>
-      </div>
-      <canvas ref={canvas} width={W} height={H} onDragOver={e => e.preventDefault()}
+      </div>;
+  const stage = <canvas ref={canvas} width={W} height={H} onDragOver={e => e.preventDefault()}
         onDrop={e => { e.preventDefault(); const i = panels.findIndex(p => inside(point(e), p.points)); if (i >= 0) void upload(e.dataTransfer.files[0], i); }}
         onPointerDown={e => {
           const p = point(e);
@@ -223,9 +222,8 @@ export function ComicLayoutEditor() {
             patch(d.index, { x: clamp(d.panel.x - dx * W / Math.max(1, b.w) * 100), y: clamp(d.panel.y - dy * H / Math.max(1, b.h) * 100) });
           }
         }} onPointerUp={() => { drag.current = null; textDrag.current = null; }}
-        onPointerCancel={() => { drag.current = null; textDrag.current = null; }} />
-    </main>
-    <aside>
+        onPointerCancel={() => { drag.current = null; textDrag.current = null; }} />;
+  const properties = <>
       <h3>第 {selected + 1} 格</h3>
       {panels[selected] && <label>图片缩放 {Math.round(panels[selected].scale * 100)}%
         <input type="range" min="0.1" max="5" step="0.01" value={panels[selected].scale}
@@ -246,9 +244,15 @@ export function ComicLayoutEditor() {
         }}>删除分镜框</button>
       </>}
       <p className="comic-hint">调整分镜时拖动顶点或框内区域。移动图片时拖动画面，框外自动遮蔽。</p>
-      <TextLayerPanel layers={texts.layers} selectedId={texts.selectedId} onSelect={texts.select}
-        onPatch={texts.patch} onRemove={texts.remove} onDuplicate={texts.duplicate} onAdd={() => texts.add(W)}/>
       {error && <p role="alert">{error}</p>}
-    </aside>
+    </>;
+  return <div className="comic-page comic-layout-workbench">
+    <ComicWorkbench assets={assets} toolbar={toolbar} tabs={[
+      { key: 'frames', label: '分镜', content: properties },
+      { key: 'text', label: '文字', content: <TextLayerPanel layers={texts.layers} selectedId={texts.selectedId} onSelect={texts.select}
+        onPatch={texts.patch} onRemove={texts.remove} onDuplicate={texts.duplicate} onAdd={() => texts.add(W)}/> }
+    ]} footer={<button type="button" className="primary" onClick={() => void save()}>导出 PNG</button>}>
+      {stage}
+    </ComicWorkbench>
   </div>;
 }
