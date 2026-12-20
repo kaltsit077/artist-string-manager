@@ -1,7 +1,8 @@
 # AI_RULES.md — AI 协作入口规则
 
 > 所有参与本项目的 AI、Agent 与人类协作者先读这一页，再按任务加载相关文档。
-> 本文件是**入口与索引**，不重复承载仓库细则；项目规则的权威正文是 [`CONTRIBUTING.md`](CONTRIBUTING.md)，强制摘要见 [`AGENTS.md`](AGENTS.md)。
+> 本文件是**入口与索引**，不重复承载仓库细则；项目规则的权威正文是 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
+> **动手前先过 [`AGENTS.md`](AGENTS.md) 顶部的「8 条红线」**（返工高频错误），其余规则按需读详版。
 > 本文件与三级文档体系（入口 / 索引 / 详版）的关系见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)；规范来源见 [`DECISIONS.md`](DECISIONS.md) ADR-0006。
 
 ## 1. 项目身份
