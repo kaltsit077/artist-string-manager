@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getApi } from '../../lib/api';
 import { normalizePromptPunctuation, parseTagWeight, reweightSelection, WEIGHT_PRESETS } from '../../lib/format';
 import { ContextMenu, type MenuItem } from './Modal';
@@ -52,7 +52,8 @@ export function useInputContextMenu(onToast: (message: string) => void) {
     to: number;
     readOnly: boolean;
   } | null>(null);
-  const replaceRange = useCallback((el: HTMLInputElement | HTMLTextAreaElement, text: string, from: number, to: number) => {
+  const translationRange = useRef<{ from: number; to: number } | null>(null);
+  const replaceRange = useCallback((el: HTMLInputElement | HTMLTextAreaElement, text: string, from: number, to: number, focus = true) => {
     const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
     const next = String(el.value).slice(0, from) + text + String(el.value).slice(to);
@@ -61,8 +62,10 @@ export function useInputContextMenu(onToast: (message: string) => void) {
     else el.value = next;
     el.dispatchEvent(new Event('input', { bubbles: true }));
     const caret = from + text.length;
-    try { el.setSelectionRange(caret, caret); } catch { /* number 类型不支持选区 */ }
-    el.focus();
+    if (focus) {
+      try { el.setSelectionRange(caret, caret); } catch { /* number 类型不支持选区 */ }
+      el.focus();
+    }
   }, []);
 
   useEffect(() => {
@@ -126,10 +129,11 @@ export function useInputContextMenu(onToast: (message: string) => void) {
           });
         },
         selectAll: () => { input.focus(); input.select(); },
-        translate: () => setTranslate({
-          text: promptText, at: { x: event.clientX, y: event.clientY },
-          input, from: rangeFrom, to: rangeTo, readOnly
-        }),
+        translate: () => {
+          translationRange.current = { from: rangeFrom, to: rangeTo };
+          setTranslate({ text: promptText, at: { x: event.clientX, y: event.clientY },
+            input, from: rangeFrom, to: rangeTo, readOnly });
+        },
         normalizePunctuation: () => {
           const next = normalizePromptPunctuation(promptText);
           if (next === promptText) { onToast('这段标点已是英文写法'); return; }
@@ -199,9 +203,16 @@ export function useInputContextMenu(onToast: (message: string) => void) {
         at={translate?.at || null}
         onClose={() => setTranslate(null)}
         onToast={onToast}
+        onUpdate={translate ? next => {
+          const range = translationRange.current;
+          if (!range || translate.readOnly || !translate.input.isConnected) return;
+          replaceRange(translate.input, next, range.from, range.to, false);
+          range.to = range.from + next.length;
+        } : undefined}
         onApply={translate ? next => {
           // 覆盖触发翻译时的那段原文（选中范围或整框），走同一套受控写入。
-          if (!translate.readOnly) replaceRange(translate.input, next, translate.from, translate.to);
+          const range = translationRange.current;
+          if (!translate.readOnly && range) replaceRange(translate.input, next, range.from, range.to, false);
           setTranslate(null);
         } : undefined}
       />

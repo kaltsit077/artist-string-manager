@@ -1,11 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Library, ListTree, Lock, LockOpen, Split } from 'lucide-react';import {
-  SEGMENT_TEMPLATES, countSegmentsTags, countTags, dedupeTag, groupPromptTags, movePromptTagGroup, removeTag, reweightTag,
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, Languages, Library, ListTree, Lock, LockOpen, Split } from 'lucide-react';import {
+  SEGMENT_TEMPLATES, countSegmentsTags, countTags, dedupePromptSegments, dedupeTag, groupPromptTags, movePromptTagGroup, removeTag, reweightTag,
   type PromptSegment, type PromptSegmentPreset
 } from '../../lib/format';
 import { TagSuggestTextarea } from '../ui/TagSuggestTextarea';
 import { RowDragHandle, useRowDrag } from '../ui/useRowDrag';
 import { PromptTagList } from './PromptTagList';
+import { TranslateCard } from '../ui/TranslateCard';
+import '../../styles/prompt-workspace.css';
 
 /** 随内容增高的文本框：不再固定几行，窗口内放得下多少就显示多少。 */
 export function AutoTextarea(props: {
@@ -77,6 +79,8 @@ export function PromptSegments(props: {
   const { segments, field = 'text', id, disabled, showPresets = true, presets, onChange, onAdd, onRemove, onMove, onSplit, onPick, onClear,
     onSavePreset, onApplyPreset, onDeletePreset, onCopy, copyLabel, dictSuggest = false } = props;
   const total = countSegmentsTags(segments);
+  const deduped = useMemo(() => dedupePromptSegments(segments, field), [segments, field]);
+  const hasDuplicates = deduped.some((segment, index) => segment !== segments[index]);
   const offCount = segments.filter(item => item.enabled === false).length;
   const areas = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const items = useRef<Record<string, HTMLElement | null>>({});
@@ -94,7 +98,7 @@ export function PromptSegments(props: {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   // 词条清单的展开态同样只在当前会话：默认收起，避免 90 多条把窗口撑满。
   const [openTags, setOpenTags] = useState<Record<string, boolean>>({});
-  const [stickyIds, setStickyIds] = useState<string[]>([]);
+  const [translation, setTranslation] = useState<{ id: string; text: string; at: { x: number; y: number } } | null>(null);
 
   // 下拉只负责「选哪个」；真正替换分段要点右边的「应用」。
   // 选中态不跟着内容变：保存新预设、应用完都保持当前选择，想再应用一次直接再点「应用」。
@@ -185,31 +189,10 @@ export function PromptSegments(props: {
     revealInBody(el);
   };
 
-  useEffect(() => {
-    const list = listRef.current;
-    if (!list) return;
-    const root = list.closest('.cw-win-body') as HTMLElement | null;
-    if (!root) return;
-    const update = () => {
-      const rootTop = root.getBoundingClientRect().top;
-      const stickyHeight = Math.min(stickyIds.length, 6) * 28;
-      const passed = segments.filter(segment => {
-        const item = items.current[segment.id];
-        const head = item?.querySelector('.pseg-head');
-        return Boolean(head && (head as HTMLElement).getBoundingClientRect().top < rootTop + stickyHeight + 2);
-      }).map(segment => segment.id);
-      setStickyIds(prev => prev.length === passed.length && prev.every((id, i) => id === passed[i]) ? prev : passed);
-    };
-    root.addEventListener('scroll', update, { passive: true });
-    const observer = new ResizeObserver(update);
-    observer.observe(list);
-    update();
-    return () => { root.removeEventListener('scroll', update); observer.disconnect(); };
-  }, [segments, field, stickyIds.length]);
-
   return (
       <div className="pseg">
       {showPresets && (
+        <details className="pseg-settings"><summary>分段预设</summary>
         <div className="pseg-presets">
           <span className="muted small-text">分段预设</span>
           <input className="pseg-preset-name" value={presetName} aria-label="新预设名称"
@@ -238,22 +221,21 @@ export function PromptSegments(props: {
           <button type="button" className="mini danger" disabled={!deleteId}
             title={deleteId ? `删除预设「${deleteName}」` : '没有可删除的预设'}
             onClick={() => deleteId && onDeletePreset(deleteId)}>删除</button>
-        </div>
+        </div></details>
       )}
 
-      {stickyIds.length > 0 && <div className="pseg-sticky-stack" aria-label="已滚过的提示词分段">
-        {stickyIds.map(id => {
-          const segment = segments.find(item => item.id === id);
-          if (!segment) return null;
-          const index = segments.findIndex(item => item.id === id);
-          return <button type="button" className="pseg-sticky-row" key={id}
+      {segments.length > 1 && <div className="pseg-navigation" aria-label="分段导航">
+        {segments.map((segment, index) => {
+          const id = segment.id;
+          return <button type="button" className={segment.enabled === false ? 'is-off' : ''} key={id}
             title={`回到分段 ${index + 1}`}
             onClick={() => {
               // 目标落在 sticky 行下面，别刚滚过去就被自己挡住。
               const head = items.current[id]?.querySelector('.pseg-head') as HTMLElement | null;
-              scrollBodyTo(head, Math.min(stickyIds.length, 6) * 28 + 6);
+              setCollapsed(prev => ({ ...prev, [id]: false }));
+              scrollBodyTo(head, 40);
             }}>
-            <ChevronRight size={12}/><span className="pseg-index">{index + 1}</span><span className="pseg-sticky-name">{segment.name || `分段 ${index + 1}`}</span>
+            <span className="pseg-index">{index + 1}</span><span>{segment.name || `分段 ${index + 1}`}</span>
           </button>;
         })}
       </div>}
@@ -299,6 +281,11 @@ export function PromptSegments(props: {
                   <span>启用</span>
                 </label>
                 <span className="pseg-tools">
+                  <button type="button" className="pseg-tool" title="逐词翻译与编辑" aria-label={`翻译第 ${index + 1} 段`}
+                    disabled={disabled || !segment[field]?.trim()} onClick={event => {
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      setTranslation({ id: segment.id, text: segment[field] || '', at: { x: rect.left, y: rect.bottom } });
+                    }}><Languages size={13}/></button>
                   <button type="button" className="pseg-tool" title="从词库取词" aria-label={`从词库取词到第 ${index + 1} 段`}
                     onClick={() => onPick(segment.id)}>
                     <Library size={12} />
@@ -320,9 +307,7 @@ export function PromptSegments(props: {
                   <button type="button" className="pseg-tool" title="下移" aria-label={`下移第 ${index + 1} 段`}
                     disabled={index === segments.length - 1} onClick={() => onMove(segment.id, 1)}>↓</button>
                   <button type="button" className="pseg-tool danger"
-                    title={segments.length > 1
-                      ? (index === 0 ? '删除这一段，内容并入下一段' : '删除这一段，内容并入上一段')
-                      : '删除最后一段'}
+                    title="删除此段及其内容"
                     aria-label={`删除第 ${index + 1} 段`} onClick={() => onRemove(segment.id)}>×</button>
                 </span>
               </span>
@@ -368,6 +353,11 @@ export function PromptSegments(props: {
           ))}
         </span>
         <span className="grow" />
+        <button type="button" className="mini" disabled={disabled || !hasDuplicates}
+          title="按逗号和换行去重，保留启用分段中第一次出现的词及权重"
+          onClick={() => deduped.forEach((segment, index) => {
+            if (segment !== segments[index]) onChange(segment.id, { [field]: segment[field] });
+          })}>去重</button>
         {segments.length > 1 && (
           <button type="button" className="mini"
             onClick={() => setCollapsed(allCollapsed ? {} : Object.fromEntries(segments.map(s => [s.id, true])))}>
@@ -378,6 +368,10 @@ export function PromptSegments(props: {
         {onCopy && <button type="button" className="linklike" onClick={onCopy}>{copyLabel || '复制提示词'}</button>}
         <span className="muted small-text">{segments.length} 段 · {total} 词条{offCount ? ` · ${offCount} 段未启用` : ''} · 从上到下合并</span>
       </footer>
+      <TranslateCard open={Boolean(translation)} text={translation?.text || ''} at={translation?.at || null}
+        onClose={() => setTranslation(null)} onToast={() => {}}
+        onUpdate={translation ? text => onChange(translation.id, { [field]: text }) : undefined}
+        onApply={translation ? text => { onChange(translation.id, { [field]: text }); setTranslation(null); } : undefined}/>
     </div>
   );
 }

@@ -11,8 +11,9 @@ export function ComicPromptPreset({ onInsert }: { onInsert: (segments: PromptSeg
   const presets = comicPresetsFromGroups(groups);
   const preset = presets[index] || presets[0];
   if (!preset) return null;
-  return <section className="comic-prompt-preset">
-    <h3>漫画预设</h3>
+  return <details className="comic-prompt-preset">
+    <summary>漫画预设</summary>
+    <div className="comic-prompt-preset-body">
     <div className="comic-layout-presets">{presets.map((item, i) =>
       <button type="button" key={item.name} className={i === index ? 'primary' : 'ghost'}
         onClick={() => { setIndex(i); setContents([]); }}>
@@ -26,5 +27,6 @@ export function ComicPromptPreset({ onInsert }: { onInsert: (segments: PromptSeg
       { ...newSegment('漫画布局'), text: preset.prompt },
       ...preset.panels.map((_, i) => ({ ...newSegment(`漫画第 ${i + 1} 格`), text: contents[i] || '' }))
     ])}>加入提示词分段</button>
-  </section>;
+    </div>
+  </details>;
 }

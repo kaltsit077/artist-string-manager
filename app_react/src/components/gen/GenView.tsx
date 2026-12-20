@@ -17,7 +17,7 @@ import { ComicPromptPreset } from './ComicPromptPreset';
 import {
   DEFAULT_SEGMENTS, appendTags, backfillSegments, buildPrompt, cleanField, cloneSegments, countSegmentsTags,
   fillPresetSegments, groupPromptTags,
-  newPresetId, newSegment, normalizeNegativeSegments, normalizePromptPunctuation, normalizeSegmentPresets, normalizeSegments, removeSegment, splitPromptTags,
+  newPresetId, newSegment, normalizeNegativeSegments, normalizePromptPunctuation, normalizeSegmentPresets, normalizeSegments, splitPromptTags,
   parseTagWeight, tagKey,
   sizeKeysFromPixels, numericBackfill,
   type OutputMode, type PromptSegment, type PromptSegmentPreset
@@ -417,16 +417,10 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       setter(prev => prev.map(item => item.id === id ? { ...item, ...patch } : item)),
     add: (name?: string, group?: string) =>
       setter(prev => [...prev, newSegment(name || `${label} ${prev.length + 1}`, group || '')]),
-    // 删除不丢内容：先并进相邻段（首段并入下一段，其余并入上一段），最后一段才真的移除。
+    // 删除整块会同时移除该块正文。
     remove: (id: string) => {
-      const at = current.findIndex(item => item.id === id);
-      if (at < 0) return;
-      const source = current[at];
-      const target = current[at > 0 ? at - 1 : at + 1];
-      setter(prev => removeSegment(prev, id, field));
-      if (current.length <= 1) return;
-      const disabled = target && target.enabled !== false && source.enabled === false;
-      toast(`已并入${at > 0 ? '上一段' : '下一段'}${disabled ? '，该段保持停用' : ''}`);
+      setter(prev => prev.filter(item => item.id !== id));
+      toast('已删除分段');
     },
     move: (id: string, delta: -1 | 1) => setter(prev => {
       const at = prev.findIndex(item => item.id === id);

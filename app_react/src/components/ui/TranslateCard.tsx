@@ -21,8 +21,9 @@ export function TranslateCard(props: {
   onToast: (message: string) => void;
   /** 把规范化后的正文覆盖回原文（选中范围或整段）。不传则不显示「应用」。 */
   onApply?: (text: string) => void;
+  onUpdate?: (text: string) => void;
 }) {
-  const { open, text, at, onClose, onToast, onApply } = props;
+  const { open, text, at, onClose, onToast, onApply, onUpdate } = props;
   const api = getApi();
   const box = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState<TranslateRow[]>([]);
@@ -34,6 +35,7 @@ export function TranslateCard(props: {
   const seqRef = useRef<Record<string, number>>({});
   // 在飞的重翻任务：「应用」前先等它们落地，避免写回点击瞬间的旧文本。
   const pendingRef = useRef<Set<Promise<void>>>(new Set());
+  const timers = useRef<Record<string, number>>({});
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -66,14 +68,23 @@ export function TranslateCard(props: {
       .then(result => {
         if (!alive) return;
         // fillTranslations 原地改了这些行对象；复制一份触发重渲染。
-        rowsRef.current = initial.map(row => ({ ...row }));
-        setRows(rowsRef.current);
+        commitRows(current => current.map((row, i) => ({
+          ...row,
+          zh: touchedRef.current.has(`${i}:zh`) ? row.zh : initial[i].zh,
+          en: touchedRef.current.has(`${i}:en`) ? row.en : initial[i].en,
+          from: initial[i].from
+        })));
         setError(result.error);
       })
       .catch((e: any) => { if (alive) setError(String(e?.message || e)); })
       .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
-  }, [open, text, api]);
+    return () => {
+      alive = false;
+      Object.values(timers.current).forEach(window.clearTimeout);
+      timers.current = {};
+      seqRef.current = {};
+    };
+  }, [open, text, api, commitRows]);
 
   // 位置按浮层实测宽高夹回视口；先落在光标下方，下面放不下就翻到上方。
   useEffect(() => {
@@ -116,9 +127,19 @@ export function TranslateCard(props: {
   // 另一侧没被手改过时才发请求——手改过的字永远不被自动译文覆盖。
   const editCell = (index: number, side: TranslateSide, value: string) => {
     touchedRef.current.add(`${index}:${side}`);
+    touchedRef.current.delete(`${index}:${side === 'zh' ? 'en' : 'zh'}`);
+    seqRef.current[`${index}:${side}`] = (seqRef.current[`${index}:${side}`] || 0) + 1;
+    const opposite = `${index}:${side === 'zh' ? 'en' : 'zh'}`;
+    seqRef.current[opposite] = (seqRef.current[opposite] || 0) + 1;
     commitRows(prev => prev.map((row, i) => i === index ? { ...row, [side]: value } : row));
+    const slot = `${index}:${side}`;
+    window.clearTimeout(timers.current[slot]);
+    timers.current[slot] = window.setTimeout(() => blurCell(index, side), 600);
   };
   const blurCell = (index: number, side: TranslateSide) => {
+    const timer = `${index}:${side}`;
+    window.clearTimeout(timers.current[timer]);
+    delete timers.current[timer];
     if (!api) return;
     const row = rowsRef.current[index];
     if (!row) return;
@@ -133,9 +154,14 @@ export function TranslateCard(props: {
     const task = retranslateLine(api, source, side)
       .then(result => {
         if (!result || seqRef.current[slot] !== seq) return;
-        commitRows(prev => prev.map((item, i) => i === index ? { ...item, [target]: result, from: 'google' } : item));
+        const next = rowsRef.current.map((item, i) => i === index ? { ...item, [target]: result, from: 'google' as const } : item);
+        commitRows(() => next);
+        if (onUpdate && next.every(item => item.en.trim())) onUpdate(rowsToPrompt(next));
       })
-      .catch((e: any) => onToast(`重翻失败：${String(e?.message || e)}`))
+      .catch((e: any) => {
+        setError(`翻译失败：${String(e?.message || e)}`);
+        onToast(`翻译失败：${String(e?.message || e)}`);
+      })
       .finally(() => {
         pendingRef.current.delete(task);
         if (seqRef.current[slot] !== seq) return;
@@ -215,13 +241,13 @@ export function TranslateCard(props: {
       </div>
       <footer className="xlate-foot">
         <span className="muted small-text" title="改字后失焦会自动重翻另一侧；你手改过的那一侧不会被自动译文覆盖。应用写英文行，词条之间用逗号分隔。">
-          改字重翻另一侧（手改保留）· 应用写英文（逗号分隔）
+          每个逗号对应一条，修改后自动翻译并写回
         </span>
         <span className="grow" />
         <button type="button" className="ghost small" onClick={() => copyLines('zh')} disabled={!translated}>复制中文</button>
         <button type="button" className="ghost small" onClick={() => copyLines('en')} disabled={!translated}>复制英文</button>
         {onApply && <button type="button" className="primary small" onClick={() => void apply()} disabled={!rows.length || applying}>
-          <Check size={13} aria-hidden="true" /> {applying ? '应用中…' : '应用'}
+          <Check size={13} aria-hidden="true" /> {applying ? '保存中…' : '完成'}
         </button>}
       </footer>
     </div>,

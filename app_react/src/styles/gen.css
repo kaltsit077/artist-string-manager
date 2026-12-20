@@ -165,7 +165,7 @@ button.net-chip:disabled { cursor: default; }
 .history-rename { display: flex; gap: var(--gap-2); margin: var(--gap-2) 0; }
 .history-rename input { flex: 1; min-width: 0; }
 /* 提示词分段：每段一张卡，名称可改、可增删、可上下移；文本框随内容增高 */
-.pseg { display: flex; flex-direction: column; gap: var(--gap-3); min-height: 0; }
+.pseg { display: flex; flex-direction: column; gap: var(--gap-2); min-height: 0; }
 .pseg-list { display: flex; flex-direction: column; gap: var(--gap-3); }
 .pseg-item {
   border: 1px solid var(--border); border-radius: var(--r-md);

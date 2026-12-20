@@ -325,6 +325,21 @@ export function dedupeTag(text: string, key: string): string {
   return mapPromptTags(text, chunk => (chunk.key === key && chunk.index > 0) ? null : chunk.body);
 }
 
+/** 按逗号和换行识别词条，保留启用分段中首次出现的词及其权重。 */
+export function dedupePromptSegments(segments: PromptSegment[], field: 'text' | 'negative'): PromptSegment[] {
+  const seen = new Set<string>();
+  return segments.map(segment => {
+    if (segment.enabled === false) return segment;
+    let removed = false;
+    const value = mapPromptTags(segment[field] || '', chunk => {
+      if (seen.has(chunk.key)) { removed = true; return null; }
+      seen.add(chunk.key);
+      return chunk.body;
+    });
+    return removed ? { ...segment, [field]: value } : segment;
+  });
+}
+
 /**
  * 把归一组 key 的所有出现（各自权重原样带着）整体搬到 targetKey 组的位置。
  * 词条清单的一行就是一组（重复项合成一行），拖动一行 = 整组移动，正文顺序随之改变。
