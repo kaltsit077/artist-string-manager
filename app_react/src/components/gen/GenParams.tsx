@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { PromptSegments } from './PromptSegments';
+import { ReferenceLibrary } from './ReferenceLibrary';
 import type { PromptSegment, PromptSegmentPreset } from '../../lib/format';
 
 export type GenTab = 'text' | 'image' | 'enhance';
@@ -144,6 +145,7 @@ export function GenParams(props: {
   const addRefFiles = async (files: FileList | null) => {
     if (!files?.length) return;
     const api = (window as any).artistApp;
+    const added: any[] = [];
     for (const file of Array.from(files).slice(0, 8)) {
       try {
         const path = api?.filePath?.(file);
@@ -152,9 +154,10 @@ export function GenParams(props: {
         const ref = referenceMode === 'vibe'
           ? { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, base64, infoExtracted: 1, strength: 1 }
           : { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, base64, type: refKind || 'character', strength: 1, fidelity: 0.5 };
-        setRefs([...(referenceMode === 'vibe' ? (value.vibeImages || []) : (value.preciseReferences || [])), ref]);
+        added.push(ref);
       } catch {}
     }
+    if (added.length) setRefs([...refs, ...added]);
     if (refInput.current) refInput.current.value = '';
   };
   const updateRef = (id: string, patch: any) => setRefs(refs.map(ref => ref.id === id ? { ...ref, ...patch } : ref));
@@ -269,6 +272,7 @@ export function GenParams(props: {
           </div>
           {referenceMode !== 'none' && (
             <div className="ref-list">
+              <ReferenceLibrary key={referenceMode} kind={referenceMode} refs={refs} refType={refKind} onAdd={setRefs}/>
               {referenceMode === 'precise' && (
                 <select value={refKind} onChange={e => setRefKind(e.target.value)} aria-label="参考类型">
                   <option value="">选择参考类型</option>
@@ -278,7 +282,7 @@ export function GenParams(props: {
               <div className="ref-thumbs">
                 {refs.map(ref => (
                   <div className="ref-thumb-wrap" key={ref.id}>
-                    <img src={`data:image/png;base64,${ref.base64}`} alt="参考图" />
+                    {ref.preview ? <img src={ref.preview} alt="参考图" /> : !ref.encoded && <img src={`data:image/png;base64,${ref.base64}`} alt="参考图" />}
                     <div className="ref-thumb-actions">
                       <label className="mini">强度 <input type="number" min={0} max={referenceMode === 'vibe' ? 1 : 5} step={0.1}
                         value={ref.strength ?? 1} onChange={e => updateRef(ref.id, { strength: Number(e.target.value) })} /></label>
