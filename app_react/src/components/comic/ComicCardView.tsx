@@ -147,8 +147,8 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const [sizes, setSizes] = useState<Array<{ w: number; h: number }>>([]);
   /** 发送到卡片要现成成像，大图解码需要几百毫秒：按钮上给出进度，避免连点与「没反应」。 */
   const [sending, setSending] = useState<'comic' | 'textcard' | ''>('');
-  /** 生成历史「添加」状态：默认开——点缩略图直接叠加 / 拼接并切换；关掉后点击只换底图 / 第一张。 */
-  const [addMode, setAddMode] = useState(true);
+  /** 图片工具「添加」状态：默认关——点历史图 / 导入图片都整张替换；按下「添加」后才追加（叠加 / 拼接），历史图再点可移出。 */
+  const [addMode, setAddMode] = useState(false);
 
   // ===== 文字卡片：模板专属状态 =====
   const [textAvatar, setTextAvatar] = useState('');
@@ -310,6 +310,33 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     if (tool === 'image') resetImageTransform();
   };
 
+  // ===== 图片工具：放入画面的唯一入口（本地导入 / 生成历史共用） =====
+  /** 整张替换：只留这一张，合成方式归位到覆盖叠加。默认行为。 */
+  const replaceImagePicture = (data: string, historyFile?: string) => {
+    setPictures([newPicture(data, undefined, historyFile)]);
+    setCompose('overlay');
+    setCropTarget(null);
+    setSelectedImage(false);
+    resetImageTransform();
+  };
+  /** 追加到画面：按当前合成方式叠加或拼接；已在画面里的历史图不重复加。 */
+  const appendImagePicture = (data: string, historyFile?: string) => {
+    setPictures(prev => {
+      if (!prev.length) return [newPicture(data, undefined, historyFile)];
+      if (historyFile && prev.some(picture => picture.historyFile === historyFile)) return prev;
+      if (compose === 'stitch') return [...prev, newPicture(data, undefined, historyFile)];
+      const step = Math.min(prev.length * 4, 24);
+      return [...prev, newPicture(data, { x: 50 + step, y: 50 + step, w: DEFAULT_OVERLAY.w }, historyFile)];
+    });
+    setSelectedImage(false);
+    resetImageTransform();
+  };
+  /** 按「添加」开关决定替换还是追加；本地导入与生成历史两个入口都走这里，行为一致。 */
+  const placeImagePicture = (data: string, historyFile?: string) => {
+    if (addMode) appendImagePicture(data, historyFile);
+    else replaceImagePicture(data, historyFile);
+  };
+
   // ===== 共用：导入 / 拖入（按当前模板走各自语义） =====
   const uploadFiles = async (files: File[]) => {
     if (!files.length) return;
@@ -325,11 +352,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     const data = await readImage(files[0]);
     if (!data) return;
     if (tool === 'image') {
-      setPictures([newPicture(data)]);
-      setCompose('overlay');
-      setCropTarget(null);
-      setSelectedImage(false);
-      resetImageTransform();
+      placeImagePicture(data);
       return;
     }
     setPictures([newPicture(data)]);
@@ -339,34 +362,17 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     setSelectedImage(false);
   };
 
-  // ===== 共用：生成历史（三个模板各自的点击语义） =====
-  const addOrToggleHistoryImage = async (file: string) => {
-    if (pictures.some(picture => picture.historyFile === file)) {
+  // ===== 图片工具：生成历史点击（与本地导入共用 placeImagePicture） =====
+  const pickImageHistory = (file: string) => {
+    // 添加开启时，再点已在画面里的历史图 = 移出；未开启时点图一律整张替换，不做移出。
+    if (addMode && pictures.some(picture => picture.historyFile === file)) {
       setPictures(prev => prev.filter(picture => picture.historyFile !== file));
       return;
     }
-    const data = await historyImageDataUrl(file);
-    if (!data) return;
-    setPictures(prev => {
-      if (prev.some(picture => picture.historyFile === file)) return prev;
-      if (!prev.length) return [newPicture(data, undefined, file)];
-      if (compose === 'stitch') return [...prev, newPicture(data, undefined, file)];
-      const step = Math.min(prev.length * 4, 24);
-      return [...prev, newPicture(data, { x: 50 + step, y: 50 + step, w: DEFAULT_OVERLAY.w }, file)];
-    });
-    resetImageTransform();
-  };
-  /** 关闭添加状态后：只切换底图 / 第一张，其余覆盖层或拼接项保留。 */
-  const switchBaseHistoryImage = async (file: string) => {
-    const data = await historyImageDataUrl(file);
-    if (!data) return;
-    setPictures(prev => (prev.length ? [newPicture(data, undefined, file), ...prev.slice(1)] : [newPicture(data, undefined, file)]));
-    resetImageTransform();
-    setSelectedImage(false);
-  };
-  const pickImageHistory = (file: string) => {
-    if (addMode) void addOrToggleHistoryImage(file);
-    else void switchBaseHistoryImage(file);
+    void (async () => {
+      const data = await historyImageDataUrl(file);
+      if (data) placeImagePicture(data, file);
+    })();
   };
 
   const dropHistoryAvatar = async (file: string, apply: (avatar: string) => void) => {
@@ -653,7 +659,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const uploadTitle = tool === 'comic'
     ? '上传漫画图片，可多选追加'
     : tool === 'image'
-      ? '导入一张图片，替换当前画面（不拼接）'
+      ? (addMode ? '导入一张图片，追加到当前画面（叠加 / 拼接）' : '导入一张图片，整张替换当前画面')
       : '上传 / 更换文字卡片配图';
   const uploadMain = tool === 'comic'
     ? (pictures.length ? `已选 ${pictures.length} 张 · 点击追加` : '上传漫画图片')
@@ -663,7 +669,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const uploadHint = tool === 'comic'
     ? '可多选，按顺序拼接；也可直接拖入预览'
     : tool === 'image'
-      ? (pictures.length ? '替换当前画面（不拼接）' : '选一张图，或直接拖入画布')
+      ? (addMode ? '追加到当前画面（叠加 / 拼接）' : (pictures.length ? '整张替换当前画面' : '选一张图，或直接拖入画布'))
       : '左图右文，图片按封面裁切；可拖入';
 
   const textPanel = <TextLayerPanel
@@ -795,9 +801,9 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
           </div>
           <p className="comic-hint">{pictures.length > 1
             ? (compose === 'overlay'
-                ? `第 1 张是底图铺满画布，其余 ${pictures.length - 1} 张作为「覆盖层」叠在上面：每张可在左栏单独裁剪（只截取框内部分覆盖上来）、调「大小」滑杆，在画布上直接拖覆盖层改位置；缩放与位置滑杆作用于底图；导出与预览同一份。「导入图片」会替换全部已选，只留一张。`
-                : `第 1 → 第 ${pictures.length} 张按顺序${direction === 'horizontal' ? '自左向右' : '自上而下'}拼接：画布随拼接结果自动变大；每张可在左栏单独裁剪、排序、删除与调${axisLabel}位置（也可直接在画布上拖那一张）；缩放与${direction === 'horizontal' ? '水平' : '垂直'}位置作用于整张拼接结果，导出与预览用同一份。「导入图片」会替换全部已选，只留一张。`)
-            : '缩放不锁档位（0.2×–8×）：滑杆、滚轮或拖画面四角连续缩放；拖动图片调整位置；导出与预览用同一份缩放和位置。默认只编辑这一张、不拼接；点左栏「生成历史」里的图片直接加入画面（再点移出），也可关闭「添加」后只切换底图。'}</p>
+                ? `第 1 张是底图铺满画布，其余 ${pictures.length - 1} 张作为「覆盖层」叠在上面：每张可在左栏单独裁剪（只截取框内部分覆盖上来）、调「大小」滑杆，在画布上直接拖覆盖层改位置；缩放与位置滑杆作用于底图；导出与预览同一份。${addMode ? '「添加」已开：导入图片 / 点历史图会追加到画面' : '导入图片 / 点历史图会整张替换，只留一张'}。`
+                : `第 1 → 第 ${pictures.length} 张按顺序${direction === 'horizontal' ? '自左向右' : '自上而下'}拼接：画布随拼接结果自动变大；每张可在左栏单独裁剪、排序、删除与调${axisLabel}位置（也可直接在画布上拖那一张）；缩放与${direction === 'horizontal' ? '水平' : '垂直'}位置作用于整张拼接结果，导出与预览用同一份。${addMode ? '「添加」已开：导入图片 / 点历史图会追加到画面' : '导入图片 / 点历史图会整张替换，只留一张'}。`)
+            : '缩放不锁档位（0.2×–8×）：滑杆、滚轮或拖画面四角连续缩放；拖动图片调整位置；导出与预览用同一份缩放和位置。默认只编辑这一张；导入图片 / 点左栏「生成历史」里的图片会整张替换当前画面，要叠加 / 拼接请打开「添加」。'}</p>
         </section>
       </> : <>
         <section className="comic-fields">
@@ -1004,10 +1010,10 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             {tool === 'image' && <>
               <p className="comic-assets-note">
                 {addMode
-                  ? '点击图片直接加入 / 再点移出（按当前合成方式叠加或拼接）'
-                  : '添加已关闭：点击图片只切换底图 / 第一张图'}
+                  ? '点击图片加入画面 / 再点移出（按当前合成方式叠加或拼接）'
+                  : '点击图片整张替换当前画面'}
                 <button type="button" className={`ghost xs${addMode ? ' is-on' : ''}`} aria-pressed={addMode}
-                  title={addMode ? '添加状态：点击图片直接叠加 / 拼接；点此关闭，只切换底图' : '只切换底图：点此打开添加状态'}
+                  title={addMode ? '添加已开：点击图片叠加 / 拼接，再点移出；点此关闭，恢复整张替换' : '默认整张替换：点此打开添加，点击图片才叠加 / 拼接'}
                   onClick={() => setAddMode(value => !value)}>添加</button>
               </p>
               <HistoryList items={historyImages} active={active} picked={addedHistoryFiles}
