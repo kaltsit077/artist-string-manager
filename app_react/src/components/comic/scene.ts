@@ -13,7 +13,7 @@
 import type { CropRect } from '../../lib/image-edit';
 
 /** 漫画气泡样式。none = 纯文字，其余六种共用同一套 canvas 绘制（paint.ts#drawBubble）。 */
-export type BubbleStyle = 'none' | 'speech' | 'thought' | 'shout' | 'narration' | 'duo' | 'sms';
+export type BubbleStyle = 'none' | 'speech' | 'thought' | 'shout' | 'narration' | 'duo' | 'sms' | 'oval' | 'box' | 'whisper' | 'electric';
 
 /** 面板选项：键与绘制分支一一对应，新增样式只在这里和 paint.ts#drawBubble 各加一处。 */
 export const BUBBLE_STYLES: Array<{ key: BubbleStyle; label: string }> = [
@@ -24,6 +24,10 @@ export const BUBBLE_STYLES: Array<{ key: BubbleStyle; label: string }> = [
   { key: 'narration', label: '叙述' },
   { key: 'duo', label: '双人' },
   { key: 'sms', label: '短信' }
+  , { key: 'oval', label: '椭圆' }
+  , { key: 'box', label: '方框旁白' }
+  , { key: 'whisper', label: '悄悄话' }
+  , { key: 'electric', label: '闪电' }
 ];
 
 export type SceneText = {

@@ -286,6 +286,23 @@ function drawBubble(ctx: CanvasRenderingContext2D, box: Box, style: BubbleStyle)
   const w = box.w + pad * 2, h = box.h + pad * 2;
   const line = Math.max(1.5, Math.min(w, h) * 0.035);
   ctx.save();
+  if (style === 'oval' || style === 'box' || style === 'whisper' || style === 'electric') {
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = '#23201d';
+    ctx.lineWidth = line;
+    ctx.beginPath();
+    if (style === 'box') ctx.rect(x, y, w, h);
+    else if (style === 'electric') {
+      const vertices = [[0, .12], [.92, 0], [.83, .38], [1, .35], [.88, .9], [.12, 1], [.2, .62], [0, .68]];
+      vertices.forEach(([vx, vy], i) => ctx[i ? 'lineTo' : 'moveTo'](x + vx * w, y + vy * h));
+      ctx.closePath();
+    } else ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (style === 'whisper') ctx.setLineDash([line * 2, line * 2]);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
   ctx.lineJoin = 'round';
   const shapes = bubbleShapes(box, style);
   // 先画深一号的完整轮廓，再画白色本体盖住内部，描边自然成形且各处等宽。

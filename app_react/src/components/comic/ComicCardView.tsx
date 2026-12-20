@@ -29,6 +29,7 @@ import {
   readImage, blobToDataUrl, downloadUrl, historyImageDataUrl
 } from './useComicShared';
 import type { ComicPreview } from './useComicShared';
+import { ComicLayoutEditor } from './ComicLayoutEditor';
 import './comic.css';
 
 /**
@@ -89,6 +90,7 @@ const initialCard: ComicCardState = {
 export function ComicCardView({ active = true }: { active?: boolean }) {
   // ===== 共用状态（三模板同一份） =====
   const [tool, setTool] = useState<Tool>('comic');
+  const [layoutEditor, setLayoutEditor] = useState(false);
   const [pictures, setPictures] = useState<StitchedPicture[]>([]);
   const textLayers = useTextLayers();
   const marksHook = useBrushMarks();
@@ -648,6 +650,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
 
   // ===== 切换模板只换中间画板，其余共用状态与面板保持 =====
   const switchTool = (next: Tool) => {
+    setLayoutEditor(false);
     if (next === tool) return;
     setTool(next);
     setCropTarget(null);
@@ -920,11 +923,13 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
 
   return <div className="comic-studio" style={active ? undefined : { display: 'none' }}>
     <nav className="comic-subnav" aria-label="图片创作模板">
-      <button type="button" className={tool === 'comic' ? 'is-active' : ''} aria-pressed={tool === 'comic'} onClick={() => switchTool('comic')}>漫画动态卡片</button>
-      <button type="button" className={tool === 'image' ? 'is-active' : ''} aria-pressed={tool === 'image'} onClick={() => switchTool('image')}>图片工具</button>
-      <button type="button" className={tool === 'textcard' ? 'is-active' : ''} aria-pressed={tool === 'textcard'} onClick={() => switchTool('textcard')}>文字卡片</button>
+      <button type="button" className={layoutEditor ? 'is-active' : ''} aria-pressed={layoutEditor} onClick={() => setLayoutEditor(true)}>漫画分镜</button>
+      <button type="button" className={!layoutEditor && tool === 'comic' ? 'is-active' : ''} aria-pressed={!layoutEditor && tool === 'comic'} onClick={() => switchTool('comic')}>漫画动态卡片</button>
+      <button type="button" className={!layoutEditor && tool === 'image' ? 'is-active' : ''} aria-pressed={!layoutEditor && tool === 'image'} onClick={() => switchTool('image')}>图片工具</button>
+      <button type="button" className={!layoutEditor && tool === 'textcard' ? 'is-active' : ''} aria-pressed={!layoutEditor && tool === 'textcard'} onClick={() => switchTool('textcard')}>文字卡片</button>
     </nav>
-    <div className={`comic-page${tool === 'image' ? ' image-tool-page' : tool === 'textcard' ? ' text-card-page' : ''}`}>
+    <div hidden={!layoutEditor}><ComicLayoutEditor /></div>
+    <div hidden={layoutEditor} className={`comic-page${tool === 'image' ? ' image-tool-page' : tool === 'textcard' ? ' text-card-page' : ''}`}>
       <ComicWorkbench
         assets={<>
           <label className={`comic-upload${drop.target === uploadDropId ? ' is-drag-over' : ''}`} title={uploadTitle}
@@ -1090,7 +1095,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
               onSelectText={selectText}
               onSelectImage={selectImage}
               onMoveText={(id, x, y) => patchText(id, { x, y })}
-              onResizeText={(id, fontSize) => patchText(id, { fontSize })}
+              onResizeText={(id, fontSize, vertical) => patchText(id, { fontSize, vertical })}
               onRotateText={(id, rotate) => patchText(id, { rotate })}
               onScaleImage={pictures.length ? next => patchCard({ scale: next }) : undefined}
               editingId={textLayers.editingId}
@@ -1260,7 +1265,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
               onSelectText={selectText}
               onSelectImage={selectImage}
               onMoveText={(id, x, y) => textLayers.patch(id, { x, y })}
-              onResizeText={(id, fontSize) => textLayers.patch(id, { fontSize })}
+              onResizeText={(id, fontSize, vertical) => textLayers.patch(id, { fontSize, vertical })}
               onRotateText={(id, rotate) => textLayers.patch(id, { rotate })}
               onScaleImage={next => setImageScaleValue(next)}
               onMoveImage={(patch: ImagePanPatch) => {
@@ -1323,7 +1328,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
                     onSelectText={selectText}
                     onSelectImage={selectImage}
                     onMoveText={(id, x, y) => textLayers.patch(id, { x, y })}
-                    onResizeText={(id, fontSize) => textLayers.patch(id, { fontSize })}
+                    onResizeText={(id, fontSize, vertical) => textLayers.patch(id, { fontSize, vertical })}
                     onRotateText={(id, rotate) => textLayers.patch(id, { rotate })}
                     onScaleImage={next => setTextScale(next)}
                     onMoveImage={(p: ImagePanPatch) => setTextPos(value => ({

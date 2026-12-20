@@ -71,7 +71,7 @@ export function CanvasStage(props: {
   /** 文字拖动：交回画布百分比，宿主直接写回数据。 */
   onMoveText?: (id: string, xPercent: number, yPercent: number) => void;
   /** 文字四角把手拖动：等比改字号（画布坐标），宿主写回 fontSize。 */
-  onResizeText?: (id: string, fontSize: number) => void;
+  onResizeText?: (id: string, fontSize: number, vertical: boolean) => void;
   /** 文字上方圆点拖动：绕锚点旋转（度），宿主写回 rotate。 */
   onRotateText?: (id: string, rotate: number) => void;
   /** 图片四角把手 / 滚轮缩放：交回夹好的绝对倍率，宿主写回 scale。 */
@@ -412,7 +412,8 @@ export function CanvasStage(props: {
       }
       case 'resize-text': {
         const ratio = Math.hypot(point.x - current.opposite.x, point.y - current.opposite.y) / current.startDist;
-        onResizeText?.(current.id, clampFontSize(current.fontSize * ratio, scene.width));
+        const vertical = Math.abs(point.y - current.opposite.y) > Math.abs(point.x - current.opposite.x);
+        onResizeText?.(current.id, clampFontSize(current.fontSize * ratio, scene.width), vertical);
         // 被拖把手的对角保持不动：锚点随缩放绕对角移动（A' = A + (1 - s)(O - A)），再写回百分比位置。
         const anchorX = current.anchor.x + (1 - ratio) * (current.opposite.x - current.anchor.x);
         const anchorY = current.anchor.y + (1 - ratio) * (current.opposite.y - current.anchor.y);

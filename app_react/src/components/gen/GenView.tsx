@@ -13,6 +13,7 @@ import {
 } from '../../lib/gen-queue';
 import { confirmAction } from '../ui/Confirm';
 import { useLibrary } from '../../store/library';
+import { ComicPromptPreset } from './ComicPromptPreset';
 import {
   DEFAULT_SEGMENTS, appendTags, backfillSegments, buildPrompt, cleanField, cloneSegments, countSegmentsTags,
   fillPresetSegments, groupPromptTags,
@@ -1410,6 +1411,10 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     'reference', 'batch', 'img2img']);
   /** 画布窗口与工具条下拉共用同一份表单：按模块只渲染该模块的控件，不维护两套实现。 */
   const paramModule = (id: GenCanvasModule) => (
+    <>
+    {id === 'prompts' && <ComicPromptPreset onInsert={next => setSegments(old => [
+      ...old.filter(segment => segment.text.trim() || segment.negative?.trim()), ...next
+    ])}/>}
     <GenParams options={options} value={params} onChange={updateParams}
       segments={segments} presets={presets}
       onSegmentChange={textOps.change} onSegmentAdd={textOps.add}
@@ -1432,6 +1437,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       onCopyPrompt={copyPrompt}
       onCopyNegative={copyNegative}
       onlyModule={id} />
+    </>
   );
   const renderCanvasModule = (id: CanvasModuleId) => {
     if (PARAM_MODULES.has(id)) return paramModule(id as GenCanvasModule);

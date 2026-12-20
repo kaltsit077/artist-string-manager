@@ -9,6 +9,7 @@ import { getApi } from '../lib/api';
 import { clearThumb, invalidateList } from '../lib/thumbs';
 import { groupLabel, isDescendantGroup, dedupeTags, dissolveGroup as planDissolve, groupSubtree, tagIndexOf, removeTagsByIdentity } from '../lib/domain';
 import type { ComboRecord, Entry, Groups, Section, Tag } from '../types';
+import { COMIC_GROUP, COMIC_PRESETS } from '../lib/comic-presets';
 
 type PersistOptions = { persist?: boolean };
 
@@ -195,6 +196,23 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     if (options.persist === false) { applyGroups(draft); return; }
     await persistGroups(draft);
   }, [applyGroups, persistGroups]);
+
+  const comicSeeded = useRef(false);
+  useEffect(() => {
+    if (!ready || comicSeeded.current) return;
+    comicSeeded.current = true;
+    if (groupsRef.current[COMIC_GROUP]) return;
+    void mutate(draft => {
+      if (draft[COMIC_GROUP]) return;
+      draft[COMIC_GROUP] = {
+        layout: 'cards', sort_mode: 'asc',
+        tags: COMIC_PRESETS.map(preset => ({
+          display_name: preset.name, text: preset.prompt,
+          note: preset.panels.map((_, index) => `第${index + 1}格`).join('、')
+        }))
+      };
+    });
+  }, [ready, mutate]);
 
   const setCurrent = useCallback((name: string) => {
     setCurrentState(name);

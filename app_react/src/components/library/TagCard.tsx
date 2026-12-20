@@ -7,6 +7,8 @@ import { HistoryImagePicker } from '../ui/HistoryImagePicker';
 import { Overlay } from '../ui/Overlay';
 import type { Entry } from '../../types';
 import { DRAG_MIME, type DragPayload } from './GroupTree';
+import { COMIC_GROUP, comicPresetFromTag } from '../../lib/comic-presets';
+import { PanelPreview } from '../comic/PanelPreview';
 
 // 词条卡片：缩略图 + 名称（对齐旧版：卡片只显示名称，提示词与中文说明不铺在卡面上）。
 // 权重仅在 ≠1 时以角标出现，收藏仅在已收藏时以小星出现，其余元数据留在右键菜单与编辑器里。
@@ -118,8 +120,10 @@ export function TagCard(props: {
     event.dataTransfer.effectAllowed = 'move';
   };
 
+  const comicPreset = group === COMIC_GROUP ? comicPresetFromTag(tag) : undefined;
   const thumbInner = thumb
     ? <img src={thumb} alt="" loading="lazy" draggable={false} />
+    : comicPreset ? <span className="comic-tag-preview"><PanelPreview panels={comicPreset.panels}/></span>
     : <span className="tag-thumb-empty" aria-label="无预览图">＋</span>;
 
   if (layout === 'compact') {
