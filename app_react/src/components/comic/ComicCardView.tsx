@@ -24,6 +24,7 @@ import { LikeGlyph } from './LikeGlyph';
 import { LikerField, PersonField, type ComicPerson } from './PersonField';
 import { applyCrop as sharedApplyCrop, undoCrop, isCropped } from './usePictureEditor';
 import { ContextMenu, Modal } from '../ui/Modal';
+import { SearchSelect } from '../ui/SearchSelect';
 import {
   useComicPeople, useComicHistory, useHistoryThumbMenu, useComicDrop,
   readImage, blobToDataUrl, downloadUrl, historyImageDataUrl
@@ -127,6 +128,19 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   };
   const { characters, upsertPerson, renamePerson: renameSavedPerson, removePerson } = useComicPeople();
   const { images: historyImages } = useComicHistory(active);
+  // 生成历史按日期筛选：复用生图历史的 SearchSelect 日期下拉与「YYYY-MM-DD」口径。
+  // 三个工具共用这一份历史区，筛选放在共用区块里，切换模板不各写一版。
+  const [historyDay, setHistoryDay] = useState('');
+  const historyDates = useMemo(
+    () => [...new Set(historyImages.map(item => item.day))].sort().reverse(),
+    [historyImages]
+  );
+  const activeHistoryDay = historyDay && historyDates.includes(historyDay) ? historyDay : '';
+  const shownHistoryImages = useMemo(
+    () => (activeHistoryDay ? historyImages.filter(item => item.day === activeHistoryDay) : historyImages),
+    [historyImages, activeHistoryDay]
+  );
+  const historyEmptyText = activeHistoryDay ? `${activeHistoryDay} 没有生成历史图片` : '暂无生成历史图片';
   const thumbMenu = useHistoryThumbMenu();
   const drop = useComicDrop();
   const uploadRef = useRef<HTMLInputElement>(null);
@@ -1071,14 +1085,20 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
           </div>}
           <div className="comic-assets-section is-history">
             <div className="comic-assets-head">
-              <span>生成历史</span><small>{historyImages.length ? `${historyImages.length} 张` : ''}</small>
+              <span>生成历史</span><small>{shownHistoryImages.length ? `${shownHistoryImages.length}${activeHistoryDay ? ` / ${historyImages.length}` : ''} 张` : ''}</small>
+            </div>
+            <div className="comic-history-filter">
+              <SearchSelect className="comic-history-date" searchable={false} ariaLabel="按日期筛选生成历史"
+                value={activeHistoryDay} onChange={setHistoryDay} placeholder="全部日期"
+                options={[{ key: '', label: '全部日期' }, ...historyDates.map(day => ({ key: day, label: day }))]} />
             </div>
             {tool === 'comic' && <>
               <p className="comic-assets-note">
                 点击图片用于{historyTargetLabel}
                 {historyTarget.kind !== 'main' && <button type="button" className="quiet small" onClick={() => setHistoryTarget({ kind: 'main' })}>改为用于主图</button>}
               </p>
-              <HistoryList items={historyImages} draggable active={active}
+              <HistoryList items={shownHistoryImages} draggable active={active}
+                resetKey={activeHistoryDay} emptyText={historyEmptyText}
                 title={item => `${item.label}（点击用于${historyTargetLabel}，也可拖到头像上）`}
                 onPick={file => void chooseComicHistoryImage(file)}
                 onMenu={(event, file) => thumbMenu.open(event, file)}/>
@@ -1092,7 +1112,8 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
                   title={addMode ? '添加已开：点击图片叠加 / 拼接，再点移出；点此关闭，恢复整张替换' : '默认整张替换：点此打开添加，点击图片才叠加 / 拼接'}
                   onClick={() => setAddMode(value => !value)}>添加</button>}
               </p>
-              <HistoryList items={historyImages} active={active} picked={addedHistoryFiles}
+              <HistoryList items={shownHistoryImages} active={active} picked={addedHistoryFiles}
+                resetKey={activeHistoryDay} emptyText={historyEmptyText}
                 onPick={pickImageHistory}
                 onMenu={(event, file) => thumbMenu.open(event, file)}/>
             </>}
@@ -1101,7 +1122,8 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
                 {freeLayout && textHistoryTarget === 'main' ? '点击加入图层，再点移出' : `点击图片用作${textHistoryTarget === 'main' ? '卡片配图' : '发布者头像'}`}
                 {textHistoryTarget === 'publisher' && <button type="button" className="quiet small" onClick={() => setTextHistoryTarget('main')}>改为用于配图</button>}
               </p>
-              <HistoryList items={historyImages} active={active} picked={freeLayout && textHistoryTarget === 'main' ? addedHistoryFiles : undefined}
+              <HistoryList items={shownHistoryImages} active={active} picked={freeLayout && textHistoryTarget === 'main' ? addedHistoryFiles : undefined}
+                resetKey={activeHistoryDay} emptyText={historyEmptyText}
                 onPick={file => void chooseTextHistoryImage(file)}
                 onMenu={(event, file) => thumbMenu.open(event, file)}/>
             </>}

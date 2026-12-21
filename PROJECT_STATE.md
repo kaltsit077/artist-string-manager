@@ -77,6 +77,7 @@
 
 ## 7. 最近重要变更
 
+- 2026-12-21：**图片创作「生成历史」加日期筛选**。用户反馈找旧图要滚太久；复用生图历史的 `ui/SearchSelect` 日期下拉与 `YYYY-MM-DD` 口径（`comic/history.ts#historyDayOf`，`ComicHistoryImage` 增加 `day`）。筛选放在三工具共用历史区（`ComicCardView`），标题旁显示「筛选后 / 全部」张数；`HistoryList` 增加 `emptyText` 与 `resetKey`（切日期回到首批 60 项）。`typecheck`+`build` 通过，待用户目检。
 - 2026-12-21：**新增「界面微调」面板（REQ-023，第一批：设计令牌）**。设置 → 通用 → 界面微调，12 根滑杆：字号 4 项、间距 3 项、控件高 2 项、顶栏高度、圆角 2 项；`src/lib/ui-tweaks.ts` 唯一定义与校验（范围/步长/默认值），拖动即写 `:root` 同名变量并即时生效，单项还原 + 全部恢复默认；持久化走 `localStorage['artist-ui-tweaks']`（与主题同套，不进 `settings.json`），主窗与词库小窗启动都应用并监听 `storage` 同步。未包含布局尺寸（窗口大小、栏宽、渐隐高度等）留第二批。`typecheck`+`build` 通过，待用户目检。
 - 2026-12-21：**修「从历史回填不回去」+ V5 免费额度按参考项目公式估算**。
   ① 回填分段：`lib/format.ts#backfillSegments` 改为「加载几段就还原几段」——待回填段多于当前段时追加槽位（保留 `89abe0a` 行为），少于当前段时多出来的未锁定尾部段直接收掉（旧实现保留尾部旧段，真实数据里把 4 段编辑器加载 2 段记录后仍混着第 3、4 段旧词）；锁定段原位保留并先按段名吃掉同名待回填段；结尾 `uniqueSegmentIds` 防撞 id。`GenView.backfillPromptsOnly` 的负面词改用同一套回填（新记录 `negative` 含空串都还原成单条未锁定负面段，收掉多余旧负面段；老记录无该字段不动）。`verify-segments.cjs` 补/改对应断言。

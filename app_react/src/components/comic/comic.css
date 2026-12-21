@@ -282,6 +282,10 @@
 .comic-bench-assets > .comic-assets-section:not(.is-history) { flex: 0 0 auto; max-height: 45%; overflow-y: auto; }
 /* 生成历史占满左栏剩余高度，标题与用途说明固定，下面列表自己滚。 */
 .comic-bench-assets .comic-assets-section.is-history { flex: 1 1 auto; min-height: 160px; }
+/* 生成历史日期筛选：复用全局 SearchSelect，触发器铺满左栏宽度。 */
+.comic-history-filter { margin: 0 0 var(--gap-2); }
+.comic-history-filter .comic-history-date { display: block; width: 100%; }
+.comic-history-filter .comic-history-date .ss-trigger { width: 100%; }
 .comic-assets-note { margin: 0 0 var(--gap-2); font-size: var(--fs-xs); color: var(--muted); line-height: 1.5; }
 .comic-assets-note button { margin-left: 6px; height: 22px; padding: 0 6px; font-size: var(--fs-xs); }
 /* 素材栏里的多图列表：两行排布——上面缩略图与标题，下面操作按钮与左右位移。 */

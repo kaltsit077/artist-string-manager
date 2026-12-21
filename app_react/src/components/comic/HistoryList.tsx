@@ -14,7 +14,7 @@ import type { ComicHistoryImage } from './history';
  * - 先铺 60 项，滚到底部哨兵再追加下一批；
  * - 缩略图走 GenThumb（主进程 420px 缓存），不再把 2.4GB 原图直接交给 <img>。
  */
-export function HistoryList({ items, onPick, onMenu, picked, draggable = false, title, active = true }: {
+export function HistoryList({ items, onPick, onMenu, picked, draggable = false, title, active = true, emptyText = '暂无生成历史图片', resetKey = '' }: {
   items: ComicHistoryImage[];
   onPick: (file: string) => void;
   onMenu?: (event: MouseEvent, file: string) => void;
@@ -25,8 +25,12 @@ export function HistoryList({ items, onPick, onMenu, picked, draggable = false, 
   title?: (item: ComicHistoryImage) => string;
   /** 所属工具当前是否可见：不可见时不渲染任何项，也不触发缩略图请求。 */
   active?: boolean;
+  /** 列表为空时的提示（按日期筛选无结果时由调用方换成对应的说法）。 */
+  emptyText?: string;
+  /** 日期等外部筛选条件：变化后回到首批 60 项，不继承上一批滚出来的可见条数。 */
+  resetKey?: string;
 }) {
-  const paged = useIncremental(active ? items.length : 0, { step: 60, resetKey: active ? 'shown' : 'hidden' });
+  const paged = useIncremental(active ? items.length : 0, { step: 60, resetKey: `${resetKey}|${active ? 'shown' : 'hidden'}` });
   return <div className="comic-history-list">
     {active && items.slice(0, paged.count).map(item => {
       const pickIndex = picked ? picked.indexOf(item.file) : -1;
@@ -51,6 +55,6 @@ export function HistoryList({ items, onPick, onMenu, picked, draggable = false, 
         <button type="button" className="mini" onClick={paged.loadMore}>加载更多（还有 {items.length - paged.count} 张）</button>
       </div>
     )}
-    {active && !items.length && <p className="comic-hint">暂无生成历史图片</p>}
+    {active && !items.length && <p className="comic-hint">{emptyText}</p>}
   </div>;
 }
