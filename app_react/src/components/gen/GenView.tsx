@@ -17,7 +17,7 @@ import { ComicPromptPreset } from './ComicPromptPreset';
 import {
   DEFAULT_SEGMENTS, appendTags, backfillSegments, buildPrompt, cleanField, cloneSegments, countSegmentsTags,
   fillPresetSegments, groupPromptTags,
-  newPresetId, newSegment, normalizeNegativeSegments, normalizePromptPunctuation, normalizeSegmentPresets, normalizeSegments, splitPromptTags,
+  newPresetId, newSegment, normalizeNegativeSegments, normalizePromptPunctuation, normalizeSegmentPresets, normalizeSegments, splitPromptTags, uniqueSegmentIds,
   parseTagWeight, tagKey,
   sizeKeysFromPixels, numericBackfill,
   type OutputMode, type PromptSegment, type PromptSegmentPreset
@@ -433,7 +433,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     change: (id: string, patch: Partial<PromptSegment>) =>
       setter(prev => prev.map(item => item.id === id ? { ...item, ...patch } : item)),
     add: (name?: string, group?: string) =>
-      setter(prev => [...prev, newSegment(name || `${label} ${prev.length + 1}`, group || '')]),
+      setter(prev => uniqueSegmentIds([...prev, newSegment(name || `${label} ${prev.length + 1}`, group || '')])),
     // 删除整块会同时移除该块正文。
     remove: (id: string) => {
       setter(prev => prev.filter(item => item.id !== id));
@@ -1423,9 +1423,9 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   /** 画布窗口与工具条下拉共用同一份表单：按模块只渲染该模块的控件，不维护两套实现。 */
   const paramModule = (id: GenCanvasModule) => (
     <>
-    {id === 'prompts' && <ComicPromptPreset onInsert={next => setSegments(old => [
+    {id === 'prompts' && <ComicPromptPreset onInsert={next => setSegments(old => uniqueSegmentIds([
       ...old.filter(segment => segment.text.trim() || segment.negative?.trim()), ...next
-    ])}/>}
+    ]))}/>}
     <GenParams options={options} value={params} onChange={updateParams}
       segments={segments} presets={presets}
       onSegmentChange={textOps.change} onSegmentAdd={textOps.add}

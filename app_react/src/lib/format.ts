@@ -101,6 +101,22 @@ export function cloneSegments(segments: PromptSegment[]): PromptSegment[] {
   return segments.map(item => ({ ...item }));
 }
 
+/** 合并和回填后保留首个 ID，为重复项分配独立且可持久化的 ID。 */
+export function uniqueSegmentIds(segments: PromptSegment[]): PromptSegment[] {
+  const reserved = new Set(segments.map(item => item.id));
+  const seen = new Set<string>();
+  return segments.map((item, index) => {
+    let id = item.id;
+    if (!id || seen.has(id)) {
+      let suffix = index + 1;
+      do { id = `unique-seg-${suffix++}`; } while (reserved.has(id) || seen.has(id));
+      reserved.add(id);
+    }
+    seen.add(id);
+    return id === item.id ? item : { ...item, id };
+  });
+}
+
 /**
  * 把现有分段的内容「按格子」灌进预设结构：预设只提供段数与每段名字（连启用 / 锁定标记），
  * 现有文字按顺序一格一格放进去，不丢、也不额外追加分段。
@@ -123,7 +139,7 @@ export function fillPresetSegments(preset: PromptSegment[], current: PromptSegme
     }
     if (group.length && group.every(item => item.enabled === false)) slot.enabled = false;
   });
-  return slots;
+  return uniqueSegmentIds(slots);
 }
 
 export function normalizeSegmentPresets(input: unknown): PromptSegmentPreset[] {
@@ -459,7 +475,7 @@ export function backfillSegments(prev: PromptSegment[], incoming: PromptSegment[
     if (next) out.push({ ...next, id: slot ? slot.id : next.id, locked: false });
     else if (slot) out.push(slot);
   }
-  return out;
+  return uniqueSegmentIds(out);
 }
 
 export function appendTags(current: string, tags: string[]): string {
