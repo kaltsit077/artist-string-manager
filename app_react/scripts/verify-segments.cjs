@@ -120,17 +120,17 @@ check('未知 id 原样返回同一个引用', () => {
   assert.equal(removeSegment(list, 'zzz'), list);
 });
 
-// 回填：按位置套进当前槽位；段数以当前为准，不追加、不清空尾部。
+// 回填：按位置套进当前槽位；段数以「能放下待回填段」为准——多于当前段时追加，少于时收掉未锁定尾部。
 const incoming = (prefix, count) => Array.from({ length: count }, (_, i) => ({ id: `${prefix}${i}`, name: `${prefix}${i}`, text: `${prefix}-${i}` }));
 
-check('回填时锁定段原位保留，其余槽位按顺序覆盖，段数不变', () => {
+check('回填时锁定段原位保留，其余槽位按顺序覆盖，多出来的待回填段追加在末尾', () => {
   const prev = [seg('a', 'keep me', { locked: true }), seg('b', 'old-b'), seg('c', 'old-c')];
   const out = backfillSegments(prev, incoming('n', 3));
-  assert.deepEqual(texts(out), ['keep me', 'n-0', 'n-1']);
+  assert.deepEqual(texts(out), ['keep me', 'n-0', 'n-1', 'n-2']);
   assert.equal(out[0].locked, true);
   assert.equal(out[0].name, 'a');
-  // 覆盖时沿用原来的 id：React key 与折叠状态不会因为回填重置。
-  assert.deepEqual(out.map(item => item.id), ['a', 'b', 'c']);
+  // 覆盖时沿用原来的 id：React key 与折叠状态不会因为回填重置；追加段用自己的 id。
+  assert.deepEqual(out.map(item => item.id), ['a', 'b', 'c', 'n2']);
   assert.ok(out.every(item => item.locked !== true || item.id === 'a'));
 });
 
@@ -174,20 +174,30 @@ check('全部锁定时回填不改任何内容，且返回新数组', () => {
   assert.notEqual(out, prev);
 });
 
-check('待回填分段少于当前段时，多出的尾部段原样保留', () => {
+check('待回填分段少于当前段时，多出的尾部未锁定段被收掉，不残留当前旧内容', () => {
   const prev = [seg('a', 'old-a'), seg('b', 'old-b', { name: 'B 段' }), seg('c', 'old-c')];
   const out = backfillSegments(prev, incoming('n', 1));
-  assert.deepEqual(texts(out), ['n-0', 'old-b', 'old-c']);
-  assert.equal(out[1].name, 'B 段');
-  assert.equal(out[2].id, 'c');
+  assert.deepEqual(texts(out), ['n-0']);
+  assert.deepEqual(out.map(item => item.id), ['a']);
 });
 
-check('待回填段多于当前段时只覆盖当前槽位，不在末尾追加', () => {
+check('待回填段多于当前段时扩展槽位按顺序追加，加载几段就得到几段', () => {
   const prev = [seg('n0', 'old'), seg('n1', 'old-1')];
   const out = backfillSegments(prev, incoming('n', 5));
-  assert.equal(out.length, 2);
-  assert.deepEqual(out.map(item => item.id), ['n0', 'n1']);
-  assert.deepEqual(texts(out), ['n-0', 'n-1']);
+  assert.equal(out.length, 5);
+  assert.deepEqual(out.map(item => item.id), ['n0', 'n1', 'n2', 'n3', 'n4']);
+  assert.deepEqual(texts(out), ['n-0', 'n-1', 'n-2', 'n-3', 'n-4']);
+});
+
+check('回填后内容与待回填分段逐段一致（锁定段除外），不被当前尾部旧段混入', () => {
+  const prev = [seg('a', 'old-a'), seg('b', 'old-b'), seg('c', 'old-c'), seg('d', 'old-d')];
+  const list = [
+    { id: 'i0', name: '提示词', text: 'hist-0' },
+    { id: 'i1', name: '画师串', text: 'hist-1' }
+  ];
+  const out = backfillSegments(prev, list);
+  assert.deepEqual(texts(out), ['hist-0', 'hist-1']);
+  assert.equal(out.length, list.length);
 });
 
 check('回填沿用当前槽位 id，不引入待回填段的 id', () => {

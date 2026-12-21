@@ -440,24 +440,22 @@ export function removeSegment(segments: PromptSegment[], id: string, field: 'tex
 }
 
 /**
- * 回填分段：把加载的参数全量还原成分段，段数以「能放下所有待回填段」为准。
+ * 回填分段：把加载的参数还原成分段，段数以「能放下所有待回填段」为准——加载几段就得到几段。
  * - 待回填段多于当前段：扩展出足够槽位，多出来的段照原顺序追加，绝不丢内容（加载 8 段就得到 8 段）。
- * - 待回填段少于当前段：当前多出来的尾部段原样保留，不清空、不并入别的段。
+ * - 待回填段少于当前段：当前多出来的尾部未锁定段直接收掉，不保留旧内容（否则加载 2 段记录后
+ *   提示词里仍混着当前第 3、4 段的旧词，看起来就像「回填不回去」）。
  * - 锁定段原位保留，并先按段名吃掉同名的待回填段，避免它的内容被挤进别的槽位。
  * - 全都锁定时不动任何一段，返回原列表副本。
  *
- * 槽位数取 max(当前段数, 锁定段数 + 待回填段数)：后者保证锁定段没匹配到同名段时，
- * 它占的那一格不会把待回填段挤出画布。前缀槽位沿用当前 id 稳住 React key，
- * 扩展出来的新槽位用待回填段自己的 id。
+ * 前缀槽位沿用当前 id 稳住 React key，扩展出来的新槽位用待回填段自己的 id；
+ * 最后统一去重 id，防止当前槽位 id 与扩展槽位 id 撞车。
  */
 export function backfillSegments(prev: PromptSegment[], incoming: PromptSegment[]): PromptSegment[] {
   const copy = prev.map(item => ({ ...item }));
   if (!incoming.length || (copy.length && copy.every(item => item.locked))) return copy;
-  const lockedAt = new Set<number>();
   const consumed = new Set<number>();
-  copy.forEach((slot, index) => {
+  copy.forEach(slot => {
     if (!slot.locked) return;
-    lockedAt.add(index);
     const name = String(slot.name || '').trim();
     if (!name) return;
     const at = incoming.findIndex((item, index) =>
@@ -465,16 +463,16 @@ export function backfillSegments(prev: PromptSegment[], incoming: PromptSegment[
     if (at >= 0) consumed.add(at);
   });
   const rest = incoming.filter((_item, index) => !consumed.has(index));
-  const size = Math.max(copy.length, lockedAt.size + rest.length);
   const out: PromptSegment[] = [];
   let cursor = 0;
-  for (let i = 0; i < size; i++) {
-    const slot = copy[i];
-    if (slot?.locked) { out.push(slot); continue; }
+  for (const slot of copy) {
+    if (slot.locked) { out.push(slot); continue; }
     const next = rest[cursor++];
-    if (next) out.push({ ...next, id: slot ? slot.id : next.id, locked: false });
-    else if (slot) out.push(slot);
+    // 位置沿用原来的 id：React key 和折叠状态不会因为回填而重置；
+    // 没有对应待回填段时这个未锁定槽位属于当前多出来的尾部，直接收掉，不留旧内容。
+    if (next) out.push({ ...next, id: slot.id, locked: false });
   }
+  for (; cursor < rest.length; cursor++) out.push({ ...rest[cursor], locked: false });
   return uniqueSegmentIds(out);
 }
 

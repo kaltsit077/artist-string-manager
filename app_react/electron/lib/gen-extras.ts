@@ -52,62 +52,135 @@ export function parseSubscription(sub: any): { anlas: number | null; tier: strin
   return { anlas, tier, expiresAt, active: sub?.active != null ? Boolean(sub.active) : true, usage };
 }
 
+// —— 计费口径（与参考项目 novelai-image-desktop `src/anlas.ts` 同一套公式）——
+// 模型能力判定：去 inpaint 后缀后按前缀认 V5 / V4+。
+const normalizeBaseModel = (model: any): string => {
+  const text = String(model || '');
+  return text.endsWith('-inpainting') ? text.slice(0, -'-inpainting'.length) : text;
+};
+const isV5Model = (model: any): boolean => normalizeBaseModel(model).startsWith('nai-diffusion-5-');
+const isV4PlusModel = (model: any): boolean => {
+  const base = normalizeBaseModel(model);
+  return base.startsWith('nai-diffusion-4-') || base.startsWith('nai-diffusion-5-');
+};
+const isMediumEffort = (options: any = {}): boolean => {
+  const base = normalizeBaseModel(options.model).replace(/-medium$/, '');
+  return base === 'nai-diffusion-5-full'
+    && (options.effort === 'medium' || String(options.model || '').includes('-medium'));
+};
+const supportsPreciseReference = (model: any, effort: any): boolean => {
+  if (effort === 'medium') return false;
+  const base = normalizeBaseModel(model);
+  return base.startsWith('nai-diffusion-4-5-')
+    || (base.startsWith('nai-diffusion-5-') && !String(model || '').endsWith('-inpainting'));
+};
+const OPUS_FREE_MAX_PIXELS = 1048576;
+const OPUS_FREE_MAX_STEPS = 28;
+/** 官方基准：V5 Full · 1MP · 23 步 · High 的单张付费价（=26 Anlas），免费额度按它换算。 */
+const OPUS_BENCHMARK_PRICE = (() => basePerImagePrice({ model: 'nai-diffusion-5-full', width: 1024, height: 1024, steps: 23, effort: 'high' }))();
+
+function basePerImagePrice(options: any = {}): number {
+  const width = clampInt(options.width, 64, 2048, 1024);
+  const height = clampInt(options.height, 64, 2048, 1024);
+  const pixels = Math.max(width * height, 65536);
+  const medium = isMediumEffort(options);
+  // Medium 档固定走 14 步的 medium 模型（与 nai-api#applyEffort 一致）。
+  const steps = medium ? 14 : clampInt(options.steps, 1, 50, 14);
+  const action = options.action === 'img2img' || options.action === 'infill' ? options.action : 'generate';
+  const strength = action === 'generate' ? 1 : clampNum(options.strength ?? 1, 0, 1, 1);
+  const v4Plus = isV4PlusModel(options.model);
+  const smeaMultiplier = !v4Plus && options.smDyn ? 1.4 : !v4Plus && options.sm ? 1.2 : 1;
+  const base = 2951823174884865e-21;
+  const step = 5753298233447344e-22;
+  const official = Math.ceil(base * pixels + step * pixels * steps * (medium ? 1 / 1.06521739 : 1));
+  return Math.min(140, Math.max(2, Math.ceil(official * smeaMultiplier * (isV5Model(options.model) ? 1.5 : 1) * strength)));
+}
+
+function isActiveOpus(subscription: any): boolean {
+  if (!subscription || subscription.active !== true) return false;
+  const tierText = String(subscription.tier ?? '');
+  return /opus/i.test(tierText) || Number(subscription.tier) === 3;
+}
+
+/** Opus 订阅的 V5 免费额度条件（参考项目 calculateImageGenerationAnlas 的 opusFree）。 */
+function opusFreeEligible(options: any = {}, subscription: any = {}): boolean {
+  if (!isActiveOpus(subscription)) return false;
+  if (options.action === 'img2img' || options.action === 'infill') return false;
+  const width = clampInt(options.width, 64, 2048, 1024);
+  const height = clampInt(options.height, 64, 2048, 1024);
+  const steps = isMediumEffort(options) ? 14 : clampInt(options.steps, 1, 50, 14);
+  if (width * height > OPUS_FREE_MAX_PIXELS || steps > OPUS_FREE_MAX_STEPS) return false;
+  if (!isV5Model(options.model)) return true;
+  const usage = subscription.usage;
+  if (usage && typeof usage === 'object') {
+    if (usage.isNegative === true) return false;
+    if (Number.isFinite(Number(usage.percent)) && Number(usage.percent) <= 0) return false;
+  }
+  return true;
+}
+
 /**
- * V5 免费额度（Opus 电量池）按当前参数换算还能免费出几张。
- * 官方口径：≤1MP / 23 步时 1% ≈ 17 张；耗电量随像素面积与步数线性增长。
- * 只做估算，不是官方精确值；非 Opus、无 usage 或电量透支时不给张数。
+ * V5 免费额度百分比 → 还能免费出几张（参考项目 estimateOpusImages 同式）：
+ * floor(17.3 × 剩余百分比 × 基准价 26 / 当前参数的单张付费价)。
+ * 官方口径 1MP/23 步 1% ≈ 17 张；尺寸超过 1MP 或步数超过 28 不再适用免费额度（返回 0）。
+ * 只估 V5 模型；不是 V5 返回 0。
+ */
+export function estimateOpusImages(options: any = {}, percent: any): number {
+  const pct = Number(percent);
+  if (!isV5Model(options.model) || !Number.isFinite(pct)) return 0;
+  const width = clampInt(options.width, 64, 2048, 1024);
+  const height = clampInt(options.height, 64, 2048, 1024);
+  const steps = isMediumEffort(options) ? 14 : clampInt(options.steps, 1, 50, 14);
+  if (width * height > OPUS_FREE_MAX_PIXELS || steps > OPUS_FREE_MAX_STEPS) return 0;
+  const unit = basePerImagePrice(options);
+  return Math.max(0, Math.floor(17.3 * Math.max(0, Math.min(100, pct)) * OPUS_BENCHMARK_PRICE / Math.max(1, unit)));
+}
+
+/**
+ * V5 免费额度（Opus 订阅的用量百分比）按当前参数换算还能免费出几张。
+ * 与参考项目同一口径：只对 V5 模型给出张数；非 Opus、无 usage 时返回 null（界面退回 Anlas 报价）。
  */
 export function estimateFreeQuota(subscription: any, options: any = {}): { percent: number; remainingCount: number | null; isNegative: boolean; purchasedPercent: number; timeUntilNextPercent: number | null } | null {
   const usage = subscription?.usage;
   if (!usage || !Number.isFinite(Number(usage.percent))) return null;
-  const tierText = String(subscription.tier ?? '');
-  const isOpus = /opus/i.test(tierText) || Number(subscription.tier) === 3;
-  if (!isOpus || subscription.active === false || usage.isNegative === true) return null;
-  const width = clampInt(options.width, 64, 2048, 1024);
-  const height = clampInt(options.height, 64, 2048, 1024);
-  const steps = clampInt(options.steps, 1, 50, 14);
-  // 官方口径 1% ≈ 17 张 @ 1MP·23 步 → 单张耗电 1/17 %；按当前面积/步数折算。
-  const perImagePercent = (1 / 17) * (steps / 23) * ((width * height) / 1048576);
-  const available = Math.max(0, Number(usage.percent) + (Number(usage.purchasedPercent) || 0));
-  const remainingCount = perImagePercent > 0 ? Math.floor(available / perImagePercent) : null;
+  if (!isActiveOpus(subscription) || !isV5Model(options.model)) return null;
+  const percent = Math.max(0, Number(usage.percent));
+  const isNegative = usage.isNegative === true;
+  const remainingCount = isNegative ? 0 : estimateOpusImages(options, percent);
   return {
-    percent: Math.max(0, Number(usage.percent)),
+    percent,
     remainingCount,
-    isNegative: Boolean(usage.isNegative),
+    isNegative,
     purchasedPercent: Math.max(0, Number(usage.purchasedPercent) || 0),
     timeUntilNextPercent: usage.timeUntilNextPercent
   };
 }
 
-// 官方前端估算公式（与参考项目 anlas.ts 同系数），无订阅优惠与账号余额信息。
+// 官方前端估算公式（与参考项目 anlas.ts 同系数），含 Opus 免费判定与账号余额信息。
 export function estimateAnlas(options: any = {}): { amount: number; perImage: number; count: number; details: string[]; balance: number | null; remaining: number | null; remainingCount: number | null; free: boolean; freeQuota: ReturnType<typeof estimateFreeQuota> } {
   const width = clampInt(options.width, 64, 2048, 1024);
   const height = clampInt(options.height, 64, 2048, 1024);
   const pixels = Math.max(width * height, 65536);
-  const medium = options.effort === 'medium';
-  const steps = clampInt(options.steps, 1, 50, 14);
+  const medium = isMediumEffort(options);
+  const steps = medium ? 14 : clampInt(options.steps, 1, 50, 14);
   const count = clampInt(options.count, 1, 100, 1);
-  const v5 = String(options.model || '').includes('-5-');
-  const strength = options.action === 'generate' ? 1 : clampNum(options.strength ?? 1, 0, 1, 1);
+  const v5 = isV5Model(options.model);
   const base = 2951823174884865e-21;
   const step = 5753298233447344e-22;
-  const official = Math.ceil(base * pixels + step * pixels * steps * (medium ? 1 / 1.06521739 : 1));
-  const perImage = Math.min(140, Math.max(2, Math.ceil(official * (v5 ? 1.5 : 1) * strength)));
-  const vibe = Array.isArray(options.vibeImages) ? options.vibeImages.length : 0;
-  const precise = Array.isArray(options.preciseReferences) ? options.preciseReferences.length : 0;
-  const vibeCost = vibe > 0 ? 2 * vibe + 2 * Math.max(0, vibe - 4) * count : 0;
-  const preciseCost = precise > 0 ? 5 * precise * count : 0;
-  let perImageCost = perImage;
+  const perImage = basePerImagePrice(options);
   const subscription = options.subscription && typeof options.subscription === 'object' ? options.subscription : {};
-  // tier 官方返回数字档位（3=Opus），中转站可能给字符串；两种都要认得。
-  const tierText = String(subscription.tier ?? '');
-  const isOpus = /opus/i.test(tierText) || Number(subscription.tier) === 3;
-  const opusFree = subscription.active === true && isOpus
-    && options.action !== 'img2img' && count === 1 && width <= 1024 && height <= 1024
-    && pixels <= 1048576 && steps <= 28;
-  if (opusFree) perImageCost = 0;
+  const opusFree = opusFreeEligible(options, subscription);
+  const perImageCost = opusFree ? 0 : perImage;
+  // 氛围迁移只对 V4+ 且非 V5 生效：编码 2 Anlas/张（一次性、不乘张数），超过 4 张的附加费按张计。
+  const vibeRaw = Array.isArray(options.vibeImages) ? options.vibeImages.length : 0;
+  const vibe = isV4PlusModel(options.model) && !v5 ? vibeRaw : 0;
+  const vibeCost = vibe > 0 ? 2 * vibe + 2 * Math.max(0, vibe - 4) * count : 0;
+  // 精准参考按「参考图数 × 出图张数 × 5」计费；Medium 与不支持的模型不计入（与参考项目能力判定一致）。
+  const preciseRaw = Array.isArray(options.preciseReferences) ? options.preciseReferences.length : 0;
+  const precise = supportsPreciseReference(options.model, options.effort) ? preciseRaw : 0;
+  const preciseCost = precise > 0 ? 5 * precise * count : 0;
   const details = [
-    `${width}×${height} · ${steps} 步 · ${count} 张`,
+    `${width}×${height} · ${steps} 步${medium ? '（Medium）' : ''} · ${count} 张`,
     opusFree ? 'Opus 订阅条件符合：本次基础生成预计免费' : `单张 ${perImage} Anlas${v5 ? '（V5 ×1.5）' : ''}`
   ];
   if (vibeCost) details.push(`氛围迁移 ${vibeCost} Anlas（编码 2/张，超过 4 张按张计费）`);

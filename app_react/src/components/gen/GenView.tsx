@@ -1093,17 +1093,20 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     const lockedCount = segments.filter(item => item.locked).length;
     setSegments(prev => backfillSegments(prev, incoming));
     // 负面词：新记录的每段 negative 已由 backfillSegments 带回正面分段，不再用整串覆盖，
-    // 否则会把刚按段回填好的负向词压成一段。只有老记录（分段里没有负向信息）才回退到整串。
+    // 否则会把刚按段回填好的负向词压成一段。只有老记录（分段里没有负向信息）才回退到整串：
+    // 与正面同一套还原口径——新记录一定的 negative（包括空串）还原成单条负面分段，
+    // 当前多出来的未锁定负面段收掉，避免残留的旧词仍被发出去。
     const hasPerSegmentNegative = Array.isArray(rec.fields)
       && rec.fields.some((item: any) => item && cleanField(item.negative));
-    if (rec.negative && !hasPerSegmentNegative) {
+    if (typeof rec.negative === 'string' && !hasPerSegmentNegative) {
       setNegSegments(prev => {
         const list = prev.length ? prev : normalizeNegativeSegments(null);
-        const empty = list.findIndex(item => !item.locked && !cleanField(item.text));
-        const free = list.reduce((last, item, index) => (item.locked ? last : index), -1);
-        if (free < 0) return list;
-        const target = empty >= 0 ? empty : free;
-        return list.map((item, index) => index === target ? { ...item, text: String(rec.negative) } : item);
+        const slot = list.find(item => !item.locked);
+        if (!slot) return list;
+        return backfillSegments(list, [{
+          id: slot.id, name: slot.name || '负面提示词', group: slot.group || '',
+          text: rec.negative, enabled: true
+        }]);
       });
     }
     // 角色提示词是生成输入的一部分，跟随「只加载提示词」一起回来。
@@ -1742,7 +1745,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
         )}
         <span className="muted small-text">{enabledSegCount === segments.length ? `${segments.length} 段` : `${enabledSegCount}/${segments.length} 段`} · {promptTags} 词条</span>
         {quote && (quote.freeQuota
-          ? <span className="gen-cost-indicator gen-quota-badge" title={`V5 免费额度约 ${quote.freeQuota.remainingCount != null ? quote.freeQuota.remainingCount.toLocaleString('zh-CN') : '—'} 张（电量 ${Math.round(quote.freeQuota.percent)}%${quote.freeQuota.purchasedPercent > 0 ? ` + 附加 ${Math.round(quote.freeQuota.purchasedPercent)}%` : ''}，按当前分辨率与步数估算）\nAnlas 余额 ${quote.balance != null ? Number(quote.balance).toLocaleString('zh-CN') : '—'} · 本次预估 ${quote.amount} Anlas${quote.free ? '（订阅条件内免费）' : ''}；实际扣费以 NovelAI 为准`}>
+          ? <span className="gen-cost-indicator gen-quota-badge" title={`V5 免费额度约 ${quote.freeQuota.remainingCount != null ? quote.freeQuota.remainingCount.toLocaleString('zh-CN') : '—'} 张（剩余 ${Math.round(quote.freeQuota.percent)}%，1MP·23 步 ≈17 张/% 基准，按当前参数换算；超过 1MP 或 28 步不再适用免费额度）\nAnlas 余额 ${quote.balance != null ? Number(quote.balance).toLocaleString('zh-CN') : '—'} · 本次预估 ${quote.amount} Anlas${quote.free ? '（订阅条件内免费）' : ''}；实际扣费以 NovelAI 为准`}>
             <span className="quota-main">
               <Zap size={13} aria-hidden="true" />
               <span className="quota-count">{quote.freeQuota.remainingCount != null ? `约 ${quote.freeQuota.remainingCount.toLocaleString('zh-CN')} 张` : 'V5 免费额度'}</span>

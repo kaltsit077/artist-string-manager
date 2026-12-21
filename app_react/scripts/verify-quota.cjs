@@ -43,6 +43,37 @@ check('订阅信息里没有余额时不猜数值', () => {
   assert.equal(out.remainingCount, null);
 });
 
+check('V5 免费额度与参考项目同式：1MP·14步 41% ≈ 1024 张', () => {
+  assert.equal(extras.estimateOpusImages(base, 41), 1024);
+  const sub = { anlas: 1000, tier: 3, active: true, usage: { percent: 41, isNegative: false, purchasedPercent: 0, timeUntilNextPercent: 60 } };
+  const out = extras.estimateAnlas({ ...base, subscription: sub });
+  assert.equal(out.free, true);
+  assert.equal(out.freeQuota.remainingCount, 1024);
+});
+
+check('V5 免费额度超过 1MP 或 28 步归零；V4 模型不给 V5 额度', () => {
+  assert.equal(extras.estimateOpusImages({ ...base, steps: 28 }, 41), Math.floor(17.3 * 41 * 26 / 30));
+  assert.equal(extras.estimateOpusImages({ ...base, steps: 29 }, 41), 0);
+  assert.equal(extras.estimateOpusImages({ ...base, width: 1216, height: 1216 }, 41), 0);
+  const sub = { anlas: 1000, tier: 3, active: true, usage: { percent: 41, isNegative: false } };
+  assert.equal(extras.estimateFreeQuota(sub, { ...base, model: 'nai-diffusion-4-5-full' }), null);
+});
+
+check('Opus 批量同样按基础免费计（不再限制单张）', () => {
+  const sub = { anlas: 1000, tier: 3, active: true, usage: { percent: 41, isNegative: false } };
+  const out = extras.estimateAnlas({ ...base, count: 3, subscription: sub });
+  assert.equal(out.free, true);
+  assert.equal(out.amount, 0);
+});
+
+check('额度用尽（percent=0 / isNegative）不判免费', () => {
+  const empty = extras.estimateAnlas({ ...base, subscription: { anlas: 1000, tier: 3, active: true, usage: { percent: 0, isNegative: false } } });
+  assert.equal(empty.free, false);
+  assert.ok(empty.amount > 0);
+  const neg = extras.estimateAnlas({ ...base, subscription: { anlas: 1000, tier: 3, active: true, usage: { percent: 12, isNegative: true } } });
+  assert.equal(neg.free, false);
+});
+
 check('主进程与 preload 的进度事件通道一致', () => {
   const main = fs.readFileSync(path.join(__dirname, '../dist-electron/main.js'), 'utf8');
   const preload = fs.readFileSync(path.join(__dirname, '../dist-electron/preload.js'), 'utf8');

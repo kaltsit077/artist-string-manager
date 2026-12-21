@@ -2,8 +2,8 @@
 
 > 当前工作快照，不是完整历史。保持短小、准确、可执行。每次实质性交付后更新本章「最近重要变更」与「当前验证状态」。
 
-- 最后更新：2026-12-17
-- 更新者：AI（生图去掉流式与回退，只走普通出图请求）
+- 最后更新：2026-12-21
+- 更新者：AI（提示词回填还原段数 / V5 免费额度按参考项目公式）
 - 项目阶段：1.0.0 已发布形态，按用户需求迭代
 - 当前版本 / 分支：`app_react/package.json` 1.0.0 / `main`（本地有大量未提交改动，见风险 R-001）
 
@@ -77,6 +77,10 @@
 
 ## 7. 最近重要变更
 
+- 2026-12-21：**修「从历史回填不回去」+ V5 免费额度按参考项目公式估算**。
+  ① 回填分段：`lib/format.ts#backfillSegments` 改为「加载几段就还原几段」——待回填段多于当前段时追加槽位（保留 `89abe0a` 行为），少于当前段时多出来的未锁定尾部段直接收掉（旧实现保留尾部旧段，真实数据里把 4 段编辑器加载 2 段记录后仍混着第 3、4 段旧词）；锁定段原位保留并先按段名吃掉同名待回填段；结尾 `uniqueSegmentIds` 防撞 id。`GenView.backfillPromptsOnly` 的负面词改用同一套回填（新记录 `negative` 含空串都还原成单条未锁定负面段，收掉多余旧负面段；老记录无该字段不动）。`verify-segments.cjs` 补/改对应断言。
+  ② 额度估算对齐参考项目 `novelai-image-desktop/src/anlas.ts`：`estimateOpusImages` = `floor(17.3 × usage.percent × 26 / 当前参数单张付费价)`；基准 26 = V5 Full·1MP·23 步·High 付费价；Medium 按 14 步（模型 `...-medium` 口径）；>1MP 或 >28 步归零；非 V5 不显示 V5 额度徽章；`usage.percent` 不再叠加 `purchasedPercent`。Opus 免费判定去掉「仅单张」限制，V5 需 usage 未透支且 percent>0；氛围迁移仅 V4+ 非 V5 计费，精准参考按模型能力（Medium / 不支持模型不计）；补齐 smea 系数。实测 41%·1MP·14 步 = 1024 张，与对照软件一致；`verify-quota.cjs` 补断言。
+  待用户目检：从历史右键「加载参数 / 只加载提示词」应整份还原为该记录的段数与内容（锁定段除外）；底部额度徽章张数与对照软件同龄。同步 `docs/ARCHITECTURE.md`、`REQUIREMENTS.md`。
 - 2026-12-17：**直播外观按渲染模板重做（REQ-021）**。用户给出 HTML/CSS 模板并要求：弹幕自己输入、弹幕替换评论区、图片上是表情与红心特效、不要底部「正在生成预览」进度条（那是生图截图）。`LiveOverlay` 字段改为 `{ enabled, channel, viewers, deco, danmaku, emoji }`（默认 `RIVE` / `1.2w` / `RICC // LIVE` / 4 条模板示例弹幕 / `✨`）；`scene.ts#parseLiveDanmaku` 解析「[舰长] 昵称：内容」/「昵称：内容」/ 纯内容，一行一条；`liveLayout` 按 `k = 短边 / 420` 等比排四角取景框、左上徽标（青绿竖条 + 红点 + 频道名 + 观看数胶囊）、右上装饰字、左下弹幕流（最多 8 条、越旧越淡、超宽省略）、右下红心按钮与 5 颗红心 / 表情粒子（模板 44×110 落位与旋转）；`paintLive` 重写（上下暗角渐变、`roundedPath` 前补 `beginPath`）；删掉旧短评池 / 底部状态条 / 进度条；漫画卡开启时评论区在预览 DOM 与导出布局里都收掉（弹幕取代评论区）；同步 `docs/ARCHITECTURE.md`、`REQUIREMENTS.md`（REQ-021）、本页。
 - 2026-12-17：**生图去掉流式与回退，只走普通出图请求**。用户反馈「流一直断，要不就不要兜底，只用稳定能出的方案」：`electron/main.ts#gen:run` 不再调用 `generateBuiltStream`，官方与中转账户统一 `nai.generateBuilt`（`POST /ai/generate-image`，一次返回整包 ZIP）；删除 `electron/lib/nai-api.ts#generateBuiltStream`、`stage: 'frame'` / `stage: 'retry'` 与渲染层 `liveFrame` 逐帧预览、`progressLabel` 的步数/收尾/重画文案。`gen:progress` 只推 `start` 与 `image`；看图窗等待期间显示不确定进度横条（「正在生成 / 已提交，等待出图…」），生图条只显示「生成中」+ 批量当前张。`scripts/verify-nai-stream.cjs` 的静态断言同步改为「只走普通出图、不含流式与 retry」。同步 `docs/ARCHITECTURE.md`、`REQUIREMENTS.md`（REQ-009 验收）、本页。
 - 2026-12-17：**图片工具多图拼接（REQ-022）**。用户要求「图片工具页面也支持图片拼接，而且我可以每张图片裁剪一部分进行拼接」，确认「横竖都可切换」。图片工具文档升级为 `ComicPicture[]`：上传框多选 / 生成历史 / 拖入画布都追加；左栏「已选图片」列表复用漫画卡版式（拖动 / 上下移排序、单张裁剪弹窗 + 原图保留、删除、左右（竖排）/ 上下（横排）偏移滑杆）；右栏「画面」页签多图时给拼接方向与间距（0–24 px），单张时保留位置滑杆。画布尺寸随拼接结果自动算出（竖排统一宽 / 横排统一高 + 间距）；几何仍走 `scene.ts#pictureRects`（新增 `Scene.direction`、`ScenePicture.offsetY`，竖排缺省，卡片不受影响）与 `panPicture`；导出新增 `render.ts#renderImageScene`，预览与导出同一个 `paintScene`；`usePictureEditor` 单图 hook 已删，只留共享纯函数。同步 `docs/ARCHITECTURE.md`、`REQUIREMENTS.md`（REQ-022）、本页。
@@ -113,8 +117,8 @@
 
 ## 8. 当前验证状态
 
-- 构建：**通过** — `cd app_react && npm run build`（2026-12-17，生图队列后重跑；2344 模块，产物 706.46kB JS / 190.14kB CSS，有既有的 chunk 体积告警 R-003）
-- 静态检查：**通过** — `cd app_react && npm run typecheck`（渲染层 + 主进程两套，2026-12-17 重跑）
+- 构建：**通过** — `cd app_react && npm run build`（2026-12-21，2353 模块，产物 755.82kB JS / 198.27kB CSS，有既有的 chunk 体积告警 R-003）
+- 静态检查：**通过** — `cd app_react && npm run typecheck`（渲染层 + 主进程两套，2026-12-21 重跑）
 - 推送：**本地提交** — 已完成提交：图片创作三工具统一（`57981a1`）、原位编辑框与图片工具留白（`4c9214f`）、角色提示词联想 / 分辨率按钮 / 整串卡搜索（`8138990`、`b522922`、`8a7eac8`）、翻译应用（`bcd742d`）、工作台外壳（`fadec59`）及本轮三栏重排；由 11:00 自动化统一推
 - 测试：**未执行** — 本轮未跑 `smoke:data` / `verify:queue` / `verify:segments` 等回归；按 ADR-0004 由用户按需执行（生图队列纯逻辑可跑 `node app_react/scripts/verify-queue.cjs` 看一下）
 - 手工验证：**未执行** — 待用户开应用目检：① 三个工具都是「左素材 / 中画布 / 右属性与导出」三栏，画布明显变宽；② 顶部工具条的缩放 −/+、重置、视图缩放正常，右栏页签在画面 / 文字 / 打码（卡片还有内容）间切换；③ 导出按钮固定在右下角，切页签或滚动面板不动；④ 生成历史在左栏是单列可滚动长列表（上传与已选图片固定，历史自己滚），点击载入 / 追加正常；⑤ 拖窄窗口到 ≤980px 折成单列不横向溢出
