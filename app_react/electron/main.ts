@@ -514,6 +514,7 @@ if (!singleInstance) {
     loadGenSettings();
     loadTranslationSettings();
     pruneTrash();
+    migrateGenImagesToDateFolders();
     load(); installEditMenu(); createWindow(); app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
   }).catch((error: any) => { logError(error); dialog.showErrorBox('画师串管理器启动失败', error?.message || String(error)); app.quit(); });
 }
@@ -572,6 +573,86 @@ function pruneTrash() {
     });
     for (const item of items.slice(30)) fs.rmSync(item, { recursive: true, force: true });
   } catch {}
+}
+// 旧版本把生成图平铺在 generate/images/ 根目录；首次启动时按文件修改日期挪进日期目录，
+// 并同步改写引用这些图的 JSON（历史 files / archive.image / 转换记录 prompt、词库 source.image）。
+// 只移动根目录下的图片文件；单张失败就留原处且不改引用，重复执行无副作用。
+function migrateGenImagesToDateFolders() {
+  const root = genImages();
+  if (!fs.existsSync(root)) return;
+  let entries: fs.Dirent[];
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return; }
+  const renamed = new Map<string, string>();
+  for (const entry of entries) {
+    if (!entry.isFile() || !IMAGE_EXTS.has(path.extname(entry.name).toLowerCase())) continue;
+    const abs = path.join(root, entry.name);
+    let mtime = new Date();
+    try { mtime = fs.statSync(abs).mtime; } catch { /* 拿不到时间就按今天归档 */ }
+    const dir = genDateDir(mtime);
+    let dest = path.join(dir, entry.name);
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      if (fs.existsSync(dest)) {
+        const ext = path.extname(entry.name);
+        const base = entry.name.slice(0, -ext.length);
+        let n = 1;
+        while (fs.existsSync(path.join(dir, `${base}-${n}${ext}`))) n += 1;
+        dest = path.join(dir, `${base}-${n}${ext}`);
+      }
+      fs.renameSync(abs, dest);
+      renamed.set(`generate/images/${entry.name}`, path.relative(rootDir, dest).replaceAll('\\', '/'));
+    } catch { /* 单张挪不动：留在原处，引用不变 */ }
+  }
+  if (!renamed.size) return;
+  try {
+    const list = readJsonArray(genHistoryPath());
+    let changed = false;
+    for (const rec of list) {
+      if (!rec || typeof rec !== 'object') continue;
+      if (Array.isArray(rec.files)) {
+        rec.files = rec.files.map((rel: any) => {
+          const next = renamed.get(String(rel));
+          if (next) { changed = true; return next; }
+          return rel;
+        });
+      }
+      if (rec.archive && typeof rec.archive.image === 'string' && renamed.has(rec.archive.image)) {
+        rec.archive = { ...rec.archive, image: renamed.get(rec.archive.image) };
+        changed = true;
+      }
+      if (typeof rec.prompt === 'string' && renamed.has(rec.prompt)) {
+        rec.prompt = renamed.get(rec.prompt);
+        changed = true;
+      }
+      // 旧版落盘的 images 快照是派生字段（带绝对 URL），删掉让读取时按 files 重建。
+      if (rec.images !== undefined) { delete rec.images; changed = true; }
+    }
+    if (changed) {
+      backupFile(genHistoryPath(), 'before-date-folders');
+      writeGenHistory(list);
+    }
+  } catch (err: any) { logError(err); }
+  try {
+    const file = dataPath();
+    if (!fs.existsSync(file)) return;
+    const assets = JSON.parse(fs.readFileSync(file, 'utf8'));
+    let changed = false;
+    const rewrite = (node: any): any => {
+      if (Array.isArray(node)) return node.map(rewrite);
+      if (node && typeof node === 'object') {
+        const out: any = {};
+        for (const [key, value] of Object.entries(node)) out[key] = rewrite(value);
+        return out;
+      }
+      if (typeof node === 'string' && renamed.has(node)) { changed = true; return renamed.get(node); }
+      return node;
+    };
+    const next = rewrite(assets);
+    if (changed) {
+      backupFile(file, 'before-date-folders');
+      writeJsonFile(file, next);
+    }
+  } catch (err: any) { logError(err); }
 }
 ipcMain.handle('groups:delete', (_e, name) => {
   const dir = path.resolve(groupDir(name));
@@ -712,6 +793,12 @@ ipcMain.handle('history:save', (_e, items) => { writeJsonFile(path.join(rootDir,
 // ===== 生图模块（独立数据目录 data/generate，独立 gen:* IPC） =====
 const genRoot = () => path.join(rootDir, 'generate');
 const genImages = () => path.join(genRoot(), 'images');
+// 生图按日期分目录（generate/images/YYYY-MM-DD/）：平铺单目录堆到几千张时，资源管理器打开/选中会卡很久。
+// 对齐参考项目的 outputDir/<date>/ 结构；根目录只剩日期文件夹，打开也是瞬间。
+const genDateDir = (date: Date = new Date()) => {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return path.join(genImages(), `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`);
+};
 const genSettingsPath = () => path.join(genRoot(), 'settings.json');
 const genHistoryPath = () => path.join(genRoot(), 'history.json');
 // 生图设置每天第一次写入前留一份备份：画布布局、分段、账户都在这一个文件里，
@@ -1142,7 +1229,19 @@ ipcMain.handle('gen:record', (_e, id) => {
   const hit = readGenHistory().find((rec: any) => String(rec?.id) === key);
   return hit ? genHistoryWithUrls([hit])[0] : null;
 });
-ipcMain.handle('gen:open-folder', () => { fs.mkdirSync(genImages(), { recursive: true }); shell.openPath(genImages()); });
+ipcMain.handle('gen:open-folder', () => {
+  fs.mkdirSync(genImages(), { recursive: true });
+  // 根目录下是日期夹：直接打开最新一天的目录，还没生成过图时退回根目录。
+  let target = genImages();
+  try {
+    const days = fs.readdirSync(genImages(), { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(entry.name))
+      .map(entry => entry.name)
+      .sort();
+    if (days.length) target = path.join(genImages(), days[days.length - 1]);
+  } catch { /* 读不了目录就打开根目录 */ }
+  shell.openPath(target);
+});
 // 在资源管理器中打开单张生成图所在的目录并选中它；只认 generate/ 下的相对路径。
 ipcMain.handle('gen:show-in-folder', (_e, rel) => {
   if (typeof rel !== 'string' || !rel) return false;
@@ -1271,12 +1370,13 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
       const naiOpts = { ...naiSettings(), signal: control.abort.signal };
       const images: any[] = await nai.generateBuilt(built, naiOpts);
       if (control.cancelled) break;
-      fs.mkdirSync(genImages(), { recursive: true });
+      const dayDir = genDateDir();
+      fs.mkdirSync(dayDir, { recursive: true });
       const prefix = safeFilePart(payload.fileNamePrefix);
       images.forEach((image: any) => {
         const ext = naiStream.detectImageExt(image.data);
         const name = prefix ? `${prefix}_${id}_${files.length + 1}.${ext}` : `${id}_${files.length + 1}.${ext}`;
-        const abs = path.join(genImages(), name);
+        const abs = path.join(dayDir, name);
         fs.writeFileSync(abs, image.data);
         const rel = path.relative(rootDir, abs).replaceAll('\\', '/');
         files.push(rel);
