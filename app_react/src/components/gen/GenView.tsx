@@ -42,6 +42,7 @@ import { ArchiveDialog } from '../archive/ArchiveDialog';
 import {
   addModule, buildPreset, clampWorldRect, getModuleMin, normalizeCanvas, type CanvasLayout, type CanvasModuleId
 } from '../../lib/canvas-layout';
+import { MAX_REFERENCE_IMAGES, createReference, probeReferenceSize, type ReferenceKind } from '../../lib/reference';
 
 const EMPTY_SEGMENTS = (): PromptSegment[] => DEFAULT_SEGMENTS.map(item => ({ ...item }));
 
@@ -760,7 +761,15 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     fields: segments,
     batchCount: params.batchCount || 1, batchInterval: params.batchInterval || 0,
     seedMode: params.seedMode, fileNamePrefix: params.fileNamePrefix, group: params.group,
-    vibeImages: params.vibeImages, preciseReferences: params.preciseReferences,
+    // 参考图只把请求需要的字段送进主进程：预览 data URL 留在这边，不占 IPC 体积。
+    vibeImages: (Array.isArray(params.vibeImages) ? params.vibeImages : []).map((ref: any) => ({
+      id: ref.id, name: ref.name, base64: ref.base64, infoExtracted: ref.infoExtracted,
+      strength: ref.strength, encodings: ref.encodings
+    })),
+    preciseReferences: (Array.isArray(params.preciseReferences) ? params.preciseReferences : []).map((ref: any) => ({
+      id: ref.id, name: ref.name, base64: ref.base64, type: ref.type,
+      strength: ref.strength, fidelity: ref.fidelity, informationExtracted: ref.informationExtracted ?? 1
+    })),
     charCaptions: params.charCaptions, variety: params.variety,
     stylePrompt: params.stylePrompt,
     parentId: lineageParent?.id || undefined,
@@ -1275,6 +1284,23 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     setTab('image');
     toast('已设置参考图，已切换到图生图');
   };
+  /** 历史卡右键「设为氛围迁移参考 / 设为精准参考」：读原图 base64 后追加进对应参考模块。
+   *  与左侧参考模块的「添加图片 / 从历史选」共用同一份 createReference，参数取默认值。 */
+  const useRefAsKind = async (kind: ReferenceKind, input: string) => {
+    if (!api || !input) return;
+    const base64 = await api.imageBase64(input).catch(() => null);
+    if (!base64) { toast('读不出这张图片'); return; }
+    const name = kind === 'vibe' ? '氛围迁移' : '精准参考';
+    const count = kind === 'vibe' ? (params.vibeImages?.length || 0) : (params.preciseReferences?.length || 0);
+    if (count >= MAX_REFERENCE_IMAGES) { toast(`最多 ${MAX_REFERENCE_IMAGES} 张${name}参考图`); return; }
+    const size = await probeReferenceSize(base64);
+    const fileLabel = input.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, '');
+    const ref = createReference(kind, base64, fileLabel || undefined, size);
+    setParams((prev: any) => kind === 'vibe'
+      ? { ...prev, vibeImages: [...(prev.vibeImages || []), ref] }
+      : { ...prev, preciseReferences: [...(prev.preciseReferences || []), ref] });
+    toast(`已设为${name}参考（${count + 1}/${MAX_REFERENCE_IMAGES}）：${fileLabel || name}`);
+  };
   const pickRef = async () => {
     if (!api) return;
     const files = await api.pickImages(false);
@@ -1481,7 +1507,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   // 每个画布窗口复用同一套业务组件，避免另写一套表单。
   // 分辨率 / 种子 / 模型与档位 / 账户与连接都搬到了工具条下拉，不再作为画布窗口出现。
   const PARAM_MODULES = new Set<CanvasModuleId>(['style', 'prompts',
-    'reference', 'batch', 'img2img']);
+    'vibe', 'precise', 'batch', 'img2img']);
   /** 画布窗口与工具条下拉共用同一份表单：按模块只渲染该模块的控件，不维护两套实现。 */
   const paramModule = (id: GenCanvasModule) => (
     <>
@@ -1512,6 +1538,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       onSaveStylePresets={list => { void saveSettings({ stylePresets: list }); }}
       onCopyPrompt={copyPrompt}
       onCopyNegative={copyNegative}
+      onToast={toast}
       onlyModule={id} />
     </>
   );
@@ -1521,6 +1548,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       return (
         <ImagePreview result={pendingRecord || result} history={previewHistory} favorites={favorites}
           onToggleFavorite={toggleFavorite} onUseAsReference={file => { void useRefImage(file); }}
+          onUseAsVibeRef={file => { void useRefAsKind('vibe', file); }}
+          onUseAsPreciseRef={file => { void useRefAsKind('precise', file); }}
           prompt={prompt} onNaturalSize={fitPreview}
           pick={previewPick} focus={previewFocus}
           onLoadParams={continueFrom} onLoadSeed={loadSeedOnly} onLoadPrompt={loadPromptOnly}
@@ -1551,6 +1580,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
         onArchive={(rec, image) => setArchiveTarget({ record: rec, image })}
         onMove={moveRecord} onCreateGroup={createGroup} onRenameGroup={renameGroup} onDeleteGroup={deleteGroup}
         onUseAsReference={file => { void useRefImage(file); }} onToggleFavorite={toggleFavorite}
+        onUseAsVibeRef={file => { void useRefAsKind('vibe', file); }}
+        onUseAsPreciseRef={file => { void useRefAsKind('precise', file); }}
         onExportZip={ids => { void exportZip(ids); }} onExportBackup={(items, mode) => { void exportBackup(items, mode); }} onConvertIndex={() => { void convertIndex(); }}
         onShowRecord={showRecord} onCopyImage={file => { void copyImage(file); }}
         onDeleteImage={(rec, index) => { void deleteImage(rec, index); }} />;
@@ -1620,6 +1651,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
         <div className="bench-preview-body">
           <ImagePreview result={pendingRecord || result} history={previewHistory} favorites={favorites}
             onToggleFavorite={toggleFavorite} onUseAsReference={file => { void useRefImage(file); }}
+          onUseAsVibeRef={file => { void useRefAsKind('vibe', file); }}
+          onUseAsPreciseRef={file => { void useRefAsKind('precise', file); }}
             prompt={prompt} onNaturalSize={fitPreview}
             pick={previewPick} focus={previewFocus}
             onLoadParams={continueFrom} onLoadSeed={loadSeedOnly} onLoadPrompt={loadPromptOnly}
@@ -1670,6 +1703,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
         <div className="bench-preview-body">
           <ImagePreview result={pendingRecord || result} history={previewHistory} favorites={favorites}
             onToggleFavorite={toggleFavorite} onUseAsReference={file => { void useRefImage(file); }}
+          onUseAsVibeRef={file => { void useRefAsKind('vibe', file); }}
+          onUseAsPreciseRef={file => { void useRefAsKind('precise', file); }}
             prompt={prompt} onNaturalSize={fitPreview}
             pick={previewPick} focus={previewFocus}
             onLoadParams={continueFrom} onLoadSeed={loadSeedOnly} onLoadPrompt={loadPromptOnly}

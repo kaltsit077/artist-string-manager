@@ -15,6 +15,7 @@ import './styles/combo.css';
 import './styles/dict.css';
 import './styles/codex.css';
 import './styles/gen-extra.css';
+import './styles/reference.css';
 import './styles/version.css';
 import './styles/refinements.css';
 import './styles/identity.css';

@@ -1,6 +1,6 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { PromptSegments } from './PromptSegments';
-import { ReferenceLibrary } from './ReferenceLibrary';
+import { ReferencePanel } from './ReferencePanel';
 import type { NamePicker } from '../ui/NameSuggest';
 import type { PromptSegment, PromptSegmentPreset } from '../../lib/format';
 
@@ -16,14 +16,8 @@ const ASPECTS = [
   { key: '1:1', ratio: 1 }, { key: '4:3', ratio: 4 / 3 }, { key: '3:4', ratio: 3 / 4 },
   { key: '16:9', ratio: 16 / 9 }, { key: '9:16', ratio: 9 / 16 }, { key: '3:2', ratio: 3 / 2 }, { key: '2:3', ratio: 2 / 3 }
 ];
-const PRECISE_TYPES = ['character', 'style', 'character&style', 'costume', 'character_mainoutfit', 'character&style_anyoutfit'];
-const PRECISE_LABELS: Record<string, string> = {
-  character: '角色', style: '风格', 'character&style': '角色 + 风格', costume: '服装（V5）',
-  character_mainoutfit: '角色主服装', 'character&style_anyoutfit': '角色风格任意服装'
-};
-
 export type GenCanvasModule =
-  | 'account' | 'model' | 'style' | 'prompts' | 'reference'
+  | 'account' | 'model' | 'style' | 'prompts' | 'vibe' | 'precise'
   | 'resolution' | 'seed' | 'advanced' | 'batch' | 'img2img';
 
 export function GenParams(props: {
@@ -80,6 +74,8 @@ export function GenParams(props: {
   onToggleDictSuggest?: (next: boolean) => void;
   /** 分段名下拉（已有段名 / 名称预设 / 模板名 + 存删预设）：正面与负面两个分段区共用。 */
   segmentNamePicker?: NamePicker;
+  /** 参考图模块读取文件/导入导出后的提示。 */
+  onToast?: (message: string) => void;
 }) {
   const { options, value, onChange, segments, presets, onSegmentChange, onSegmentAdd, onSegmentRemove, onSegmentMerge,
     onSegmentMove, onSegmentSplit, onSegmentPick, onSegmentClear, onSavePreset, onApplyPreset,
@@ -88,14 +84,11 @@ export function GenParams(props: {
     onDeletePreset, settings, onTest, busy,
     lastSeed, refImage, onPickRef, onPickHistory, onClearRef, onRefFiles, onOpenAccounts, onAccountChange, tab,
     onQuote, onDownloadTags, quote, onSaveStylePresets, onlyModule, onCopyPrompt, onCopyNegative,
-    dictSuggest = false, onToggleDictSuggest, segmentNamePicker } = props;
+    dictSuggest = false, onToggleDictSuggest, segmentNamePicker, onToast } = props;
   const models = options?.models || [];
   const samplers = options?.samplers || [];
   const [promptTab, setPromptTab] = useState<'positive' | 'negative'>('positive');
   const [styleName, setStyleName] = useState('');
-  const [referenceMode, setReferenceMode] = useState<'none' | 'vibe' | 'precise'>('none');
-  const refInput = useRef<HTMLInputElement>(null);
-  const [refKind, setRefKind] = useState('');
 
   // V5 Effort 挡位：Medium 固定 14 步 / k_euler_ancestral / 无负向词（内置重 UC）。
   const effortSupported = value.model === 'nai-diffusion-5-full';
@@ -104,8 +97,6 @@ export function GenParams(props: {
   const effective = (key: 'steps' | 'sampler' | 'negative') =>
     locked ? { steps: 14, sampler: 'k_euler_ancestral', negative: '' }[key] : value[key];
   const changeEffort = (next: 'medium' | 'high') => onChange({ effort: next });
-  const preciseSupported = /-5-|-4-5/.test(value.model) && effort === 'high';
-  const vibeSupported = !String(value.model).includes('-5-');
 
   const changeResolution = (key: string) => {
     const hit = RESOLUTIONS.find(r => r.key === key);
@@ -144,29 +135,6 @@ export function GenParams(props: {
     onSaveStylePresets(stylePresets.filter((p: any) => p.name !== value.stylePresetId));
     onChange({ stylePresetId: '' });
   };
-
-  const refs: any[] = referenceMode === 'vibe' ? (value.vibeImages || []) : (value.preciseReferences || []);
-  const setRefs = (next: any[]) => onChange(referenceMode === 'vibe' ? { vibeImages: next } : { preciseReferences: next });
-  const addRefFiles = async (files: FileList | null) => {
-    if (!files?.length) return;
-    const api = (window as any).artistApp;
-    const added: any[] = [];
-    for (const file of Array.from(files).slice(0, 8)) {
-      try {
-        const path = api?.filePath?.(file);
-        const base64 = path ? await api?.imageBase64?.(path) : null;
-        if (!base64) continue;
-        const ref = referenceMode === 'vibe'
-          ? { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, base64, infoExtracted: 1, strength: 1 }
-          : { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, base64, type: refKind || 'character', strength: 1, fidelity: 0.5 };
-        added.push(ref);
-      } catch {}
-    }
-    if (added.length) setRefs([...refs, ...added]);
-    if (refInput.current) refInput.current.value = '';
-  };
-  const updateRef = (id: string, patch: any) => setRefs(refs.map(ref => ref.id === id ? { ...ref, ...patch } : ref));
-  const removeRef = (id: string) => setRefs(refs.filter(ref => ref.id !== id));
 
   const renderModule = (id: GenCanvasModule): ReactNode => {
     switch (id) {
@@ -268,40 +236,17 @@ export function GenParams(props: {
           )}
         </>
       );
-      case 'reference': return (
-        <>
-          <div className="ref-entries">
-            <button type="button" className={referenceMode === 'vibe' ? 'is-active' : ''} disabled={!vibeSupported}
-              onClick={() => setReferenceMode(referenceMode === 'vibe' ? 'none' : 'vibe')} title={vibeSupported ? '氛围迁移' : 'V5 不支持氛围迁移'}>氛围迁移</button>
-            <button type="button" className={referenceMode === 'precise' ? 'is-active' : ''} disabled={!preciseSupported}
-              onClick={() => setReferenceMode(referenceMode === 'precise' ? 'none' : 'precise')} title={preciseSupported ? '精准参考' : 'High 挡 V4.5/V5 支持'}>精准参考</button>
-          </div>
-          {referenceMode !== 'none' && (
-            <div className="ref-list">
-              <ReferenceLibrary key={referenceMode} kind={referenceMode} refs={refs} refType={refKind} onAdd={setRefs}/>
-              {referenceMode === 'precise' && (
-                <select value={refKind} onChange={e => setRefKind(e.target.value)} aria-label="参考类型">
-                  <option value="">选择参考类型</option>
-                  {PRECISE_TYPES.map(type => <option key={type} value={type}>{PRECISE_LABELS[type]}</option>)}
-                </select>
-              )}
-              <div className="ref-thumbs">
-                {refs.map(ref => (
-                  <div className="ref-thumb-wrap" key={ref.id}>
-                    {ref.preview ? <img src={ref.preview} alt="参考图" /> : !ref.encoded && <img src={`data:image/png;base64,${ref.base64}`} alt="参考图" />}
-                    <div className="ref-thumb-actions">
-                      <label className="mini">强度 <input type="number" min={0} max={referenceMode === 'vibe' ? 1 : 5} step={0.1}
-                        value={ref.strength ?? 1} onChange={e => updateRef(ref.id, { strength: Number(e.target.value) })} /></label>
-                      <button type="button" className="mini danger" onClick={() => removeRef(ref.id)}>移除</button>
-                    </div>
-                  </div>
-                ))}
-                <button type="button" className="ref-add" onClick={() => refInput.current?.click()}>＋</button>
-                <input ref={refInput} type="file" accept="image/*" multiple hidden onChange={e => { void addRefFiles(e.target.files); }} />
-              </div>
-            </div>
-          )}
-        </>
+      case 'vibe': return (
+        <ReferencePanel key="vibe" kind="vibe" refs={value.vibeImages || []}
+          onChange={next => onChange({ vibeImages: next })}
+          model={String(value.model || '')} effort={value.effort}
+          onPatch={onChange} onToast={onToast} />
+      );
+      case 'precise': return (
+        <ReferencePanel key="precise" kind="precise" refs={value.preciseReferences || []}
+          onChange={next => onChange({ preciseReferences: next })}
+          model={String(value.model || '')} effort={value.effort}
+          onPatch={onChange} onToast={onToast} />
       );
       case 'resolution': return (
         <>

@@ -160,11 +160,15 @@ function endpointOf(settings: any = {}): string {
 function imageEndpointOf(settings: any = {}): string {
   return String(settings.imageEndpoint || '').trim().replace(/\/+$/, '') || endpointOf(settings);
 }
-async function callApi(path: string, settings: any, body?: any, baseUrl?: string): Promise<any> {
+async function callApi(path: string, settings: any, body?: any, baseUrl?: string, contentType?: string): Promise<any> {
   const apiKey = String(settings.apiKey || '').trim();
   if (!apiKey) throw new Error('还没有设置 API Key');
   const request: any = { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${apiKey}`, Accept: body ? 'application/zip' : 'application/json' } };
-  if (body) { request.headers['Content-Type'] = 'application/json'; request.body = JSON.stringify(body); }
+  if (body) {
+    const raw = Buffer.isBuffer(body);
+    request.headers['Content-Type'] = contentType || (raw ? 'application/octet-stream' : 'application/json');
+    request.body = raw ? body : JSON.stringify(body);
+  }
   const timeout = Number(settings.timeout) || 180000;
   const signal = requestSignal(timeout, settings.signal);
   if (signal) request.signal = signal;
@@ -184,8 +188,53 @@ async function callApi(path: string, settings: any, body?: any, baseUrl?: string
   return { response, buffer };
 }
 
+const stripBase64Prefix = (value: any): string => {
+  const text = String(value || '').trim();
+  const comma = text.indexOf(',');
+  return comma >= 0 && /^data:/i.test(text) ? text.slice(comma + 1) : text;
+};
+
+/**
+ * 精准参考（director_reference_*）必须走 multipart：参考图作为 director_ref_N 二进制部件上传，
+ * JSON 里 director_reference_images_cached 只放 sha256 缓存键引用。与参考项目一致；
+ * 没有精准参考时返回 null，原样走 JSON POST。
+ */
+function buildMultipartBody(payload: any): { body: Buffer; contentType: string } | null {
+  const params = payload?.parameters;
+  const cached = params?.director_reference_images_cached;
+  if (!Array.isArray(cached) || !cached.length) return null;
+  const request = JSON.parse(JSON.stringify(payload));
+  const rp = request.parameters;
+  delete rp.director_reference_images;
+  const boundary = `----artist-manager-${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+  const chunks: Buffer[] = [];
+  const pushText = (text: string) => chunks.push(Buffer.from(text, 'utf8'));
+  const part = (name: string, data: Buffer, type: string, filename?: string) => {
+    pushText(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"${filename ? `; filename="${filename}"` : ''}\r\nContent-Type: ${type}\r\n\r\n`);
+    chunks.push(data);
+    pushText('\r\n');
+  };
+  for (const field of ['image', 'mask'] as const) {
+    const raw = rp[field];
+    if (typeof raw === 'string' && raw) {
+      part(field, Buffer.from(stripBase64Prefix(raw), 'base64'), 'image/png', field);
+      rp[field] = field;
+    }
+  }
+  part('request', Buffer.from(JSON.stringify(request), 'utf8'), 'application/json');
+  const images = Array.isArray(params.director_reference_images) ? params.director_reference_images : [];
+  images.forEach((b64: string, index: number) => {
+    part(`director_ref_${index}`, Buffer.from(stripBase64Prefix(b64), 'base64'), 'image/png', 'blob');
+  });
+  pushText(`--${boundary}--\r\n`);
+  return { body: Buffer.concat(chunks), contentType: `multipart/form-data; boundary=${boundary}` };
+}
+
 async function generateBuilt(payload: any, settings: any): Promise<any> {
-  const { buffer } = await callApi('/ai/generate-image', settings, payload, imageEndpointOf(settings));
+  const multipart = buildMultipartBody(payload);
+  const { buffer } = multipart
+    ? await callApi('/ai/generate-image', settings, multipart.body, imageEndpointOf(settings), multipart.contentType)
+    : await callApi('/ai/generate-image', settings, payload, imageEndpointOf(settings));
   if (!buffer.length) throw new Error('NovelAI 没有返回内容');
   const images = extractZip(buffer).filter(entry => /\.png$/i.test(entry.name) && entry.data.length);
   if (!images.length) throw new Error('返回的 ZIP 里没有 PNG（可能被内容审核拦截）');

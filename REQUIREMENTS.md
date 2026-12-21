@@ -84,6 +84,7 @@ And：必须保持的约束
 | REQ-021 | 图片创作「直播模式」：三个工具右栏加「直播」页签，给画面套上可选的直播间外观（四角取景框、左上频道徽标、右上装饰字、左下用户输入弹幕流、右下红心与表情特效），预览与导出同一套，关掉即恢复；漫画卡开启时发布者让位给徽标、评论区由弹幕取代 | implemented | 用户 2026-12-17 提出「图片创作加一个直播模式」并给出渲染模板；`components/comic/scene.ts#liveLayout` / `parseLiveDanmaku`、`paint.ts#paintLive`、`LiveOverlay.tsx`、`render.ts`、三工具视图；见 `docs/ARCHITECTURE.md`「直播外观（图片创作可选覆层）」 |
 | REQ-022 | 图片工具支持多图拼接（竖排 / 横排可切换、间距可调），每张可先裁剪一部分再拼：上传 / 生成历史 / 拖入均可追加，左栏列表排序、删除、单独裁剪与另一方向偏移，画布随拼接结果自动变大，导出与卡片投递都用拼好的整张 | implemented | 用户 2026-12-17 提出「图片工具页面也支持图片拼接，而且我可以每张图片裁剪一部分进行拼接」，确认「横竖都可切换」；`scene.ts#pictureRects`（`direction` + `offsetY`）、`render.ts#renderImageScene`、`ImageWorkbench.tsx`；见 `docs/ARCHITECTURE.md`「图片创作三工具统一」 |
 | REQ-023 | 设置「通用」页提供「界面微调」：字号 4 项、间距 3 项、控件高 2 项、顶栏高度、圆角 2 项共 12 根滑杆，拖动即时生效，单项可还原、可全部恢复默认；只存本机（localStorage），不改 `settings.json` 与生图数据 | implemented | 用户 2026-12-21 选「界面微调」并要求先出清单；`src/lib/ui-tweaks.ts`、`src/main.tsx`、`components/ui/SettingsDialog.tsx`、`styles/ui.css`；`typecheck`+`build` 通过，待用户目检 |
+| REQ-024 | 参考图模块化：氛围迁移（Vibe Transfer，V4/V4.5）与精准参考（Precise Reference，V4.5/V5 High）各成画布模块（`vibe` / `precise`，旧 `reference` 布局迁移到 `vibe`），共用 `ReferencePanel`：拖入/添加图片、从历史选、Vibe 文件导入导出、逐张滑杆（提取量/强度、保真度/类型/V5 优先相同服装）、V4.5 三档推荐尺寸、能力提示条一键修正、最多 16 张、本地参考库（IndexedDB 搜索/保存/取用/删除）；历史卡与看图窗右键可「设为氛围迁移参考 / 设为精准参考」；请求侧 Vibe 走 `reference_*_multiple`，精准参考走 `director_reference_*` 且参考图作为 multipart `director_ref_N` 上传（JSON 仅留 sha256 缓存键），生成前校验模型/档位 | implemented | 用户 2026-12-21 要求「参考项目 nai 的精准参考和氛围迁移做到模块里去」并授权直接补齐下一步；`src/lib/reference.ts`、`src/lib/reference-library.ts`、`components/gen/ReferencePanel.tsx`、`styles/reference.css`、`components/gen/GenParams.tsx`、`GenView.tsx`、`GenResult.tsx`、`ImagePreview.tsx`、`electron/lib/gen-extras.ts`、`electron/lib/nai-api.ts`、`electron/main.ts`、`lib/canvas-layout.ts`、`components/canvas/CanvasWorkbench.tsx`；见 `docs/ARCHITECTURE.md`「生成模块」 |
 
 > REQ-015/016/017/018 由用户 2026-12-16 拍板登记（P 编号统一方案采纳、写回归阶段 3、P2 独立需求、ADR-0007 方案 B 原则批准）。`approved` 为用户明确批准；`in_progress` 表示已开工；`implemented` 只表示代码落地与静态检查通过，不等于用户验收（`verified`）。
 
@@ -451,6 +452,18 @@ Then：队列等待锁释放后自动重试，不记为失败
 - 持久化：与主题同一套，写 `localStorage['artist-ui-tweaks']`，只在本机；不进 `settings.json`，不触碰主进程数据契约。
 - 边界：不暴露品牌色、`--z-*` 浮层层级、响应式断点与模块最小尺寸下限。
 
+### REQ-024 参考图模块化：氛围迁移 / 精准参考
+
+- 模块：自由画布有 `vibe`（氛围迁移）与 `precise`（精准参考）两个独立模块，替代原来一个 `reference` 模块内的开关；旧布局里的 `reference` 自动迁移为 `vibe`（与已有 `vibe` 去重）。两者共用 `components/gen/ReferencePanel.tsx`，规则与 Vibe 文件编解码唯一来源 `src/lib/reference.ts`。
+- 氛围迁移（Vibe Transfer）：V4 / V4.5 可用，V5 不支持；参考条目字段 `infoExtracted` 0–1、`strength` 0–1；支持多张（最多 16 张）、拖入图片、导入 `.naiv4vibe` / `.naiv4vibebundle`、导出当前参考、保留文件内按模型的编码（当前模型无匹配编码且无原图时警告）。
+- 精准参考（Precise Reference）：仅 V4.5 / V5 的 High 档可用（Medium、inpainting 不支持）；每张有参考类型（V4.5：角色 / 风格 / 角色和风格；V5 另有服装，并可勾「优先相同服装」）、参考强度（V4.5 0–1，V5 0–5）、保真度（V4.5 0–1）；V4.5 显示按比例匹配的官方三档推荐尺寸与预计留白。
+- 能力提示条：当前模型 / 档位不满足时在模块顶部说明并给一键修正（切到 V4.5 / 切回 High）；生成前主进程 `validateGenerateExtras` 再拦截一次，避免扣费后被静默忽略。
+- 本地参考库：IndexedDB（`artist-reference-library`），按 `vibe` / `precise` 分类，支持搜索、导入到库、把当前参考按预设名保存、取用（追加到当前列表）与删除；仅保存在本机渲染层，不进 `settings.json` 与 `data/`。
+- 历史与看图窗：历史卡右键与看图窗右键提供「设为氛围迁移参考 / 设为精准参考」，读取原图后追加进对应模块；参考模块工具条提供「从历史选」。
+- 请求口径：Vibe 写 `reference_image_multiple` / `reference_information_extracted_multiple` / `reference_strength_multiple`；精准参考写 `director_reference_descriptions`（基础 caption 折叠到 V4.5 三类）/ `director_reference_strength_values` / `director_reference_secondary_strength_values`（V5 为 0，其余 `1 − 保真度`）/ `director_reference_information_extracted`（全 1）/ `director_reference_images_cached`（sha256 + `director_ref_N`）+ `normalize_reference_strength_multiple: true`，参考图本体以 multipart 二进制部件 `director_ref_N` 随请求上传。
+- 费用：沿用既有口径——氛围迁移 2 Anlas/张（编码，一次性）+ 超过 4 张的 2 Anlas × 张数 × 出图张数；精准参考 5 Anlas × 参考张数 × 出图张数；Medium / 不支持的模型不计入。
+- 边界：参考图随生成请求一起发送，不默认写进 `history.json`（历史只记 `vibe` / `precise` 是否使用过的标记）；「加载参数」不会自动带回当时的参考图。
+
 ## 6. 已确认的产品约束（不属于新需求，改之前必须先问）
 
 - 文生图工作台暂停用，不新增三栏实现。
@@ -471,3 +484,4 @@ Then：队列等待锁释放后自动重试，不记为失败
 - 2026-12-17 **REQ-011 恢复右键浮窗**（用户反馈「翻译换回浮窗吧，嵌入的不好用，还有 bug」）。对已有验收标准：原「输入框内双语行、翻译 / 改英文 / 删行立即写回」改回「右键位置浮层对照 + 点『应用』才写回」；中文标点规范化（失焦自动 + 右键一键 + 回填规范化）保留不变。架构 / 接口 / 数据：无新 IPC、无新持久化字段；恢复 `ui/TranslateCard.tsx` 与 `.xlate-card` 样式，删除 `ui/TranslateInline.tsx` 与 `prompt-translate` 事件，`lib/translate.ts` 的 `parseTranslateRows` / `fillTranslations` / `rowsToPrompt` 继续复用；无新 ADR。批准人：用户（2026-12-17 对话）。
 - 2026-12-17 **REQ-011 改为输入框内原地双语行并新增标点规范化**（用户要求：删词条同步删原文、不要弹窗、输入框内一行一个上下翻译；中文标点自动转换 / 一键规范化）。对已有验收标准：原「浮层 + 点应用才写回」改为「输入框内双语行、英文行即正文、翻译 / 改英文 / 删行立即写回」；重复项不再去重而是各自成行。架构 / 接口 / 数据：无新 IPC、无新持久化字段；删除 `ui/TranslateCard.tsx` 与旧 `.xlate-*` 浮层样式，新增 `ui/TranslateInline.tsx` 与 `lib/format.ts#normalizePromptPunctuation`；无新 ADR。加权语法按用户「当前合规则不改」保持现状（`{}` / `[]` 仍不折算权重）。批准人：用户。
 - 2026-12-15 新增 **REQ-014**（图片创作三工具统一 + 自由缩放），用户提出并确认范围（画面倍率 / 画布视图 / 图层手柄三种缩放都要；漫画卡片、图片工具、文字卡片三处一起统一）。对已有验收标准：REQ-008 的「自由变换」从后续计划提前落地，其余不变；REQ-005 单渲染链路不变（`textCardScene` 也并入同一条 `paintScene`）。架构 / 接口 / 数据：无新 IPC、无新持久化字段，仅 `SceneText` 增加可选 `rotate`；无新依赖、无需新 ADR（沿用 ADR-0005）。批准人：用户。
+- 2026-12-21 新增 **REQ-024**（参考图模块化）：用户要求把参考项目 novelai-image-desktop 的精准参考与氛围迁移做进模块里，并授权直接补齐下一步。对已有验收标准：无已有条款被改写；REQ-013 的参考图计费口径不变。架构 / 接口 / 数据：画布模块 `reference` 拆为 `vibe` + `precise`（`CanvasModuleId`、`normalizeCanvas` 迁移旧布局）；新增 `src/lib/reference.ts`、`components/gen/ReferencePanel.tsx`、`styles/reference.css`，重写 `src/lib/reference-library.ts`，删除 `ReferenceLibrary.tsx`；精准参考带图时 `nai-api.ts#buildMultipartBody` 改走 multipart；`gen:run` 调 `validateGenerateExtras`；无新 IPC、无新持久化字段、无新依赖、无需新 ADR。批准人：用户（2026-12-21 对话）。

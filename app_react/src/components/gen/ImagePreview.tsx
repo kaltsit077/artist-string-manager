@@ -18,6 +18,9 @@ export function ImagePreview(props: {
   favorites: string[];
   onToggleFavorite: (id: string) => void;
   onUseAsReference: (file: string) => void;
+  /** 右键把当前图 / 关联图直接挂成氛围迁移 / 精准参考（与历史卡同一套动作）。 */
+  onUseAsVibeRef?: (file: string) => void;
+  onUseAsPreciseRef?: (file: string) => void;
   prompt: string;
   /** 上报图片原始尺寸（折叠窗据此定展开高度）；apply 只给「适应图片」这类显式动作，
    *  它会按图片比例重排窗口并居中到视口——换图、翻页、挂关联图都不重排。 */
@@ -42,7 +45,7 @@ export function ImagePreview(props: {
   /** 单击差异条里的单个词条：只把这一条加进提示词（段名来自它所在的段，整串行不带段名）。 */
   onAddTag?: (text: string, target: { segment?: string; negative?: boolean }) => void;
 }) {
-  const { result, history, favorites, onToggleFavorite, onUseAsReference, prompt, onNaturalSize,
+  const { result, history, favorites, onToggleFavorite, onUseAsReference, onUseAsVibeRef, onUseAsPreciseRef, prompt, onNaturalSize,
     pick = null, lockedCount = 0, lockedNames = [], onClosePreview, genStage = null,
     focus = null, onLoadParams, onLoadSeed, onLoadPrompt, onAddTag } = props;
   const [ctx, setCtx] = useState<{ x: number; y: number; rec: any; index: number } | null>(null);
@@ -498,13 +501,18 @@ export function ImagePreview(props: {
           items={[
             ...(onLoadParams ? [{ key: 'load', label: '加载参数' } as MenuItem] : []),
             ...(onLoadSeed ? [{ key: 'loadSeed', label: '只加载种子' } as MenuItem] : []),
-            ...(onLoadPrompt ? [{ key: 'loadPrompt', label: '只加载提示词' } as MenuItem] : [])
+            ...(onLoadPrompt ? [{ key: 'loadPrompt', label: '只加载提示词' } as MenuItem] : []),
+            ...(onUseAsVibeRef ? [{ key: 'vibeRef', label: '设为氛围迁移参考' } as MenuItem] : []),
+            ...(onUseAsPreciseRef ? [{ key: 'preciseRef', label: '设为精准参考' } as MenuItem] : [])
           ]}
           onPick={key => {
             if (ctx) {
+              const file = ctx.rec?.images?.[ctx.index]?.file || ctx.rec?.images?.[0]?.file;
               if (key === 'load') onLoadParams?.(ctx.rec, ctx.index);
               else if (key === 'loadSeed') onLoadSeed?.(ctx.rec, ctx.index);
               else if (key === 'loadPrompt') onLoadPrompt?.(ctx.rec, ctx.index);
+              else if (key === 'vibeRef' && file) onUseAsVibeRef?.(file);
+              else if (key === 'preciseRef' && file) onUseAsPreciseRef?.(file);
             }
             setCtx(null);
           }}

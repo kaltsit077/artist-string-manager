@@ -1,0 +1,128 @@
+/* ===== 参考图模块（氛围迁移 / 精准参考）=====
+   两个模块共用这一份版式：工具行、参考行、滑杆与折叠的本地参考库。
+   尺寸全走令牌，不写死字号/颜色；画布窗口窄时仍保持每行可操作。 */
+.canvas-module-form > .ref-module { position: relative; gap: var(--gap-2); }
+.ref-module {
+  display: flex; flex-direction: column; gap: var(--gap-2);
+  min-height: 0; font-size: var(--fs-xs); color: var(--text-2);
+}
+.ref-module.is-drag { outline: 1px dashed var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
+
+.ref-policy {
+  display: flex; align-items: flex-start; gap: var(--gap-2); flex-wrap: wrap;
+  padding: 6px var(--gap-2); border: 1px solid var(--accent-line); border-radius: var(--r-sm);
+  background: var(--accent-softer); color: var(--accent-down); line-height: 1.5;
+}
+.ref-policy > span { flex: 1 1 140px; min-width: 0; }
+.ref-link-btn {
+  flex: 0 0 auto; height: var(--h-xs); padding: 0 var(--gap-2);
+  border: 1px solid var(--accent-line); border-radius: var(--r-sm);
+  background: var(--surface); color: var(--accent-down); font: inherit; font-weight: 600;
+  white-space: nowrap; cursor: pointer;
+}
+.ref-link-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+
+.ref-hint { margin: 0; color: var(--muted); font-size: var(--fs-xs); line-height: 1.5; }
+.ref-empty {
+  margin: 0; padding: var(--gap-4) var(--gap-3);
+  border: 1px dashed var(--border); border-radius: var(--r-sm);
+  color: var(--muted); text-align: center; line-height: 1.6;
+}
+
+.ref-toolbar { display: flex; align-items: center; gap: var(--gap-2); flex-wrap: wrap; }
+.ref-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: var(--h-xs); padding: 0 var(--gap-2);
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--surface); color: var(--text-2);
+  font: inherit; line-height: 1; white-space: nowrap; cursor: pointer;
+}
+.ref-btn svg { flex: 0 0 auto; }
+.ref-btn:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface-2); color: var(--text); }
+.ref-btn:disabled { opacity: .45; cursor: not-allowed; }
+.ref-btn.danger { color: var(--danger); border-color: var(--border); }
+.ref-btn.danger:hover:not(:disabled) { border-color: var(--danger); background: var(--danger-soft); }
+.ref-count { margin-left: auto; color: var(--faint); font: 10.5px/1 var(--font-mono); white-space: nowrap; }
+
+.ref-list { display: flex; flex-direction: column; gap: var(--gap-2); min-height: 0; }
+.ref-row {
+  display: flex; align-items: flex-start; gap: var(--gap-2);
+  padding: var(--gap-2); border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.ref-row-thumb {
+  position: relative; flex: 0 0 56px; width: 56px; height: 56px;
+  border: 1px solid var(--border); border-radius: 5px; overflow: hidden;
+  background: var(--surface-2); display: grid; place-items: center;
+}
+.ref-row-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ref-encoded { color: var(--muted); font-size: 10px; letter-spacing: .04em; }
+.ref-row-index {
+  position: absolute; left: 2px; top: 2px; min-width: 15px; height: 15px; padding: 0 3px;
+  display: grid; place-items: center; border-radius: 3px;
+  background: rgba(33, 29, 24, .68); color: var(--on-accent); font: 9.5px/1 var(--font-mono);
+}
+.ref-row-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.ref-row-head { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.ref-row-name {
+  flex: 1 1 auto; min-width: 0; width: 0; height: 22px; padding: 0 5px;
+  border: 1px solid transparent; border-radius: 4px; background: transparent;
+  color: var(--text); font: 600 var(--fs-sm) var(--font-sans);
+}
+.ref-row-name:hover { border-color: var(--border); background: var(--surface-2); }
+.ref-row-name:focus { border-color: var(--accent-line); background: var(--surface); outline: none; }
+.ref-icon-btn {
+  flex: 0 0 auto; width: 22px; height: 22px; display: grid; place-items: center; padding: 0;
+  border: 0; border-radius: 4px; background: transparent; color: var(--faint); cursor: pointer;
+}
+.ref-icon-btn svg { display: block; }
+.ref-icon-btn:hover { color: var(--accent-down); background: var(--accent-softer); }
+.ref-icon-btn[title*="移除"]:hover, .ref-icon-btn[title*="删除"]:hover { color: var(--danger); background: var(--danger-soft); }
+
+.ref-meta { margin: 0; color: var(--faint); font-size: 10.5px; line-height: 1.4; word-break: break-all; }
+.ref-warn { margin: 0; color: var(--danger); font-size: var(--fs-xs); line-height: 1.5; }
+.ref-module .ref-warn[role="alert"] { padding: 4px 6px; border-radius: 4px; background: var(--danger-soft); }
+
+.ref-slider { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ref-slider-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--gap-2); color: var(--text-2); }
+.ref-slider-head output { color: var(--accent-down); font: 10.5px/1 var(--font-mono); }
+.ref-slider input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent); height: 16px; }
+.ref-slider small { color: var(--faint); font-size: 10.5px; line-height: 1.4; }
+
+.ref-row-controls { display: flex; align-items: flex-end; gap: var(--gap-2); flex-wrap: wrap; }
+.ref-field { display: flex; flex-direction: column; gap: 2px; flex: 1 1 96px; min-width: 0; color: var(--text-2); }
+.ref-field select { width: 100%; height: var(--h-xs); min-width: 0; padding: 0 4px; font-size: var(--fs-xs); }
+.ref-check { display: inline-flex; align-items: center; gap: 4px; height: var(--h-xs); color: var(--text-2); white-space: nowrap; }
+.ref-check input { width: 13px; height: 13px; margin: 0; }
+.ref-size-hint { margin: 0; color: var(--muted); font-size: 10.5px; line-height: 1.4; }
+.ref-size-hint.is-exact { color: var(--ok); }
+
+.ref-drop-hint {
+  position: absolute; inset: 0; z-index: 4; display: grid; place-items: center;
+  border: 1px dashed var(--accent); border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--surface) 84%, var(--accent-soft));
+  color: var(--accent-down); font-weight: 600; pointer-events: none;
+}
+
+/* 本地参考库：默认收起，展开后工具+网格都在模块内部滚动，不把画布窗口撑高 */
+.ref-library { border-top: 1px dashed var(--border); padding-top: var(--gap-2); }
+.ref-library-head {
+  width: 100%; display: flex; align-items: center; gap: 5px; padding: 2px 0;
+  border: 0; background: transparent; color: var(--text-2); font: inherit; cursor: pointer; text-align: left;
+}
+.ref-library-head em { font: 10px/1 var(--font-mono); font-style: normal; color: var(--faint); }
+.ref-library-toggle { color: var(--faint); font-size: 10.5px; }
+.ref-library-head:hover { color: var(--accent-down); }
+.ref-library-body { display: flex; flex-direction: column; gap: var(--gap-2); margin-top: var(--gap-2); max-height: 260px; overflow: auto; }
+.ref-library-tools, .ref-library-save { display: flex; align-items: center; gap: var(--gap-2); flex-wrap: wrap; }
+.ref-library-search { flex: 1 1 90px; min-width: 0; display: flex; align-items: center; gap: 4px; height: var(--h-xs); padding: 0 5px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--faint); }
+.ref-library-search input { flex: 1 1 auto; min-width: 0; width: 0; border: 0; background: transparent; color: var(--text); font: inherit; outline: none; }
+.ref-library-save input { flex: 1 1 90px; min-width: 0; height: var(--h-xs); padding: 0 5px; font-size: var(--fs-xs); }
+.ref-library-empty { margin: 0; color: var(--muted); line-height: 1.5; }
+.ref-library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); gap: var(--gap-2); }
+.ref-library-item { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 4px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
+.ref-library-thumb { width: 100%; aspect-ratio: 1; border-radius: 4px; overflow: hidden; background: var(--surface-2); display: grid; place-items: center; }
+.ref-library-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ref-library-name { font-size: 10.5px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ref-library-item-actions { display: flex; align-items: center; justify-content: space-between; gap: 2px; }
+.ref-library-item-actions .ref-btn { height: 20px; padding: 0 5px; font-size: 10.5px; }

@@ -1175,6 +1175,8 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
   if (!activeKey()) throw new Error('先在「账户管理」里添加 NovelAI API Key');
   const prompt = String(payload.prompt || '').trim();
   if (!prompt) throw new Error('提示词不能为空');
+  // 参考图与模型档位不匹配时在扣费/提交前拦下，请求里不会静默丢掉参考图。
+  genExtras.validateGenerateExtras(nai.applyEffort({ ...payload, prompt, model: payload.model || genSettings.model, count: 1 }));
   const batchCount = Math.min(100, Math.max(1, Math.round(Number(payload.batchCount) || 1)));
   const intervalMs = Math.min(3600, Math.max(0, Number(payload.batchInterval) || 0)) * 1000;
   const randomSeed = payload.seedMode === 'random';

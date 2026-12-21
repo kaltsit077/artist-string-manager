@@ -2,6 +2,8 @@
 // 并提供本地费用估算与批量种子推导。不依赖 electron / fs / DOM。
 // 纪律：buildPayload 本身保持零改动，旧输入逐字节不变；扩展只在调用方显式传入时生效。
 
+import { createHash } from 'node:crypto';
+
 const clampInt = (value: any, min: number, max: number, fallback: number): number => {
   const n = Math.round(Number(value));
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
@@ -69,10 +71,19 @@ const isMediumEffort = (options: any = {}): boolean => {
     && (options.effort === 'medium' || String(options.model || '').includes('-medium'));
 };
 const supportsPreciseReference = (model: any, effort: any): boolean => {
-  if (effort === 'medium') return false;
-  const base = normalizeBaseModel(model);
-  return base.startsWith('nai-diffusion-4-5-')
-    || (base.startsWith('nai-diffusion-5-') && !String(model || '').endsWith('-inpainting'));
+  const text = String(model || '');
+  if (effort === 'medium' || /-medium$/i.test(text)) return false;
+  if (text.endsWith('-inpainting')) return false;
+  const base = normalizeBaseModel(text);
+  return base.startsWith('nai-diffusion-4-5-') || base.startsWith('nai-diffusion-5-');
+};
+const VIBE_MODEL_ALIASES: Record<string, string> = {
+  v4full: 'nai-diffusion-4-full', v4curated: 'nai-diffusion-4-curated-preview',
+  'v4-5full': 'nai-diffusion-4-5-full', 'v4-5curated': 'nai-diffusion-4-5-curated'
+};
+const vibeModelName = (value: any): string => {
+  const text = String(value || '');
+  return Object.prototype.hasOwnProperty.call(VIBE_MODEL_ALIASES, text) ? VIBE_MODEL_ALIASES[text] : text;
 };
 const OPUS_FREE_MAX_PIXELS = 1048576;
 const OPUS_FREE_MAX_STEPS = 28;
@@ -209,46 +220,70 @@ const validBase64 = (value: any): string => {
   return /^[A-Za-z0-9+/=]+$/.test(base64) ? base64 : '';
 };
 
-// V5/V4.5 精准参考：director_reference_descriptions 描述类型与强度，图像走 reference_image_multiple。
-function applyPrecise(payload: any, refs: any[]): void {
+const PRECISE_TYPES = new Set(['character', 'style', 'character&style', 'costume', 'character_mainoutfit', 'character&style_anyoutfit']);
+
+// V4.5 只认三类基础类型；V5 的服装变体在 V4.5 请求里折叠回基础 caption。
+function preciseCaption(type: any, v5: boolean): string {
+  const text = PRECISE_TYPES.has(String(type)) ? String(type) : 'character';
+  if (v5) return text;
+  if (text === 'character_mainoutfit' || text === 'costume') return 'character';
+  if (text === 'character&style_anyoutfit') return 'character&style';
+  return text;
+}
+
+// V5/V4.5 精准参考：与参考项目一致走 director_reference_* 字段。
+// 二进制参考图随 multipart 上传（director_ref_N），JSON 里只留 sha256 缓存键引用。
+function applyPrecise(payload: any, refs: any[], v5: boolean): void {
+  const max = v5 ? 5 : 1;
   const clean = refs
     .map(ref => ({
       base64: validBase64(ref?.base64),
-      type: ['character', 'style', 'character&style', 'costume', 'character_mainoutfit', 'character&style_anyoutfit'].includes(ref?.type) ? ref.type : 'character',
-      strength: clampNum(ref?.strength ?? 1, 0, 5, 1),
-      fidelity: clampNum(ref?.fidelity ?? 0.5, 0, 1, 0.5)
+      type: PRECISE_TYPES.has(String(ref?.type)) ? String(ref.type) : 'character',
+      strength: Math.round(clampNum(ref?.strength ?? 1, 0, max, 1) * 100) / 100,
+      fidelity: clampNum(ref?.fidelity ?? 1, 0, 1, 1)
     }))
     .filter(ref => ref.base64);
   if (!clean.length) return;
   payload.parameters.director_reference_descriptions = clean.map(ref => ({
-    caption: { base_caption: ref.type, char_captions: [] },
-    strength: ref.strength,
-    fidelity: ref.fidelity
+    caption: { base_caption: preciseCaption(ref.type, v5), char_captions: [] },
+    legacy_uc: false
   }));
-  payload.parameters.reference_image_multiple = clean.map(ref => ref.base64);
-  payload.parameters.reference_strength_multiple = clean.map(ref => ref.strength / 5);
-  payload.parameters.reference_information_extracted_multiple = clean.map(() => 1);
+  payload.parameters.director_reference_strength_values = clean.map(ref => ref.strength);
+  payload.parameters.director_reference_secondary_strength_values = clean.map(ref =>
+    v5 ? 0 : Math.round((1 - ref.fidelity) * 100) / 100);
+  payload.parameters.director_reference_information_extracted = clean.map(() => 1);
+  payload.parameters.director_reference_images = clean.map(ref => ref.base64);
+  payload.parameters.director_reference_images_cached = clean.map((ref, index) => ({
+    cache_secret_key: createHash('sha256').update(Buffer.from(ref.base64, 'base64')).digest('hex'),
+    data: `director_ref_${index}`
+  }));
+  payload.parameters.normalize_reference_strength_multiple = true;
 }
 
-// V4.5 氛围迁移：单张走 reference_image，多张走 multiple 系列。
-function applyVibe(payload: any, refs: any[]): void {
+// 挑出当前模型可用的 Vibe 数据：文件内同模型同提取量的编码优先，其次原图。
+function resolveVibeData(ref: any, model: any): string {
+  const target = vibeModelName(model);
+  const infoExtracted = Number(ref?.infoExtracted ?? 1);
+  const encodings = Array.isArray(ref?.encodings) ? ref.encodings : [];
+  const hit = encodings.find((item: any) => vibeModelName(item?.model) === target
+    && Math.abs(Number(item?.infoExtracted) - infoExtracted) < 1e-8);
+  if (hit?.encoding) return validBase64(hit.encoding);
+  return validBase64(ref?.base64);
+}
+
+// 氛围迁移：单张与多张统一走 multiple 系列（官方前端同样用 multiple）。
+function applyVibe(payload: any, refs: any[], model: any): void {
   const clean = refs
     .map(ref => ({
-      base64: validBase64(ref?.base64),
+      base64: resolveVibeData(ref, model),
       infoExtracted: clampNum(ref?.infoExtracted ?? 1, 0, 1, 1),
       strength: clampNum(ref?.strength ?? 1, 0, 1, 1)
     }))
     .filter(ref => ref.base64);
   if (!clean.length) return;
-  if (clean.length === 1) {
-    payload.parameters.reference_image = clean[0].base64;
-    payload.parameters.reference_strength = clean[0].strength;
-    payload.parameters.reference_information_extracted = clean[0].infoExtracted;
-    return;
-  }
   payload.parameters.reference_image_multiple = clean.map(ref => ref.base64);
-  payload.parameters.reference_strength_multiple = clean.map(ref => ref.strength);
   payload.parameters.reference_information_extracted_multiple = clean.map(ref => ref.infoExtracted);
+  payload.parameters.reference_strength_multiple = clean.map(ref => ref.strength);
 }
 
 // 角色提示：V4+ 的 char_captions，启用项写入 v4_prompt.caption.char_captions。
@@ -275,14 +310,36 @@ function applyCharacters(payload: any, captions: any[]): void {
   }
 }
 
+// 生成前校验参考图与模型档位是否匹配，避免扣了基础费用才在请求里被静默忽略。
+export function validateGenerateExtras(options: any = {}): void {
+  const vibe = Array.isArray(options.vibeImages) ? options.vibeImages : [];
+  const precise = Array.isArray(options.preciseReferences) ? options.preciseReferences : [];
+  if (vibe.length > 16) throw new Error('氛围迁移最多 16 张参考图');
+  if (precise.length > 16) throw new Error('精准参考最多 16 张参考图');
+  if (vibe.length) {
+    if (isV5Model(options.model)) throw new Error('V5 不支持氛围迁移，请切到 V4.5 或移除氛围参考图。');
+    for (let i = 0; i < vibe.length; i += 1) {
+      if (!resolveVibeData(vibe[i], options.model)) {
+        throw new Error(`氛围迁移参考 #${i + 1} 没有适配当前模型 ${options.model} 的原图或编码，请切到匹配模型或补充原图。`);
+      }
+    }
+  }
+  if (precise.length && !supportsPreciseReference(options.model, options.effort)) {
+    throw new Error(isMediumEffort(options)
+      ? 'Medium 不支持精准参考。要使用参考图，请切回 High；要用 Medium 生成，请移除精准参考图。'
+      : '当前模型不支持精准参考（仅 V4.5 / V5 High 可用）。');
+  }
+}
+
 // 在 buildPayload 产物上追加扩展字段。options 未携带扩展时原样返回，零副作用。
 export function applyGenerateExtras(payload: any, options: any = {}): any {
   if (!payload?.parameters) return payload;
   const vibe = Array.isArray(options.vibeImages) ? options.vibeImages : [];
   const precise = Array.isArray(options.preciseReferences) ? options.preciseReferences : [];
   const chars = Array.isArray(options.charCaptions) ? options.charCaptions : [];
-  if (precise.length) applyPrecise(payload, precise);
-  else if (vibe.length) applyVibe(payload, vibe);
+  const v5 = isV5Model(options.model);
+  if (precise.length && supportsPreciseReference(options.model, options.effort)) applyPrecise(payload, precise, v5);
+  if (vibe.length && !v5) applyVibe(payload, vibe, options.model);
   if (chars.length) applyCharacters(payload, chars);
   if (options.variety === true) payload.parameters.variety = true;
   if (options.sm === true) payload.parameters.sm = true;

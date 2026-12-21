@@ -27,7 +27,8 @@ const ICONS: Record<string, string> = {
   model: 'M3 5h14M3 10h14M3 15h14M7 5a2 2 0 1 0 4 0M13 10a2 2 0 1 0 4 0M9 15a2 2 0 1 0 4 0',
   style: 'M4 16l4-1 8-8-3-3-8 8zM12 5l3 3',
   prompts: 'M3 4h14v12H3zM6 8h8M6 11h8M6 14h5',
-  reference: 'M3 4h14v12H3zM7 9a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4M4 14l4-4 3 3 3-3 2 2',
+  vibe: 'M10 3c2.5 2.8 4 5 4 7a4 4 0 0 1-8 0c0-2 1.5-4.2 4-7zM8 14c0-1.2.8-2 2-2s2 .8 2 2',
+  precise: 'M3 4h14v12H3zM7 9a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4M4 14l4-4 3 3 3-3 2 2M14 5l1.5 1.5L18 4',
   advanced: 'M3 6h14M3 10h14M3 14h14M6 6v-2M12 10v-2M8 14v-2',
   batch: 'M3 4h6v6H3zM11 4h6v6h-6zM3 12h6v6H3zM11 12h6v6h-6z',
   img2img: 'M3 4h9v9H3zM9 12h8v5H9zM5 9l2-2 2 2M12 15l2-2 2 2',
@@ -39,7 +40,7 @@ const ICONS: Record<string, string> = {
 };
 const KINDS: Record<string, string> = {
   account: '#335943', model: '#3c5a78', style: '#6e5a82', prompts: '#b23b2e',
-  reference: '#6e5a82', advanced: '#6e5a82',
+  vibe: '#6e5a82', precise: '#6e5a82', advanced: '#6e5a82',
   batch: '#9a8438', img2img: '#4e6e63',
   preview: '#3c5a78', history: '#9a8438', artistDraw: '#6e5a82', library: '#6e5a82'
 };

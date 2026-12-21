@@ -3,7 +3,7 @@
 > 当前工作快照，不是完整历史。保持短小、准确、可执行。每次实质性交付后更新本章「最近重要变更」与「当前验证状态」。
 
 - 最后更新：2026-12-21
-- 更新者：AI（分段名/角色名可搜索下拉预设；分段拖拽挪到顶部标签条左右拖）
+- 更新者：AI（氛围迁移 / 精准参考拆成画布模块 + 本地参考库 + 历史设为参考）
 - 项目阶段：1.0.0 已发布形态，按用户需求迭代
 - 当前版本 / 分支：`app_react/package.json` 1.0.0 / `main`（本地有大量未提交改动，见风险 R-001）
 
@@ -77,6 +77,7 @@
 
 ## 7. 最近重要变更
 
+- 2026-12-21：**氛围迁移 / 精准参考拆成独立画布模块（REQ-024）**。`CanvasModuleId` 去掉 `reference`，新增 `vibe`（氛围迁移）与 `precise`（精准参考），`normalizeCanvas` 把旧布局的 `reference` 迁到 `vibe` 并去重；两模块共用 `components/gen/ReferencePanel.tsx`（拖入/添加图片、从历史选、Vibe `.naiv4vibe`/`.naiv4vibebundle` 导入导出、逐张滑杆与类型/优先相同服装/V4.5 推荐尺寸、能力提示条一键切模型或 High、本地参考库 IndexedDB 搜索/保存/取用/删除、上限 16 张），样式 `styles/reference.css`，规则与编解码唯一来源 `src/lib/reference.ts`。请求侧对齐参考项目：氛围迁移统一 `reference_image_multiple` 等 multiple 字段；精准参考写 `director_reference_descriptions/strength_values/secondary_strength_values/information_extracted/images_cached`（sha256 + `director_ref_N`）与 `normalize_reference_strength_multiple`，参考图本体由 `nai-api.ts#buildMultipartBody` 以 multipart 二进制部件上传；`gen:run` 先用 `validateGenerateExtras` 拦不支持的模型/档位。历史卡与看图窗右键加「设为氛围迁移参考 / 设为精准参考」（`GenView#useRefAsKind`），`GenResult` / `ImagePreview` 透传。`ReferenceLibrary.tsx` 删除。`typecheck`+`build` 通过，待用户目检。
 - 2026-12-21：**分段名 / 角色名加可搜索下拉预设；分段落序改到顶部标签条左右拖**。① 新 `components/ui/NameSuggest.tsx`：输入框 + 过滤下拉（浮层复用 `.ss-pop`，按名字过滤、↑↓/Enter/Esc/点击外面）。分段名候选项 = `settings.json#segmentNamePresets`（显式存下的名称预设，下拉里可「存为分段名预设」/ `×` 删除；`format.normalizeNamePresets` + 主进程 `normalizeSegmentNamePresets` 同口径规范化）+ 当前正/负面段名 + 已存分段预设里的段名 + `SEGMENT_TEMPLATES`；角色名候选项 = `charPromptPresets`，点选把名称 / 正面 / 负面整份带入该行（原 `CharPresetBar` 保留）。② 段头移除 `RowDragHandle`，`.pseg-navigation` 标签按住左右拖排序：`useRowDrag` 新增 `threshold` + `axis`（移动超过 5px 才算拖，单纯点击仍回到该段；拖完短时间屏蔽 click）。`typecheck`+`build` 通过，待用户目检。
 - 2026-12-21：**分段工具行加入并入上一段 / 并入下一段，清理与拖动重复的上下移**。`PromptSegments` 段头删除按钮旁新增两个 `.pseg-tool` 图标按钮（`ArrowUpToLine` / `ArrowDownToLine`，首段禁上并、末段禁下并），删除按钮的 `×` 文本换成 lucide `X`；移除 ↑ / ↓ 上移下移按钮，排序统一走拖动手柄。合并逻辑 `lib/format.ts#mergeSegment(segments, id, direction, field)` 取代无调用方的 `removeSegment`（已从 0ddfb5a 删除语义改为清空本段后成死代码）：复用 `mergeSegmentText` 保序拼接，保留目标段 id / 段名 / 分组，任一侧停用则停用、任一侧锁定则锁定；正面与负面共用同一份 `makeSegmentOps.merge`，带「已并入上一/下一段」toast（停用段保持停用会注明）。同步 `GenParams` 回调属性、`verify-segments.cjs` / `gui-smoke.cjs` 断言、`README` 与架构入口表。`typecheck` + `build` 通过（2355 模块），待用户目检。
 - 2026-12-21：**右键复制全局兜底 + 提示词撤回/重做**。① 原来只有 `input/textarea` 有右键菜单，法典 `<pre>`、差异词条、说明文字等普通文字没有复制入口：在 `InputContextMenu` 冒泡阶段加统一兜底（组件自身菜单已 `preventDefault` 的不接管）——有选区就复制选区（`selectionchange` 记录选区副本，防止右键折叠），无选区就复制右键所在块级文字并可「全选这段」；控件/画布/图片不参与。② 受控 `TagSuggestTextarea` 的右键加权/翻译/规范化、失焦规范化、差异条追加会重置浏览器原生撤销栈：新增 `lib/prompt-undo.ts` 登记表 + 输入框内值快照（连续打字 600ms 合并一步，整段改动单独成步），输入框内 Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 走自管撤回/重做，右键菜单加「撤销 / 重做」。`typecheck`+`build` 通过，待用户目检。

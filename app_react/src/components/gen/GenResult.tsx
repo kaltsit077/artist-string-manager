@@ -39,6 +39,9 @@ export function GenResult(props: {
   onRenameGroup: (from: string, to: string) => void;
   onDeleteGroup: (name: string) => void;
   onUseAsReference: (file: string) => void;
+  /** 把这张历史图直接挂成氛围迁移 / 精准参考（与「设为参考图」同一落点：读取原图后进参考模块）。 */
+  onUseAsVibeRef?: (file: string) => void;
+  onUseAsPreciseRef?: (file: string) => void;
   onToggleFavorite: (id: string) => void;
   onExportZip: (ids: string[]) => void;
   /** 备份导出：items 按勾选先后顺序，主进程编号 001.png… 并去掉导出副本的元数据。 */
@@ -59,7 +62,7 @@ export function GenResult(props: {
   lineageParentId?: string;
 }) {
   const { result, history, loading, genGroups, favorites, onDelete, onTrash, trash, onRestore, onRestoreMany, onDeleteMany, onOpenFolder, onShowInFolder, onMove,
-    onCreateGroup, onRenameGroup, onDeleteGroup, onUseAsReference, onToggleFavorite, onExportZip, onExportBackup,
+    onCreateGroup, onRenameGroup, onDeleteGroup, onUseAsReference, onUseAsVibeRef, onUseAsPreciseRef, onToggleFavorite, onExportZip, onExportBackup,
     onConvertIndex, onShowRecord, onCopyImage, onDeleteImage, onLoadParams, onLoadSeed, onLoadPrompt, onArchive, lineageParentId } = props;
   const images = Array.isArray(result?.images) ? result.images : [];
 
@@ -150,6 +153,8 @@ export function GenResult(props: {
     { key: 'archive', label: '归档到词库' },
     { key: 'sep', label: '', separator: true },
     { key: 'ref', label: '设为参考图' },
+    ...(onUseAsVibeRef ? [{ key: 'vibeRef', label: '设为氛围迁移参考' } as MenuItem] : []),
+    ...(onUseAsPreciseRef ? [{ key: 'preciseRef', label: '设为精准参考' } as MenuItem] : []),
     { key: 'folder', label: '打开所在文件夹', disabled: !menu.rec.images?.[menu.index]?.file },
     { key: 'sep2', label: '', separator: true },
     // 单图记录的「删这张图」和「移入回收站」是同一件事，只留后者，避免两个入口做同一动作。
@@ -212,6 +217,8 @@ export function GenResult(props: {
       onArchive(rec, img ? { file: img.file || '', url: img.url || '', abs: img.abs || '' } : null);
     }
     else if (key === 'ref') { const img = rec.images?.[index] || rec.images?.[0]; if (img?.file) onUseAsReference(img.file); }
+    else if (key === 'vibeRef') { const img = rec.images?.[index] || rec.images?.[0]; if (img?.file) onUseAsVibeRef?.(img.file); }
+    else if (key === 'preciseRef') { const img = rec.images?.[index] || rec.images?.[0]; if (img?.file) onUseAsPreciseRef?.(img.file); }
     else if (key === 'folder') { const rel = rec.images?.[index]?.file; if (rel) onShowInFolder(rel); }
     else if (key === 'deleteImage') onDeleteImage(rec, index);
     else if (key === 'delete') onTrash(rec.id);

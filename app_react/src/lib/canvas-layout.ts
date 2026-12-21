@@ -3,8 +3,8 @@
 // 分辨率 / 种子 / 模型与档位（含高级采样）/ 账户与连接已收进顶部工具条的下拉面板，不再占用画布窗口。
 
 export type CanvasModuleId =
-  | 'style' | 'prompts'
-  | 'reference' | 'batch' | 'img2img'
+  | 'style' | 'prompts' | 'vibe' | 'precise'
+  | 'batch' | 'img2img'
   | 'preview' | 'history' | 'artistDraw';
 
 export type CanvasRect = { x: number; y: number; w: number; h: number };
@@ -37,7 +37,8 @@ export type CanvasModuleMeta = { id: CanvasModuleId; title: string; hint: string
 export const CANVAS_MODULES: CanvasModuleMeta[] = [
   { id: 'style', title: '风格提示词', hint: 'Style Prompt · 预设', w: 286, h: 190 },
   { id: 'prompts', title: '提示词输入', hint: '自定义分段 · 词库带入', w: 300, h: 340 },
-  { id: 'reference', title: '参考与高级', hint: '氛围迁移 · 精准参考 · 高级参数', w: 300, h: 260 },
+  { id: 'vibe', title: '氛围迁移', hint: 'Vibe Transfer · 多图 · 强度与提取量', w: 300, h: 380 },
+  { id: 'precise', title: '精准参考', hint: 'Precise Reference · 类型 · 强度与保真度', w: 300, h: 400 },
   { id: 'batch', title: '批量与费用', hint: '张数 · 命名 · 分组 · 费用', w: 300, h: 280 },
   { id: 'img2img', title: '参考图', hint: '图生图参考图 · 强度 · 噪声', w: 300, h: 260 },
   { id: 'preview', title: '图片预览', hint: '原图比例 · 翻页 · 收藏 · 参考图', w: 560, h: 500 },
@@ -54,7 +55,8 @@ export const CANVAS_FOLD_H = 37;
 /** 每个模块能完整展示核心控件的最小尺寸；比全局下限更严，防止窗口缩小后按钮被裁掉。 */
 export const CANVAS_MODULE_MIN: Record<CanvasModuleId, { w: number; h: number }> = {
   style: { w: 240, h: 140 },
-  prompts: { w: 260, h: 180 }, reference: { w: 260, h: 160 },
+  prompts: { w: 260, h: 180 },
+  vibe: { w: 260, h: 200 }, precise: { w: 260, h: 220 },
   batch: { w: 260, h: 170 },
   img2img: { w: 260, h: 170 }, preview: { w: 280, h: 220 },
   history: { w: 260, h: 200 }, artistDraw: { w: 300, h: 320 }
@@ -221,7 +223,9 @@ export function normalizeCanvas(input: any, bounds: { w: number; h: number }): C
       // 旧「词典」「词库」窗口不再保留：词库已移出画布，坞里的「词库」项直接开置顶浮窗，
       // 这些窗口在下面按未知模块丢弃，已保存的布局下次打开时就只剩有效的窗口。
       const old = String(raw.module || '');
-      const module = old === 'output' || old === 'gallery' ? 'preview' : old;
+      // 旧「输出预览」「收藏图片」都并入「图片预览」；旧「参考与高级」拆成氛围迁移 / 精准参考后归到氛围迁移，
+      // 模块坞里仍可另开精准参考。旧「词典」「词库」窗口不再保留，按未知模块丢弃。
+      const module = old === 'output' || old === 'gallery' ? 'preview' : old === 'reference' ? 'vibe' : old;
       if (!ID_SET.has(module) || seen.has(module)) continue;
       seen.add(module);
       const rect = clampWorldRect({ x: num(raw.x, 0), y: num(raw.y, 0), w: num(raw.w, 300), h: num(raw.h, 200) }, bounds, module as CanvasModuleId);

@@ -22,9 +22,9 @@ function check(name, ok) {
 }
 const B = { w: 1200, h: 760 };
 
-check('模块清单八个（词库已移出画布，改由坞里的「词库」开置顶浮窗）', L.CANVAS_MODULES.length === 8
-  && ['reference', 'batch', 'img2img', 'preview', 'artistDraw'].every(id => L.CANVAS_MODULES.some(m => m.id === id))
-  && !L.CANVAS_MODULES.some(m => ['library', 'dict', 'gallery', 'resolution', 'seed', 'output', 'account', 'model', 'advanced'].includes(m.id)));
+check('模块清单九个（氛围迁移与精准参考拆成独立模块；词库移出画布）', L.CANVAS_MODULES.length === 9
+  && ['vibe', 'precise', 'batch', 'img2img', 'preview', 'artistDraw'].every(id => L.CANVAS_MODULES.some(m => m.id === id))
+  && !L.CANVAS_MODULES.some(m => ['library', 'dict', 'gallery', 'resolution', 'seed', 'output', 'account', 'model', 'advanced', 'reference'].includes(m.id)));
 const p = L.buildPreset('classic', B);
 check('默认工作台三个窗口（左栏只剩提示词）', p.length === 3 && !p.some(w => w.module === 'style'));
 check('预设里只有一个看图窗口', p.filter(w => w.module === 'preview').length === 1);
@@ -124,6 +124,14 @@ check('模块坞新增窗口不叠在左上角互相遮挡', overlap === 0);
 check('关闭窗口', L.removeWindow(added2, 'a').windows.length === 1);
 const front = L.bringToFront(added2, 'a');
 check('置顶提升层级', front.windows.find(w => w.id === 'a').z > Math.max(...withOne.windows.map(w => w.z)));
+
+const migrated = L.normalizeCanvas({ windows: [{ id: 'old', module: 'reference', x: 0, y: 0, w: 320, h: 280 }] }, B);
+check('旧参考窗口迁移为氛围迁移模块', migrated.windows.length === 1 && migrated.windows[0].module === 'vibe');
+const both = L.normalizeCanvas({ windows: [
+  { id: 'a', module: 'reference', x: 0, y: 0, w: 320, h: 280 },
+  { id: 'b', module: 'vibe', x: 40, y: 40, w: 320, h: 280 }
+] }, B);
+check('迁移旧参考窗口时与已开的氛围迁移模块去重', both.windows.length === 1 && both.windows[0].id === 'b' && both.windows[0].module === 'vibe');
 
 console.log(`\nverify-canvas: ${pass} PASS, ${fail} FAIL`);
 process.exit(fail ? 1 : 0);
