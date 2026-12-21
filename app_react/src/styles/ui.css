@@ -194,7 +194,7 @@
 }
 .xlate-foot > button { flex: 0 0 auto; white-space: nowrap; }
 
-/* 行拖动重排：手柄与 ↑↓ 并排；按住时该行淡化，落点行给一条左侧朱砂线。各列表共用一份。
+/* 行拖动重排：手柄与行内操作按钮并排；按住时该行淡化，落点行给一条左侧朱砂线。各列表共用一份。
    拖动途中不改 DOM 顺序（展开的分段有 textarea，逐帧重排会闪），所以这里只做静态标记。 */
 .row-drag-handle {
   flex: 0 0 auto; width: 16px; height: 18px; display: inline-grid; place-items: center;

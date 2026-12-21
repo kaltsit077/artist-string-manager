@@ -502,7 +502,7 @@ const logCheck = entry => {
       })()`);
       logCheck(['右键菜单跟随鼠标落点（无 transform 偏移）', menuAnchor.skip || (menuAnchor.dx <= 4 && menuAnchor.dy <= 4)]);
 
-      // 分段输入：加一段 → 改名 → 填词 → 输出按顺序合并 → 删掉还原
+      // 分段输入：加一段 → 改名 → 填词 → 输出按顺序合并 → 并入上一段还原
       const segUi = await run(`(async () => {
         const setVal = (el, v) => {
           const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -538,11 +538,11 @@ const logCheck = entry => {
         mergeBtn.click();
         await new Promise(r => setTimeout(r, 200));
         const merged = await readPrompt();
-        const del = last.querySelector('.pseg-tool.danger');
-        del.click();
+        const mergeUp = last.querySelector('.pseg-tool[title^="并入上一段"]');
+        mergeUp.click();
         await new Promise(r => setTimeout(r, 220));
         const after = items().length;
-        // 删掉的那段会并入相邻段；相邻段可能被用户关掉（enabled=false），那样内容只留在界面上、
+        // 并入上一段会把本段正文接到上一段后面；相邻段可能被用户关掉（enabled=false），那样内容只留在界面上、
         // 不进拼接结果。所以这里同时收集各段正文，别把「用户关了一段」误判成「内容丢了」。
         const afterTexts = items().map(item => item.querySelector('textarea').value);
         const back = await readPrompt();
@@ -553,8 +553,8 @@ const logCheck = entry => {
       logCheck(['分段模式下按界面顺序拼接',
         segUi.lines.indexOf('smoke_first_tag') >= 0 && segUi.lines.indexOf('smoke_seg_tag') > segUi.lines.indexOf('smoke_first_tag')]);
       logCheck(['合并模式把分段折成一行逗号串', segUi.merged.includes('smoke_first_tag') && segUi.merged.includes(',') && !segUi.merged.includes('\n')]);
-      // 删除分段不丢内容：内容并进相邻段（首段并入下一段，其余并入上一段），段数减一。
-      logCheck([`删掉该段后回到 ${segUi.before} 段，内容并入相邻段不丢`,
+      // 并入上一段不丢内容：本段正文接到上一段后面，段数减一。
+      logCheck([`并入上一段后回到 ${segUi.before} 段，内容接到上一段不丢`,
         segUi.after === segUi.before && segUi.back.includes('smoke_first_tag')
         && segUi.afterTexts.some(text => text.includes('smoke_seg_tag'))]);
 
@@ -671,7 +671,7 @@ const logCheck = entry => {
       logCheck([`打字时从词库联想并带入词条（候选 ${suggestUi.rows || 0} 条，值=${JSON.stringify(suggestUi.after || '')}）`,
         Boolean(suggestUi.skip) || (suggestUi.rows > 0 && suggestUi.inserted)]);
 
-      // 分段输入：加一段 → 改名 → 填词 → 输出按顺序合并 → 删掉还原
+      // 分段输入：加一段 → 改名 → 填词 → 输出按顺序合并 → 并入上一段还原
       const genExtras = await run(`(() => ({
         filter: Boolean(document.querySelector('.group-filter')),
         newGroup: Boolean(document.querySelector('.new-group-input'))

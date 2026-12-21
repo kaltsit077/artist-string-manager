@@ -16,7 +16,7 @@ import { useLibrary } from '../../store/library';
 import { ComicPromptPreset } from './ComicPromptPreset';
 import {
   DEFAULT_SEGMENTS, appendTags, backfillSegments, buildPrompt, cleanField, cloneSegments, countSegmentsTags,
-  fillPresetSegments, groupPromptTags,
+  fillPresetSegments, groupPromptTags, mergeSegment,
   newPresetId, newSegment, normalizeNegativeSegments, normalizePromptPunctuation, normalizeSegmentPresets, normalizeSegments, splitPromptTags, uniqueSegmentIds,
   parseTagWeight, tagKey,
   sizeKeysFromPixels, numericBackfill,
@@ -438,6 +438,16 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     remove: (id: string) => {
       setter(prev => prev.filter(item => item.id !== id));
       toast('已删除分段');
+    },
+    // 合并：把本段正文并入相邻段，目标段保留自己的 id / 段名，内容顺序不变。
+    merge: (id: string, direction: 'up' | 'down') => {
+      const at = current.findIndex(item => item.id === id);
+      const target = at < 0 ? undefined : current[direction === 'up' ? at - 1 : at + 1];
+      const source = at < 0 ? undefined : current[at];
+      if (!source || !target) return;
+      setter(prev => mergeSegment(prev, id, direction, field));
+      const disabled = target.enabled !== false && source.enabled === false;
+      toast(`已并入${direction === 'up' ? '上一段' : '下一段'}${disabled ? '，该段保持停用' : ''}`);
     },
     move: (id: string, delta: -1 | 1) => setter(prev => {
       const at = prev.findIndex(item => item.id === id);
@@ -1432,11 +1442,13 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     <GenParams options={options} value={params} onChange={updateParams}
       segments={segments} presets={presets}
       onSegmentChange={textOps.change} onSegmentAdd={textOps.add}
-      onSegmentRemove={textOps.remove} onSegmentMove={textOps.move} onSegmentSplit={textOps.split}
+      onSegmentRemove={textOps.remove} onSegmentMerge={textOps.merge}
+      onSegmentMove={textOps.move} onSegmentSplit={textOps.split}
       onSegmentPick={segmentId => setPicker({ open: true, segmentId })} onSegmentClear={textOps.clear}
       negativeSegments={negSegments}
       onNegativeChange={negOps.change} onNegativeAdd={negOps.add}
-      onNegativeRemove={negOps.remove} onNegativeMove={negOps.move} onNegativeSplit={negOps.split}
+      onNegativeRemove={negOps.remove} onNegativeMerge={negOps.merge}
+      onNegativeMove={negOps.move} onNegativeSplit={negOps.split}
       onNegativePick={segmentId => setPicker({ open: true, segmentId, negative: true })}
       onNegativeClear={negOps.clear}
       onSavePreset={savePreset} onApplyPreset={applyPreset} onDeletePreset={deletePreset}

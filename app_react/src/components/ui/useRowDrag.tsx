@@ -93,7 +93,7 @@ export function useRowDrag<T extends HTMLElement = HTMLDivElement>(
   return { listRef, dragIndex, start, rowProps, isDragging };
 }
 
-/** 拖动手柄：与 ↑↓ 按钮并排；只有按住它才进入拖动，不抢输入框选字和按钮点击。 */
+/** 拖动手柄：与行内操作按钮并排；只有按住它才进入拖动，不抢输入框选字和按钮点击。 */
 export function RowDragHandle(props: {
   drag: ReturnType<typeof useRowDrag<any>>;
   index: number;

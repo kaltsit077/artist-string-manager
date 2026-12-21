@@ -34,6 +34,7 @@ export function GenParams(props: {
   onSegmentChange: (id: string, patch: Partial<PromptSegment>) => void;
   onSegmentAdd: (name?: string, group?: string) => void;
   onSegmentRemove: (id: string) => void;
+  onSegmentMerge: (id: string, direction: 'up' | 'down') => void;
   onSegmentMove: (id: string, delta: -1 | 1) => void;
   onSegmentSplit: (id: string, caret: number, field?: 'text' | 'negative') => void;
   onSegmentPick: (id: string) => void;
@@ -43,6 +44,7 @@ export function GenParams(props: {
   onNegativeChange: (id: string, patch: Partial<PromptSegment>) => void;
   onNegativeAdd: (name?: string, group?: string) => void;
   onNegativeRemove: (id: string) => void;
+  onNegativeMerge: (id: string, direction: 'up' | 'down') => void;
   onNegativeMove: (id: string, delta: -1 | 1) => void;
   onNegativeSplit: (id: string, caret: number, field?: 'text' | 'negative') => void;
   onNegativePick: (id: string) => void;
@@ -76,9 +78,9 @@ export function GenParams(props: {
   dictSuggest?: boolean;
   onToggleDictSuggest?: (next: boolean) => void;
 }) {
-  const { options, value, onChange, segments, presets, onSegmentChange, onSegmentAdd, onSegmentRemove,
+  const { options, value, onChange, segments, presets, onSegmentChange, onSegmentAdd, onSegmentRemove, onSegmentMerge,
     onSegmentMove, onSegmentSplit, onSegmentPick, onSegmentClear, onSavePreset, onApplyPreset,
-    negativeSegments, onNegativeChange, onNegativeAdd, onNegativeRemove,
+    negativeSegments, onNegativeChange, onNegativeAdd, onNegativeRemove, onNegativeMerge,
     onNegativeMove, onNegativeSplit, onNegativePick, onNegativeClear,
     onDeletePreset, settings, onTest, busy,
     lastSeed, refImage, onPickRef, onPickHistory, onClearRef, onRefFiles, onOpenAccounts, onAccountChange, tab,
@@ -246,7 +248,7 @@ export function GenParams(props: {
           </div>
           {promptTab === 'positive' ? (
             <PromptSegments segments={segments} presets={presets} onChange={onSegmentChange} onAdd={onSegmentAdd}
-              onRemove={onSegmentRemove} onMove={onSegmentMove} onSplit={onSegmentSplit}
+              onRemove={onSegmentRemove} onMerge={onSegmentMerge} onMove={onSegmentMove} onSplit={onSegmentSplit}
               onPick={onSegmentPick} onClear={onSegmentClear} dictSuggest={dictSuggest}
               onSavePreset={onSavePreset} onApplyPreset={onApplyPreset} onDeletePreset={onDeletePreset}
               onCopy={onCopyPrompt} copyLabel="复制正面" />
@@ -255,7 +257,7 @@ export function GenParams(props: {
             <PromptSegments id="p-negative" disabled={locked} showPresets={false} dictSuggest={dictSuggest}
               segments={negativeSegments} presets={[]}
               onChange={onNegativeChange} onAdd={onNegativeAdd}
-              onRemove={onNegativeRemove} onMove={onNegativeMove} onSplit={onNegativeSplit}
+              onRemove={onNegativeRemove} onMerge={onNegativeMerge} onMove={onNegativeMove} onSplit={onNegativeSplit}
               onPick={onNegativePick} onClear={onNegativeClear}
               onSavePreset={() => {}} onApplyPreset={() => false} onDeletePreset={() => {}}
               onCopy={onCopyNegative} copyLabel="复制负面" />

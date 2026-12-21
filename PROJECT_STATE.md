@@ -3,7 +3,7 @@
 > 当前工作快照，不是完整历史。保持短小、准确、可执行。每次实质性交付后更新本章「最近重要变更」与「当前验证状态」。
 
 - 最后更新：2026-12-21
-- 更新者：AI（界面微调面板第一批）
+- 更新者：AI（分段工具行：并入相邻段，清理上下移与旧合并函数）
 - 项目阶段：1.0.0 已发布形态，按用户需求迭代
 - 当前版本 / 分支：`app_react/package.json` 1.0.0 / `main`（本地有大量未提交改动，见风险 R-001）
 
@@ -77,6 +77,7 @@
 
 ## 7. 最近重要变更
 
+- 2026-12-21：**分段工具行加入并入上一段 / 并入下一段，清理与拖动重复的上下移**。`PromptSegments` 段头删除按钮旁新增两个 `.pseg-tool` 图标按钮（`ArrowUpToLine` / `ArrowDownToLine`，首段禁上并、末段禁下并），删除按钮的 `×` 文本换成 lucide `X`；移除 ↑ / ↓ 上移下移按钮，排序统一走拖动手柄。合并逻辑 `lib/format.ts#mergeSegment(segments, id, direction, field)` 取代无调用方的 `removeSegment`（已从 0ddfb5a 删除语义改为清空本段后成死代码）：复用 `mergeSegmentText` 保序拼接，保留目标段 id / 段名 / 分组，任一侧停用则停用、任一侧锁定则锁定；正面与负面共用同一份 `makeSegmentOps.merge`，带「已并入上一/下一段」toast（停用段保持停用会注明）。同步 `GenParams` 回调属性、`verify-segments.cjs` / `gui-smoke.cjs` 断言、`README` 与架构入口表。`typecheck` + `build` 通过（2355 模块），待用户目检。
 - 2026-12-21：**右键复制全局兜底 + 提示词撤回/重做**。① 原来只有 `input/textarea` 有右键菜单，法典 `<pre>`、差异词条、说明文字等普通文字没有复制入口：在 `InputContextMenu` 冒泡阶段加统一兜底（组件自身菜单已 `preventDefault` 的不接管）——有选区就复制选区（`selectionchange` 记录选区副本，防止右键折叠），无选区就复制右键所在块级文字并可「全选这段」；控件/画布/图片不参与。② 受控 `TagSuggestTextarea` 的右键加权/翻译/规范化、失焦规范化、差异条追加会重置浏览器原生撤销栈：新增 `lib/prompt-undo.ts` 登记表 + 输入框内值快照（连续打字 600ms 合并一步，整段改动单独成步），输入框内 Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 走自管撤回/重做，右键菜单加「撤销 / 重做」。`typecheck`+`build` 通过，待用户目检。
 - 2026-12-21：**图片创作「生成历史」加日期筛选**。用户反馈找旧图要滚太久；复用生图历史的 `ui/SearchSelect` 日期下拉与 `YYYY-MM-DD` 口径（`comic/history.ts#historyDayOf`，`ComicHistoryImage` 增加 `day`）。筛选放在三工具共用历史区（`ComicCardView`），标题旁显示「筛选后 / 全部」张数；`HistoryList` 增加 `emptyText` 与 `resetKey`（切日期回到首批 60 项）。`typecheck`+`build` 通过，待用户目检。
 - 2026-12-21：**新增「界面微调」面板（REQ-023，第一批：设计令牌）**。设置 → 通用 → 界面微调，12 根滑杆：字号 4 项、间距 3 项、控件高 2 项、顶栏高度、圆角 2 项；`src/lib/ui-tweaks.ts` 唯一定义与校验（范围/步长/默认值），拖动即写 `:root` 同名变量并即时生效，单项还原 + 全部恢复默认；持久化走 `localStorage['artist-ui-tweaks']`（与主题同套，不进 `settings.json`），主窗与词库小窗启动都应用并监听 `storage` 同步。未包含布局尺寸（窗口大小、栏宽、渐隐高度等）留第二批。`typecheck`+`build` 通过，待用户目检。

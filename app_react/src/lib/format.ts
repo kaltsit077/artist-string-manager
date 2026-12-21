@@ -413,26 +413,36 @@ export function mergeSegmentText(prev: string, next: string): string {
   return `${left}, ${right}`;
 }
 
+/** 合并方向：up = 并入上一段（本段内容接在上一段后面），down = 并入下一段（本段内容排在下一段前面）。 */
+export type SegmentMergeDirection = 'up' | 'down';
+
 /**
- * 删除分段：内容并进相邻段，只有只剩最后一段时才真的清空列表。
- * 首段向下并入第二段，其余向上并入前一段，段的顺序不变。
+ * 合并分段：把本段内容并入相邻段，保留下来的目标段沿用原 id / 段名 / 分组。
+ * - up 并入上一段：上一段在前、本段在后；down 并入下一段：本段在前、下一段在后，词条顺序不变。
+ * - 任一侧原本停用，合并结果就保持停用：不把刻意排除的内容带回提示词。
+ * - 任一侧原本锁定，合并结果保持锁定：不让合进去的内容在回填时被覆盖。
+ * - 已经在边界（首段没有上一段 / 末段没有下一段）或 id 未知时原样返回同一个引用。
  */
-export function removeSegment(segments: PromptSegment[], id: string, field: 'text' | 'negative' = 'text'): PromptSegment[] {
+export function mergeSegment(
+  segments: PromptSegment[],
+  id: string,
+  direction: SegmentMergeDirection,
+  field: 'text' | 'negative' = 'text'
+): PromptSegment[] {
   const at = segments.findIndex(item => item.id === id);
   if (at < 0) return segments;
-  if (segments.length <= 1) return [];
+  const targetAt = direction === 'up' ? at - 1 : at + 1;
+  if (targetAt < 0 || targetAt >= segments.length) return segments;
   const source = segments[at];
-  const targetAt = at > 0 ? at - 1 : at + 1;
   const target = segments[targetAt];
   const merged: PromptSegment = {
     ...target,
-    // 首段向下并时，本段内容要排在下一段前面，保持原本的先后顺序。
-    [field]: at > 0
+    [field]: direction === 'up'
       ? mergeSegmentText(target[field] || '', source[field] || '')
-      : mergeSegmentText(source[field] || '', target[field] || '')
+      : mergeSegmentText(source[field] || '', target[field] || ''),
+    enabled: target.enabled !== false && source.enabled !== false,
+    locked: Boolean(target.locked || source.locked)
   };
-  // 任一侧原本停用，合并结果就保持停用：不把刻意排除的内容带回提示词。
-  merged.enabled = target.enabled !== false && source.enabled !== false;
   const list = segments.slice();
   list[targetAt] = merged;
   list.splice(at, 1);

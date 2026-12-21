@@ -375,6 +375,7 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 | 页脚「全部收起」「全部展开」两个互斥按钮 | 一个切换按钮 | 两个按钮永远只有一个是可用的 |
 | 「下载离线词库」挂在「NAI 角色提示词」标题上 | 挪到「词典联想」旁 | 它属于词典维护，与角色提示词无关 |
 | 预设只有「选中即应用」的下拉（看着像在挑名字，没有应用动作） | 下拉只管选择，另加「应用」按钮（2026-12-12） | 应用会重排段数与段名，得是一个看得见的动作；选中即应用看不出有没有生效 |
+| 段头同时有拖动排序和 ↑ / ↓ 上移下移按钮 | 排序只留拖动手柄；删除旁改为「并入上一段 / 并入下一段」 | 上下移和拖动做的是同一件事；合并是与排序不同的动作，单独给两个图标按钮（2026-12-21） |
 
 分段预设的语义与状态契约（`PromptSegments` + `GenView#applyPreset` + `lib/format.ts#fillPresetSegments`）：
 
@@ -383,6 +384,7 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 - 老预设没有 `negativeSegments` 时不动当前负面；有就按同一规则把当前负面灌进负面预设的格子。
 - 因为不覆盖内容，应用不再弹确认框；下拉只改选中态，「应用」按钮在没选中时禁用，应用完保留选中值（想再应用一次直接再点）。
 - `onApplyPreset` 回传 `boolean`（是否真的应用）：预设已被删掉时返回 `false`，`PromptSegments` 保持当前内容与选中值不动。
+- 段头工具簇（`pseg-tools`）只放图标按钮：翻译、取词、锁定、拆分、拖动手柄、并入上一段、并入下一段、删除。`format.mergeSegment(segments, id, direction, field)` 是合并唯一实现，复用 `mergeSegmentText` 拼正文并保持顺序；保留目标段（被并入的那一段）的 id / 段名 / 分组，任一侧停用则结果停用，任一侧锁定则结果锁定。删除按钮只清掉本段正文，不再隐式合并。
 
 ### 提示词翻译：右键浮窗 TranslateCard，点「应用」写回（2026-12；2026-12-17 恢复浮窗）
 

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Languages, Library, ListTree, Lock, LockOpen, Split } from 'lucide-react';import {
+import { ArrowDownToLine, ArrowUpToLine, ChevronDown, ChevronRight, Languages, Library, ListTree, Lock, LockOpen, Split, X } from 'lucide-react';
+import {
   SEGMENT_TEMPLATES, countSegmentsTags, countTags, dedupePromptSegments, dedupeTag, groupPromptTags, movePromptTagGroup, removeTag, reweightTag,
   type PromptSegment, type PromptSegmentPreset
 } from '../../lib/format';
@@ -61,6 +62,7 @@ export function PromptSegments(props: {
   onChange: (id: string, patch: Partial<PromptSegment>) => void;
   onAdd: (name?: string, group?: string) => void;
   onRemove: (id: string) => void;
+  onMerge: (id: string, direction: 'up' | 'down') => void;
   onMove: (id: string, delta: -1 | 1) => void;
   onSplit: (id: string, caret: number, field?: 'text' | 'negative') => void;
   onPick: (id: string) => void;
@@ -76,7 +78,7 @@ export function PromptSegments(props: {
   /** 打字时是否同时联想离线词典（中英互查）：模块级开关，正面与负面共用同一份设置。 */
   dictSuggest?: boolean;
 }) {
-  const { segments, field = 'text', id, disabled, showPresets = true, presets, onChange, onAdd, onRemove, onMove, onSplit, onPick, onClear,
+  const { segments, field = 'text', id, disabled, showPresets = true, presets, onChange, onAdd, onRemove, onMerge, onMove, onSplit, onPick, onClear,
     onSavePreset, onApplyPreset, onDeletePreset, onCopy, copyLabel, dictSuggest = false } = props;
   const total = countSegmentsTags(segments);
   const deduped = useMemo(() => dedupePromptSegments(segments, field), [segments, field]);
@@ -85,7 +87,7 @@ export function PromptSegments(props: {
   const areas = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const items = useRef<Record<string, HTMLElement | null>>({});
   const listRef = useRef<HTMLDivElement>(null);
-  // ↑↓ 一次只挪一格；拖动要跨多行时逐格调用同一个 onMove，写入口径与按钮完全一致。
+  // 拖动一次只挪一格；跨多行时逐格调用同一个 onMove，写入口径不另起一套。
   const rowDrag = useRowDrag((from, to) => {
     const id = segments[from]?.id;
     if (!id) return;
@@ -302,13 +304,23 @@ export function PromptSegments(props: {
                     <Split size={12} />
                   </button>
                   <RowDragHandle drag={rowDrag} index={index} label={`拖动第 ${index + 1} 段调整顺序`} />
-                  <button type="button" className="pseg-tool" title="上移" aria-label={`上移第 ${index + 1} 段`}
-                    disabled={index === 0} onClick={() => onMove(segment.id, -1)}>↑</button>
-                  <button type="button" className="pseg-tool" title="下移" aria-label={`下移第 ${index + 1} 段`}
-                    disabled={index === segments.length - 1} onClick={() => onMove(segment.id, 1)}>↓</button>
+                  <button type="button" className="pseg-tool"
+                    title="并入上一段：本段内容接在上一段后面（保留上一段名）"
+                    aria-label={`把第 ${index + 1} 段并入上一段`}
+                    disabled={index === 0} onClick={() => onMerge(segment.id, 'up')}>
+                    <ArrowUpToLine size={12} aria-hidden="true" />
+                  </button>
+                  <button type="button" className="pseg-tool"
+                    title="并入下一段：本段内容排在下一段前面（保留下一段名）"
+                    aria-label={`把第 ${index + 1} 段并入下一段`}
+                    disabled={index === segments.length - 1} onClick={() => onMerge(segment.id, 'down')}>
+                    <ArrowDownToLine size={12} aria-hidden="true" />
+                  </button>
                   <button type="button" className="pseg-tool danger"
                     title="删除此段及其内容"
-                    aria-label={`删除第 ${index + 1} 段`} onClick={() => onRemove(segment.id)}>×</button>
+                    aria-label={`删除第 ${index + 1} 段`} onClick={() => onRemove(segment.id)}>
+                    <X size={12} aria-hidden="true" />
+                  </button>
                 </span>
               </span>
             </header>

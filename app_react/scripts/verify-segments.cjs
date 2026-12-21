@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 分段删除（内容并入相邻段）的确定性子测：直接转译 src/lib/format.ts 后在内存里跑。
+// 分段合并（并入上一段 / 下一段）与回填的确定性子测：直接转译 src/lib/format.ts 后在内存里跑。
 // 用法：node scripts/verify-segments.cjs（不依赖 build，不改 data）
 'use strict';
 const assert = require('node:assert/strict');
@@ -13,7 +13,7 @@ const js = ts.transpileModule(src, {
 }).outputText;
 const mod = { exports: {} };
 new Function('exports', 'module', js)(mod.exports, mod);
-const { mergeSegmentText, removeSegment, backfillSegments, buildPrompt,
+const { mergeSegmentText, mergeSegment, backfillSegments, buildPrompt,
   parseTagWeight, reweightSelection, splitPromptTags, groupPromptTags, tagKey, countTags, normalizePromptPunctuation,
   reweightTag, removeTag, dedupeTag } = mod.exports;
 
@@ -35,35 +35,35 @@ const check = (name, fn) => {
 const seg = (id, text, extra = {}) => ({ id, name: id, text, group: '', ...extra });
 const texts = list => list.map(item => item.text);
 
-check('中间段：内容并入上一段，顺序不变', () => {
-  const list = [seg('a', 'one'), seg('b', 'two'), seg('c', 'three')];
-  const out = removeSegment(list, 'b');
+check('向上合并：本段内容接在上一段后面，保序且保留上一段名', () => {
+  const list = [seg('a', 'one', { name: '质量词' }), seg('b', 'two'), seg('c', 'three')];
+  const out = mergeSegment(list, 'b', 'up');
   assert.equal(out.length, 2);
   assert.deepEqual(out.map(item => item.id), ['a', 'c']);
+  assert.equal(out[0].name, '质量词');
   assert.equal(out[0].text, 'one, two');
   assert.equal(out[1].text, 'three');
 });
 
-check('首段：内容并入下一段', () => {
-  const list = [seg('a', 'one'), seg('b', 'two')];
-  const out = removeSegment(list, 'a');
-  assert.deepEqual(out.map(item => item.id), ['b']);
-  assert.equal(out[0].text, 'one, two');
-});
-
-check('最后一段：内容并入上一段，而不是直接删掉', () => {
-  const list = [seg('a', 'one'), seg('b', 'two'), seg('c', 'three')];
-  const out = removeSegment(list, 'c');
+check('向下合并：本段内容排在下一段前面，保序且保留下一段名', () => {
+  const list = [seg('a', 'one'), seg('b', 'two', { name: '角色' }), seg('c', 'three')];
+  const out = mergeSegment(list, 'b', 'down');
   assert.deepEqual(out.map(item => item.id), ['a', 'b']);
+  assert.equal(out[1].name, '角色');
   assert.equal(out[1].text, 'two, three');
 });
 
-check('只剩一段时真的删除，列表变空', () => {
-  assert.deepEqual(removeSegment([seg('a', 'one')], 'a'), []);
+check('边界：首段不能向上并，末段不能向下并，单段两边都不可并', () => {
+  const list = [seg('a', 'one'), seg('b', 'two')];
+  assert.equal(mergeSegment(list, 'a', 'up'), list);
+  assert.equal(mergeSegment(list, 'b', 'down'), list);
+  const single = [seg('only', 'one')];
+  assert.equal(mergeSegment(single, 'only', 'up'), single);
+  assert.equal(mergeSegment(single, 'only', 'down'), single);
 });
 
 check('两段都空时只是去掉空壳', () => {
-  const out = removeSegment([seg('a', ''), seg('b', '')], 'b');
+  const out = mergeSegment([seg('a', ''), seg('b', '')], 'b', 'up');
   assert.equal(out.length, 1);
   assert.equal(out[0].text, '');
 });
@@ -79,29 +79,46 @@ check('多行分段用换行合并，不挤成一行', () => {
 });
 
 check('合并后提示词里的词条与顺序不变', () => {
-  const list = [seg('a', 'one'), seg('b', 'two')];
+  const list = [seg('a', 'one'), seg('b', 'two'), seg('c', 'three')];
   const tags = value => value.split(/[\n,，]/).map(s => s.trim()).filter(Boolean);
   // 两段合成一段后，行分隔符会变成段内逗号；词条本身和先后顺序必须一致。
-  assert.deepEqual(tags(buildPrompt(removeSegment(list, 'a'), 'lines')), tags(buildPrompt(list, 'lines')));
-  assert.equal(buildPrompt(removeSegment(list, 'a'), 'comma'), buildPrompt(list, 'comma'));
+  for (const [id, direction] of [['a', 'down'], ['b', 'up'], ['b', 'down'], ['c', 'up']]) {
+    const out = mergeSegment(list, id, direction);
+    assert.deepEqual(tags(buildPrompt(out, 'lines')), tags(buildPrompt(list, 'lines')));
+    assert.equal(buildPrompt(out, 'merged'), buildPrompt(list, 'merged'));
+  }
 });
 
-check('首段向下并时保持内容先后顺序', () => {
+check('向下合并首段时保持内容先后顺序', () => {
   const list = [seg('a', 'x1, x2'), seg('b', 'y1')];
-  const out = removeSegment(list, 'a');
+  const out = mergeSegment(list, 'a', 'down');
   assert.equal(out[0].text, 'x1, x2, y1');
 });
 
 check('停用段并入启用段后保持停用，不把排除内容带回提示词', () => {
-  const out = removeSegment([seg('a', 'one'), seg('b', 'two', { enabled: false })], 'b');
+  const out = mergeSegment([seg('a', 'one'), seg('b', 'two', { enabled: false })], 'b', 'up');
   assert.equal(out[0].enabled, false);
   assert.equal(buildPrompt(out, 'lines'), '');
 });
 
+check('启用段并入停用段也保持停用', () => {
+  const out = mergeSegment([seg('a', 'one', { enabled: false }), seg('b', 'two')], 'b', 'up');
+  assert.equal(out[0].enabled, false);
+});
+
 check('两段都启用时合并后仍启用', () => {
-  const out = removeSegment([seg('a', 'one'), seg('b', 'two')], 'b');
+  const out = mergeSegment([seg('a', 'one'), seg('b', 'two')], 'b', 'up');
   assert.notEqual(out[0].enabled, false);
   assert.equal(buildPrompt(out, 'lines'), 'one, two');
+});
+
+check('任一侧原本锁定，合并结果保持锁定', () => {
+  const up = mergeSegment([seg('a', 'one'), seg('b', 'two', { locked: true })], 'b', 'up');
+  assert.equal(up[0].locked, true);
+  const down = mergeSegment([seg('a', 'one', { locked: true }), seg('b', 'two')], 'a', 'down');
+  assert.equal(down[0].locked, true);
+  const free = mergeSegment([seg('a', 'one'), seg('b', 'two')], 'b', 'up');
+  assert.ok(free[0].locked !== true);
 });
 
 check('负面字段并进负面，不动正文', () => {
@@ -109,7 +126,7 @@ check('负面字段并进负面，不动正文', () => {
     { id: 'a', name: 'a', text: 'pos-a', negative: 'lowres', group: '' },
     { id: 'b', name: 'b', text: 'pos-b', negative: 'bad hands', group: '' }
   ];
-  const out = removeSegment(list, 'b', 'negative');
+  const out = mergeSegment(list, 'b', 'up', 'negative');
   assert.equal(out.length, 1);
   assert.equal(out[0].negative, 'lowres, bad hands');
   assert.equal(out[0].text, 'pos-a');
@@ -117,7 +134,7 @@ check('负面字段并进负面，不动正文', () => {
 
 check('未知 id 原样返回同一个引用', () => {
   const list = [seg('a', 'one'), seg('b', 'two')];
-  assert.equal(removeSegment(list, 'zzz'), list);
+  assert.equal(mergeSegment(list, 'zzz', 'up'), list);
 });
 
 // 回填：按位置套进当前槽位；段数以「能放下待回填段」为准——多于当前段时追加，少于时收掉未锁定尾部。
