@@ -83,6 +83,7 @@ And：必须保持的约束
 | REQ-020 | 生图队列：所有生成点击先入队（定格当时的提示词 / 参数 / 分段 / 参考图 / 接续点），串行执行一次只跑一个 `gen:run`；操作条主按钮在队列活跃时变「加入排队」，下方队列面板支持暂停/继续、清空排队、单个移出、收起、停止（保留已落盘张）；失败非致命继续、确定性错误清空剩余；通道加 `gen:cancel` / `gen:pause`（102 → 104） | implemented | 用户 2026-12-17 要求「加上参考项目的生图排队功能」并同意自定实现；`src/lib/gen-queue.ts`、`src/components/gen/GenView.tsx`、`src/styles/chrome.css`、`electron/main.ts`、`electron/lib/nai-api.ts`、`electron/preload.ts`、`src/lib/api.ts`、`scripts/verify-queue.cjs`；见 `docs/ARCHITECTURE.md`「生图队列」 |
 | REQ-021 | 图片创作「直播模式」：三个工具右栏加「直播」页签，给画面套上可选的直播间外观（四角取景框、左上频道徽标、右上装饰字、左下用户输入弹幕流、右下红心与表情特效），预览与导出同一套，关掉即恢复；漫画卡开启时发布者让位给徽标、评论区由弹幕取代 | implemented | 用户 2026-12-17 提出「图片创作加一个直播模式」并给出渲染模板；`components/comic/scene.ts#liveLayout` / `parseLiveDanmaku`、`paint.ts#paintLive`、`LiveOverlay.tsx`、`render.ts`、三工具视图；见 `docs/ARCHITECTURE.md`「直播外观（图片创作可选覆层）」 |
 | REQ-022 | 图片工具支持多图拼接（竖排 / 横排可切换、间距可调），每张可先裁剪一部分再拼：上传 / 生成历史 / 拖入均可追加，左栏列表排序、删除、单独裁剪与另一方向偏移，画布随拼接结果自动变大，导出与卡片投递都用拼好的整张 | implemented | 用户 2026-12-17 提出「图片工具页面也支持图片拼接，而且我可以每张图片裁剪一部分进行拼接」，确认「横竖都可切换」；`scene.ts#pictureRects`（`direction` + `offsetY`）、`render.ts#renderImageScene`、`ImageWorkbench.tsx`；见 `docs/ARCHITECTURE.md`「图片创作三工具统一」 |
+| REQ-023 | 设置「通用」页提供「界面微调」：字号 4 项、间距 3 项、控件高 2 项、顶栏高度、圆角 2 项共 12 根滑杆，拖动即时生效，单项可还原、可全部恢复默认；只存本机（localStorage），不改 `settings.json` 与生图数据 | implemented | 用户 2026-12-21 选「界面微调」并要求先出清单；`src/lib/ui-tweaks.ts`、`src/main.tsx`、`components/ui/SettingsDialog.tsx`、`styles/ui.css`；`typecheck`+`build` 通过，待用户目检 |
 
 > REQ-015/016/017/018 由用户 2026-12-16 拍板登记（P 编号统一方案采纳、写回归阶段 3、P2 独立需求、ADR-0007 方案 B 原则批准）。`approved` 为用户明确批准；`in_progress` 表示已开工；`implemented` 只表示代码落地与静态检查通过，不等于用户验收（`verified`）。
 
@@ -441,6 +442,14 @@ Then：队列等待锁释放后自动重试，不记为失败
 - 一次点击仍是一条版本记录（`batchCount` 张同属一条），队列任务不改这一语义。
 - 主进程只加 `gen:cancel` / `gen:pause` 两个通道（102 → 104），复用现有 `gen:run`；暂停只在「张与张之间」生效，不打断正在采样的一帧。
 - 非流式请求若底层网络栈不响应中止信号，主进程会在响应返回后丢弃、不落盘（该次扣费可能已发生）。
+
+### REQ-023 界面微调面板（第一批：设计令牌）
+
+- 入口：设置弹窗 →「通用」→「界面微调」。清单定义唯一来源 `src/lib/ui-tweaks.ts#UI_TWEAKS`（默认值须与 `styles/tokens.css` 一致）。
+- 范围（第一批只做全局令牌）：`--fs-base/sm/xs/lg`、`--gap-3/4/5`、`--h-sm/md`、`--topbar-h`、`--r-sm/lg`，共 12 项；布局尺寸（窗口大小、栏宽、渐隐高度等）留待第二批。
+- 生效方式：改 `:root` 同名 CSS 变量；值等于默认值时移除内联变量回到 `tokens.css`。主窗与词库小窗启动时都应用。
+- 持久化：与主题同一套，写 `localStorage['artist-ui-tweaks']`，只在本机；不进 `settings.json`，不触碰主进程数据契约。
+- 边界：不暴露品牌色、`--z-*` 浮层层级、响应式断点与模块最小尺寸下限。
 
 ## 6. 已确认的产品约束（不属于新需求，改之前必须先问）
 

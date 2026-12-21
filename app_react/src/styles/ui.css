@@ -129,6 +129,28 @@
 .settings-changelog p { margin: 0 0 var(--gap-1); font-size: var(--fs-sm); line-height: 1.6; }
 .settings-changelog .settings-change-item { padding-left: var(--gap-3); }
 
+/* 界面微调：一组令牌滑杆，即时生效；改了的那一行浅朱砂底标出，右侧单独还原。 */
+.settings-tweaks { margin-top: var(--gap-5); padding-top: var(--gap-4); border-top: 1px dashed var(--border); }
+.settings-tweaks-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--gap-4); }
+.settings-tweaks-head p { margin: 0; }
+.settings-tweaks-reset-all { flex: none; display: inline-flex; align-items: center; gap: var(--gap-1); height: var(--h-xs); padding: 0 var(--gap-3); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--text-2); font-size: var(--fs-xs); white-space: nowrap; }
+.settings-tweaks-reset-all svg { display: block; }
+.settings-tweaks-reset-all:hover:not(:disabled) { border-color: var(--border-strong); color: var(--accent-down); }
+.settings-tweaks-reset-all:disabled { opacity: .4; cursor: default; }
+.settings-tweak-list { display: flex; flex-direction: column; gap: 2px; margin-top: var(--gap-3); max-height: 40vh; overflow: auto; padding-right: var(--gap-1); }
+.settings-tweak-row { display: grid; grid-template-columns: minmax(110px, 1.05fr) minmax(110px, 1.6fr) 54px 26px; align-items: center; gap: var(--gap-3); padding: 4px var(--gap-2); border-radius: var(--r-sm); }
+.settings-tweak-row.is-changed { background: var(--accent-softer); }
+.settings-tweak-label { display: flex; align-items: baseline; gap: var(--gap-2); min-width: 0; }
+.settings-tweak-label strong { font-size: var(--fs-sm); font-weight: 500; color: var(--text); white-space: nowrap; }
+.settings-tweak-label span { font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-tweak-row input[type="range"] { width: 100%; height: var(--h-xs); margin: 0; accent-color: var(--accent); cursor: pointer; }
+.settings-tweak-value { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-2); text-align: right; }
+.settings-tweak-row.is-changed .settings-tweak-value { color: var(--accent-down); }
+.settings-tweak-reset { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted); }
+.settings-tweak-reset svg { display: block; }
+.settings-tweak-reset:hover:not(:disabled) { background: var(--surface-2); color: var(--accent-down); }
+.settings-tweak-reset:disabled { opacity: .25; cursor: default; }
+
 /* ===== 提示词翻译浮层（右键「翻译选中内容 / 翻译这一段」） =====
    中英对照可编辑，点「应用」才把英文行写回提示词；中文优先取离线词典、缺的走 Google。 */
 .xlate-card {
