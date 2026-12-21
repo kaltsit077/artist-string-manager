@@ -148,12 +148,15 @@ const PRECISE_REF_SIZES = [
   { width: 1536, height: 1024 }
 ];
 
-/** V4.5 官方三档尺寸推荐：按比例最接近的一档 + 等比缩放后白边占比。 */
-export function recommendPreciseSize(width?: number, height?: number): { target: { width: number; height: number }; exact: boolean; padPercent: number } | null {
+/** 精准参考上传前的参考画布：V5 走 64px 网格（≤1MP），V4.5 走官方三档里比例最接近的一档。
+ *  返回目标尺寸与按比例缩放后的白边占比；主进程会按同一口径实际缩放并白底补边。 */
+export function recommendPreciseSize(width?: number, height?: number, v5 = false): { target: { width: number; height: number }; exact: boolean; padPercent: number } | null {
   if (!width || !height || !Number.isFinite(width) || !Number.isFinite(height)) return null;
   const aspect = width / height;
-  const target = PRECISE_REF_SIZES.reduce((best, candidate) =>
-    Math.abs(candidate.width / candidate.height - aspect) < Math.abs(best.width / best.height - aspect) ? candidate : best, PRECISE_REF_SIZES[0]);
+  const target = v5
+    ? v5ReferenceSize(width, height)
+    : PRECISE_REF_SIZES.reduce((best, candidate) =>
+      Math.abs(candidate.width / candidate.height - aspect) < Math.abs(best.width / best.height - aspect) ? candidate : best, PRECISE_REF_SIZES[0]);
   const exact = width === target.width && height === target.height;
   const scale = Math.min(target.width / width, target.height / height);
   const padPercent = Math.round((1 - (Math.round(width * scale) * Math.round(height * scale)) / (target.width * target.height)) * 100);

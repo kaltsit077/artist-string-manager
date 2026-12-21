@@ -70,9 +70,11 @@ export function ReferencePanel(props: {
   effort?: string;
   /** 快速切换模型/档位（能力不满足时的提示条按钮）。 */
   onPatch: (patch: Record<string, any>) => void;
+  /** 另一组参考图（氛围迁移 / 精准参考）的张数：两者官方互斥，用来在顶部提示条点明冲突。 */
+  otherCount?: number;
   onToast?: (message: string) => void;
 }) {
-  const { kind, refs, onChange, model, effort, onPatch, onToast } = props;
+  const { kind, refs, onChange, model, effort, onPatch, otherCount = 0, onToast } = props;
   const safeRefs = useMemo<AnyRef[]>(() => (Array.isArray(refs) ? refs : []), [refs]);
   const vibe = kind === 'vibe';
   const v5 = isV5Model(model);
@@ -244,15 +246,25 @@ export function ReferencePanel(props: {
   };
 
   // —— 能力提示条 ——
+  // 官方文档：Vibe Transfer 与 Precise Reference 目前不能同时使用（V5 本身也不支持 Vibe）。
+  const conflict = otherCount > 0
+    ? {
+      text: vibe
+        ? '氛围迁移与精准参考目前不能同时使用：精准参考模块里已有参考图，请移除其中一组。'
+        : '氛围迁移与精准参考目前不能同时使用：氛围迁移模块里已有参考图，请移除其中一组。',
+      action: '清空另一组',
+      run: () => onPatch(vibe ? { preciseReferences: [] } : { vibeImages: [] })
+    }
+    : null;
   const policy = vibe
     ? (!supportsVibe(model)
       ? { text: 'V5 当前不支持氛围迁移；要用氛围迁移请切换到 V4.5。', action: '切到 V4.5', run: () => onPatch({ model: switchVibeModel(model) }) }
-      : null)
+      : conflict)
     : (medium
       ? { text: 'Medium 不支持精准参考：用参考图请切回 High；要用 Medium 生成请先移除精准参考图。', action: '切回 High', run: () => onPatch({ effort: 'high' }) }
       : (!supportsPrecise(model, effort)
         ? { text: '当前模型不支持精准参考（仅 V4.5 / V5 的 High 档可用）。', action: '切到 V4.5', run: () => onPatch({ model: switchVibeModel(model) }) }
-        : null));
+        : conflict));
 
   const preciseOptions = v5 ? PRECISE_SELECT_TYPES_V5 : PRECISE_SELECT_TYPES_V45;
 
@@ -333,7 +345,7 @@ export function ReferencePanel(props: {
           const warning = vibe ? vibeModelWarning(ref, model) : '';
           const psi = ref as PreciseReference;
           const showOutfit = !vibe && v5 && displayPreciseType(psi.type, v5) !== 'style' && displayPreciseType(psi.type, v5) !== 'costume';
-          const sizeHint = !vibe ? recommendPreciseSize(ref.width, ref.height) : null;
+          const sizeHint = !vibe ? recommendPreciseSize(ref.width, ref.height, v5) : null;
           return (
             <section className="ref-row" key={ref.id}>
               <div className="ref-row-thumb">
@@ -401,10 +413,10 @@ export function ReferencePanel(props: {
                         help="越高越严格保留参考图细节（V4.5 次级强度 = 1 − 保真度）。"
                         onChange={value => updateRef(ref.id, { fidelity: value })} />
                     )}
-                    {!v5 && sizeHint && (
+                    {sizeHint && (
                       <p className={`ref-size-hint${sizeHint.exact ? ' is-exact' : ''}`}>
-                        原图 {ref.width}×{ref.height} → 推荐尺寸 {sizeHint.target.width}×{sizeHint.target.height}
-                        {sizeHint.exact ? '（已匹配，无留白）' : `（比例不符时白边补足，约 ${sizeHint.padPercent}% 留白）`}
+                        原图 {ref.width}×{ref.height} → 参考画布 {sizeHint.target.width}×{sizeHint.target.height}
+                        {sizeHint.exact ? '（已匹配，无留白）' : `（发送前自动缩放并白边补足，约 ${sizeHint.padPercent}% 留白）`}
                       </p>
                     )}
                   </>

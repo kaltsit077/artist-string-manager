@@ -60,7 +60,7 @@ const normalizeBaseModel = (model: any): string => {
   const text = String(model || '');
   return text.endsWith('-inpainting') ? text.slice(0, -'-inpainting'.length) : text;
 };
-const isV5Model = (model: any): boolean => normalizeBaseModel(model).startsWith('nai-diffusion-5-');
+export const isV5Model = (model: any): boolean => normalizeBaseModel(model).startsWith('nai-diffusion-5-');
 const isV4PlusModel = (model: any): boolean => {
   const base = normalizeBaseModel(model);
   return base.startsWith('nai-diffusion-4-') || base.startsWith('nai-diffusion-5-');
@@ -222,6 +222,33 @@ const validBase64 = (value: any): string => {
 
 const PRECISE_TYPES = new Set(['character', 'style', 'character&style', 'costume', 'character_mainoutfit', 'character&style_anyoutfit']);
 
+// 精准参考上传前的参考画布：V5 走 64px 网格（面积不超过 1MP），V4.5 走官方三档最接近比例的一档。
+const DIRECTOR_REFERENCE_SIZES = [
+  { width: 1024, height: 1536 },
+  { width: 1472, height: 1472 },
+  { width: 1536, height: 1024 }
+];
+
+export function v5ReferenceSize(width: number, height: number): { width: number; height: number } {
+  const aspect = Math.log(width / height);
+  let best = { width: 1024, height: 1024 };
+  let distance = Math.abs(aspect);
+  for (let long = 1088; long <= 4096; long += 64) {
+    const short = Math.floor(1024 * 1024 / long / 64) * 64;
+    const candidate = width >= height ? { width: long, height: short } : { width: short, height: long };
+    const delta = Math.abs(aspect - Math.log(candidate.width / candidate.height));
+    if (delta < distance) { best = candidate; distance = delta; }
+  }
+  return best;
+}
+
+export function preciseReferenceTarget(width: number, height: number, v5: boolean): { width: number; height: number } {
+  if (v5) return v5ReferenceSize(width, height);
+  const aspect = width / height;
+  return DIRECTOR_REFERENCE_SIZES.reduce((best, candidate) =>
+    Math.abs(candidate.width / candidate.height - aspect) < Math.abs(best.width / best.height - aspect) ? candidate : best, DIRECTOR_REFERENCE_SIZES[0]);
+}
+
 // V4.5 只认三类基础类型；V5 的服装变体在 V4.5 请求里折叠回基础 caption。
 function preciseCaption(type: any, v5: boolean): string {
   const text = PRECISE_TYPES.has(String(type)) ? String(type) : 'character';
@@ -328,6 +355,10 @@ export function validateGenerateExtras(options: any = {}): void {
     throw new Error(isMediumEffort(options)
       ? 'Medium 不支持精准参考。要使用参考图，请切回 High；要用 Medium 生成，请移除精准参考图。'
       : '当前模型不支持精准参考（仅 V4.5 / V5 High 可用）。');
+  }
+  // 官方文档：Vibe Transfer 与 Precise Reference 目前不能同时使用（V5 本身也不支持 Vibe）。
+  if (vibe.length && precise.length) {
+    throw new Error('氛围迁移与精准参考目前不能同时使用（官方限制）：请移除其中一组参考图后再生成。');
   }
 }
 

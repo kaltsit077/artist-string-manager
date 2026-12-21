@@ -240,12 +240,14 @@ export function GenParams(props: {
         <ReferencePanel key="vibe" kind="vibe" refs={value.vibeImages || []}
           onChange={next => onChange({ vibeImages: next })}
           model={String(value.model || '')} effort={value.effort}
+          otherCount={(value.preciseReferences || []).length}
           onPatch={onChange} onToast={onToast} />
       );
       case 'precise': return (
         <ReferencePanel key="precise" kind="precise" refs={value.preciseReferences || []}
           onChange={next => onChange({ preciseReferences: next })}
           model={String(value.model || '')} effort={value.effort}
+          otherCount={(value.vibeImages || []).length}
           onPatch={onChange} onToast={onToast} />
       );
       case 'resolution': return (

@@ -4,6 +4,7 @@
 // 数据目录与旧版共用「项目根/data」，迁移前由脚本在副本上完成 migrateSchema 对照。
 
 import { app, BrowserWindow, ipcMain, dialog, clipboard, shell, net, safeStorage, Menu, nativeImage } from 'electron';
+import { PNG } from 'pngjs';
 import { pathToFileURL } from 'node:url';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -1170,13 +1171,60 @@ async function waitGenTurn(control: GenRunControl, ms: number): Promise<boolean>
   }
 }
 
+/** 精准参考图上传前处理（对齐参考项目）：按官方参考画布等比缩放、居中白底补边并压平透明像素。
+ *  V4.5 走三档画布（1024×1536 / 1472×1472 / 1536×1024）；V5 走 64px 网格且面积 ≤1MP。
+ *  图片无法解码或尺寸无效时直接报错，避免发出模型读不了的参考图却照常扣费。 */
+function preparePreciseReferences(refs: any[], model: string): any[] {
+  const v5 = genExtras.isV5Model(model);
+  return refs.map((ref, index) => {
+    const raw = String(ref?.base64 || '').replace(/^data:[^,]*,/, '').trim();
+    let image: any;
+    try {
+      image = nativeImage.createFromBuffer(Buffer.from(raw, 'base64'));
+    } catch { image = null; }
+    if (!image || image.isEmpty()) {
+      throw new Error(`精准参考图 #${index + 1} 无法解码，请换用有效的 PNG、JPG 或 WebP 图片。`);
+    }
+    const { width, height } = image.getSize();
+    if (!width || !height) {
+      throw new Error(`精准参考图 #${index + 1} 尺寸无效，请换用有效的 PNG、JPG 或 WebP 图片。`);
+    }
+    const target = genExtras.preciseReferenceTarget(width, height, v5);
+    const scale = Math.min(target.width / width, target.height / height);
+    const fitW = Math.max(1, Math.round(width * scale));
+    const fitH = Math.max(1, Math.round(height * scale));
+    const fg = PNG.sync.read(image.resize({ width: fitW, height: fitH, quality: 'best' }).toPNG());
+    const canvas = new PNG({ width: target.width, height: target.height });
+    canvas.data.fill(255);
+    const offsetX = Math.floor((target.width - fg.width) / 2);
+    const offsetY = Math.floor((target.height - fg.height) / 2);
+    for (let y = 0; y < fg.height; y += 1) {
+      for (let x = 0; x < fg.width; x += 1) {
+        const src = (y * fg.width + x) * 4;
+        const dst = ((y + offsetY) * target.width + (x + offsetX)) * 4;
+        const a = fg.data[src + 3] / 255;
+        canvas.data[dst] = Math.round(fg.data[src] * a + 255 * (1 - a));
+        canvas.data[dst + 1] = Math.round(fg.data[src + 1] * a + 255 * (1 - a));
+        canvas.data[dst + 2] = Math.round(fg.data[src + 2] * a + 255 * (1 - a));
+        canvas.data[dst + 3] = 255;
+      }
+    }
+    return { ...ref, base64: PNG.sync.write(canvas).toString('base64') };
+  });
+}
+
 ipcMain.handle('gen:run', async (event, payload = {}) => {
   if (genBusy) throw new Error('上一张还在生成，稍等一下');
   if (!activeKey()) throw new Error('先在「账户管理」里添加 NovelAI API Key');
   const prompt = String(payload.prompt || '').trim();
   if (!prompt) throw new Error('提示词不能为空');
   // 参考图与模型档位不匹配时在扣费/提交前拦下，请求里不会静默丢掉参考图。
-  genExtras.validateGenerateExtras(nai.applyEffort({ ...payload, prompt, model: payload.model || genSettings.model, count: 1 }));
+  const baseOptions = nai.applyEffort({ ...payload, prompt, model: payload.model || genSettings.model, count: 1 });
+  genExtras.validateGenerateExtras(baseOptions);
+  // 精准参考图发送前先按官方参考画布缩放并白底补边；整批只处理一次，各张请求共用。
+  const preparedPrecise = Array.isArray(baseOptions.preciseReferences) && baseOptions.preciseReferences.length
+    ? preparePreciseReferences(baseOptions.preciseReferences, String(baseOptions.model || genSettings.model))
+    : null;
   const batchCount = Math.min(100, Math.max(1, Math.round(Number(payload.batchCount) || 1)));
   const intervalMs = Math.min(3600, Math.max(0, Number(payload.batchInterval) || 0)) * 1000;
   const randomSeed = payload.seedMode === 'random';
@@ -1212,7 +1260,7 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
         if (!turn) break;
       }
       const seed = genExtras.batchSeed(payload.seed, batch, randomSeed || batch > 0);
-      const userOptions = { ...payload, prompt, model: payload.model || genSettings.model, seed, count: 1 };
+      const userOptions = { ...payload, prompt, model: payload.model || genSettings.model, seed, count: 1, ...(preparedPrecise ? { preciseReferences: preparedPrecise } : {}) };
       const options = nai.applyEffort(userOptions);
       model = options.model;
       const built = nai.buildPayload(options);

@@ -2,8 +2,8 @@
 
 > 当前工作快照，不是完整历史。保持短小、准确、可执行。每次实质性交付后更新本章「最近重要变更」与「当前验证状态」。
 
-- 最后更新：2026-12-21
-- 更新者：AI（氛围迁移 / 精准参考拆成画布模块 + 本地参考库 + 历史设为参考）
+- 最后更新：2026-12-22
+- 更新者：AI（V5 精准参考补齐参考画布与上传前缩放补边 + 与氛围迁移互斥校验）
 - 项目阶段：1.0.0 已发布形态，按用户需求迭代
 - 当前版本 / 分支：`app_react/package.json` 1.0.0 / `main`（本地有大量未提交改动，见风险 R-001）
 
@@ -77,6 +77,7 @@
 
 ## 7. 最近重要变更
 
+- 2026-12-22：**V5 精准参考补齐最新官方口径（REQ-024 追加）**。用户提醒「做之前先搜索最新情报，NAI 已支持 V5 精准参考」：核对官方 2026-11-24 公告与 docs——V5 Full/Curated 均支持精准参考，新增服装 Outfit 与「优先相同服装」（角色和风格默认开启）、仅强度滑杆 0–5、已移除 Fidelity、V5 Inpainting 与 Medium 不支持、Vibe 与 Precise 互斥。代码侧：`src/lib/reference.ts#recommendPreciseSize` 支持 V5 画布（64px 网格 ≤1MP）并让精准参考模块在 V4.5/V5 都显示参考画布提示；`electron/lib/gen-extras.ts` 新增 `v5ReferenceSize` / `preciseReferenceTarget`，导出 `isV5Model`；`electron/main.ts#preparePreciseReferences` 用 `nativeImage` + `pngjs` 在发请求前等比缩放、居中白底补边、压平透明像素（整批只做一次），解码/尺寸失败直接报错不发请求；`validateGenerateExtras` 拒绝同时携带氛围迁移与精准参考，参考面板顶部提示条点明冲突并可「清空另一组」（`GenParams` 传 `otherCount`）；新增依赖 `pngjs` + `@types/pngjs`。`typecheck`+`build` 通过，待用户目检。
 - 2026-12-21：**氛围迁移 / 精准参考拆成独立画布模块（REQ-024）**。`CanvasModuleId` 去掉 `reference`，新增 `vibe`（氛围迁移）与 `precise`（精准参考），`normalizeCanvas` 把旧布局的 `reference` 迁到 `vibe` 并去重；两模块共用 `components/gen/ReferencePanel.tsx`（拖入/添加图片、从历史选、Vibe `.naiv4vibe`/`.naiv4vibebundle` 导入导出、逐张滑杆与类型/优先相同服装/V4.5 推荐尺寸、能力提示条一键切模型或 High、本地参考库 IndexedDB 搜索/保存/取用/删除、上限 16 张），样式 `styles/reference.css`，规则与编解码唯一来源 `src/lib/reference.ts`。请求侧对齐参考项目：氛围迁移统一 `reference_image_multiple` 等 multiple 字段；精准参考写 `director_reference_descriptions/strength_values/secondary_strength_values/information_extracted/images_cached`（sha256 + `director_ref_N`）与 `normalize_reference_strength_multiple`，参考图本体由 `nai-api.ts#buildMultipartBody` 以 multipart 二进制部件上传；`gen:run` 先用 `validateGenerateExtras` 拦不支持的模型/档位。历史卡与看图窗右键加「设为氛围迁移参考 / 设为精准参考」（`GenView#useRefAsKind`），`GenResult` / `ImagePreview` 透传。`ReferenceLibrary.tsx` 删除。`typecheck`+`build` 通过，待用户目检。
 - 2026-12-21：**分段名 / 角色名加可搜索下拉预设；分段落序改到顶部标签条左右拖**。① 新 `components/ui/NameSuggest.tsx`：输入框 + 过滤下拉（浮层复用 `.ss-pop`，按名字过滤、↑↓/Enter/Esc/点击外面）。分段名候选项 = `settings.json#segmentNamePresets`（显式存下的名称预设，下拉里可「存为分段名预设」/ `×` 删除；`format.normalizeNamePresets` + 主进程 `normalizeSegmentNamePresets` 同口径规范化）+ 当前正/负面段名 + 已存分段预设里的段名 + `SEGMENT_TEMPLATES`；角色名候选项 = `charPromptPresets`，点选把名称 / 正面 / 负面整份带入该行（原 `CharPresetBar` 保留）。② 段头移除 `RowDragHandle`，`.pseg-navigation` 标签按住左右拖排序：`useRowDrag` 新增 `threshold` + `axis`（移动超过 5px 才算拖，单纯点击仍回到该段；拖完短时间屏蔽 click）。`typecheck`+`build` 通过，待用户目检。
 - 2026-12-21：**分段工具行加入并入上一段 / 并入下一段，清理与拖动重复的上下移**。`PromptSegments` 段头删除按钮旁新增两个 `.pseg-tool` 图标按钮（`ArrowUpToLine` / `ArrowDownToLine`，首段禁上并、末段禁下并），删除按钮的 `×` 文本换成 lucide `X`；移除 ↑ / ↓ 上移下移按钮，排序统一走拖动手柄。合并逻辑 `lib/format.ts#mergeSegment(segments, id, direction, field)` 取代无调用方的 `removeSegment`（已从 0ddfb5a 删除语义改为清空本段后成死代码）：复用 `mergeSegmentText` 保序拼接，保留目标段 id / 段名 / 分组，任一侧停用则停用、任一侧锁定则锁定；正面与负面共用同一份 `makeSegmentOps.merge`，带「已并入上一/下一段」toast（停用段保持停用会注明）。同步 `GenParams` 回调属性、`verify-segments.cjs` / `gui-smoke.cjs` 断言、`README` 与架构入口表。`typecheck` + `build` 通过（2355 模块），待用户目检。
