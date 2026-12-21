@@ -5,6 +5,7 @@ import {
   dictQueryReady, dictSuggestions, librarySuggestions, mergeSuggestions, type TagSuggestion
 } from '../../lib/tag-suggest';
 import { normalizePromptPunctuation } from '../../lib/format';
+import { registerPromptUndo } from '../../lib/prompt-undo';
 import { useLibrary } from '../../store/library';
 import type { DictItem } from '../../types';
 
@@ -38,6 +39,75 @@ export function TagSuggestTextarea(props: {
   const [dictHit, setDictHit] = useState<DictItem[]>([]);
   // 词典检索的世代号：只认最后一次输入的结果，过期响应直接丢掉。
   const dictToken = useRef(0);
+
+  // ===== 撤回 / 重做 =====
+  // 受控输入框的值由 React 回写：右键加权 / 翻译 / 规范化标点、失焦规范化、差异条追加、
+  // 联想带入都会重置浏览器原生撤销栈，所以在这里自己记一份值快照。
+  // 连续打字（600ms 内、每次只增减 1 字符）并成一步；其它改动（整段替换、带入选词）单独成步。
+  const undoRef = useRef<{ past: string[]; future: string[]; last: string; lastAt: number; grouping: boolean }>({
+    past: [], future: [], last: value, lastAt: 0, grouping: false
+  });
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  useEffect(() => {
+    const h = undoRef.current;
+    if (value === h.last) return;
+    const prev = h.last;
+    const now = Date.now();
+    const small = Math.abs(value.length - prev.length) <= 1;
+    const continueGroup = h.grouping && small && now - h.lastAt < 600;
+    if (!continueGroup) {
+      h.past.push(prev);
+      if (h.past.length > 120) h.past.shift();
+      h.future = [];
+    }
+    h.last = value;
+    h.lastAt = now;
+    h.grouping = small;
+  }, [value]);
+
+  const restoreValue = (next: string) => {
+    onChangeRef.current(next);
+    setCaret(next.length);
+    requestAnimationFrame(() => {
+      const el = localRef.current;
+      if (!el) return;
+      el.focus();
+      try { el.setSelectionRange(next.length, next.length); } catch { /* 非文本框忽略 */ }
+    });
+  };
+  const undo = () => {
+    const h = undoRef.current;
+    const prev = h.past.pop();
+    if (prev === undefined) return false;
+    h.future.push(h.last);
+    h.last = prev;
+    h.lastAt = 0;
+    h.grouping = false;
+    restoreValue(prev);
+    return true;
+  };
+  const redo = () => {
+    const h = undoRef.current;
+    const next = h.future.pop();
+    if (next === undefined) return false;
+    h.past.push(h.last);
+    h.last = next;
+    h.lastAt = 0;
+    h.grouping = false;
+    restoreValue(next);
+    return true;
+  };
+  // 登记给右键菜单读取撤销 / 重做可用状态；每次渲染刷新闭包，卸载自动注销。
+  useEffect(() => {
+    const el = localRef.current;
+    if (!el) return;
+    return registerPromptUndo(el, {
+      undo, redo,
+      canUndo: () => undoRef.current.past.length > 0,
+      canRedo: () => undoRef.current.future.length > 0
+    });
+  });
 
   useLayoutEffect(() => {
     const el = localRef.current;
@@ -120,6 +190,17 @@ export function TagSuggestTextarea(props: {
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // 撤回 / 重做优先于联想面板：Ctrl+Z 撤销，Ctrl+Shift+Z 或 Ctrl+Y 重做。
+    const mod = (event.ctrlKey || event.metaKey) && !event.altKey;
+    if (mod && !disabled) {
+      const key = event.key.toLowerCase();
+      if (key === 'z' || key === 'y') {
+        event.preventDefault();
+        if (key === 'y' || event.shiftKey) redo();
+        else undo();
+        return;
+      }
+    }
     if (!suggestions.length || !anchor) return;
     if (event.key === 'ArrowDown') { event.preventDefault(); setActive(prev => (prev + 1) % suggestions.length); }
     else if (event.key === 'ArrowUp') { event.preventDefault(); setActive(prev => (prev - 1 + suggestions.length) % suggestions.length); }

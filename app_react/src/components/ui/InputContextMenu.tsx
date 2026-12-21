@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getApi } from '../../lib/api';
 import { normalizePromptPunctuation, parseTagWeight, reweightSelection, WEIGHT_PRESETS } from '../../lib/format';
+import { promptUndoOf } from '../../lib/prompt-undo';
 import { ContextMenu, type MenuItem } from './Modal';
 import { TranslateCard } from './TranslateCard';
 
@@ -33,6 +34,28 @@ export function registerSelectionLibrary(handler: ((text: string, field: 'text' 
 let selectionDrawHandler: ((text: string) => void) | null = null;
 export function registerSelectionArtistDraw(handler: ((text: string) => void) | null) {
   selectionDrawHandler = handler;
+}
+
+// 输入框 / 控件 / 画布不参与全局文字复制菜单：这些地方有自己的右键语义。
+const NO_TEXT_MENU = 'input, textarea, select, option, button, a[href], [role="button"], [role="menuitem"], [contenteditable="true"], img, canvas, svg, video, audio, .ctx-menu, [data-no-text-menu]';
+
+/** 右键位置所在的可复制文字块：从目标往上找到最近的块级容器，取它的整段文字。 */
+function textBlockAt(target: HTMLElement): { el: HTMLElement; text: string } | null {
+  if (!target || target.nodeType !== 1) return null;
+  if (target.closest(NO_TEXT_MENU)) return null;
+  if ((getComputedStyle(target) as any).userSelect === 'none') return null;
+  let el: HTMLElement | null = target;
+  while (el && el !== document.body && el !== document.documentElement) {
+    const display = getComputedStyle(el).display;
+    if (display !== 'inline' && display !== 'contents') break;
+    el = el.parentElement;
+  }
+  if (!el || el === document.body || el === document.documentElement) return null;
+  if (el.closest(NO_TEXT_MENU)) return null;
+  if ((getComputedStyle(el) as any).userSelect === 'none') return null;
+  const text = String(el.innerText || el.textContent || '').replace(/\u00a0/g, ' ').trim();
+  if (!text || text.length > 8000) return null;
+  return { el, text };
 }
 
 // 输入框右键菜单：Electron 在 Windows 上没有应用菜单时，原生右键只剩「检查」，
@@ -86,6 +109,11 @@ export function useInputContextMenu(onToast: (message: string) => void) {
       const hasSelection = end > start;
       const readOnly = Boolean(input.readOnly || input.disabled);
       const isPromptSelection = (el as HTMLElement).dataset.promptSelection === '1';
+      // 提示词框的撤回 / 重做由 TagSuggestTextarea 自己记快照（受控回写会清空浏览器原生撤销栈）。
+      const promptUndo = isPromptSelection && el.tagName === 'TEXTAREA'
+        ? promptUndoOf(el as HTMLTextAreaElement) : null;
+      const canUndo = Boolean(promptUndo?.canUndo());
+      const canRedo = Boolean(promptUndo?.canRedo());
       const canSaveSelection = hasSelection && Boolean(selectionLibraryHandler) && isPromptSelection;
       const canDrawSelection = hasSelection && Boolean(selectionDrawHandler) && isPromptSelection;
       const selectedText = value.slice(start, end);
@@ -115,8 +143,9 @@ export function useInputContextMenu(onToast: (message: string) => void) {
         onToast(weight === 1 ? `已取消 ${selectedTagCount} 条权重` : `已加权 ${selectedTagCount} 条 → ${weight}`);
       };
 
-      // 撤销不进右键菜单（快捷键 Ctrl+Z 仍是浏览器原生行为，不受影响）。
       const actions: Record<string, () => void> = {
+        undo: () => { if (promptUndo?.undo()) onToast('已撤回'); },
+        redo: () => { if (promptUndo?.redo()) onToast('已重做'); },
         cut: () => {
           copyText();
           if (!readOnly) replaceRange(input, '', hasSelection ? start : 0, hasSelection ? end : value.length);
@@ -155,6 +184,13 @@ export function useInputContextMenu(onToast: (message: string) => void) {
         y: event.clientY,
         actions,
         items: [
+          ...(promptUndo
+            ? [
+              { key: 'undo', label: '撤销', disabled: !canUndo },
+              { key: 'redo', label: '重做', disabled: !canRedo },
+              { key: 'sep-undo', label: '', separator: true }
+            ]
+            : []),
           { key: 'cut', label: '剪切', disabled: readOnly || !hasSelection },
           { key: 'copy', label: '复制' },
           { key: 'paste', label: '粘贴', disabled: readOnly },
@@ -186,6 +222,70 @@ export function useInputContextMenu(onToast: (message: string) => void) {
     document.addEventListener('contextmenu', onContextMenu, true);
     return () => document.removeEventListener('contextmenu', onContextMenu, true);
   }, [api, onToast, replaceRange]);
+
+  // 全局文字复制兜底：输入框之外的普通文字（法典提示词、参数说明、差异词条、日志等）
+  // 在冒泡阶段接管——组件自己的右键菜单会先 preventDefault，这里看到 defaultPrevented 就放行。
+  // 有选中文字就复制选区；没有就复制右键位置所在文字块，并可全选该块。
+  // 选中状态记在 selectionchange 里：右键按下时浏览器可能已把选区折叠，靠这份副本仍能复制。
+  useEffect(() => {
+    let lastRange: Range | null = null;
+    let lastText = '';
+    const rememberSelection = () => {
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount || sel.isCollapsed) return;
+      const text = sel.toString();
+      if (!text.trim()) return;
+      try {
+        lastRange = sel.getRangeAt(0).cloneRange();
+        lastText = text;
+      } catch { /* 选区失效时忽略 */ }
+    };
+    const onTextContextMenu = (event: MouseEvent) => {
+      if (event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (!target || target.nodeType !== 1) return;
+      if (target.closest('.ctx-menu, input, textarea, select, option, [contenteditable="true"]')) return;
+      const sel = window.getSelection();
+      let selected = sel && !sel.isCollapsed ? sel.toString() : '';
+      if (!selected.trim() && lastRange && lastText) {
+        try { if (lastRange.intersectsNode(target)) selected = lastText; } catch { /* 忽略 */ }
+      }
+      const hasSelection = Boolean(selected.trim());
+      const block = textBlockAt(target);
+      if (!hasSelection && !block) return;
+      event.preventDefault();
+      const copySource = hasSelection ? selected : block!.text;
+      const actions: Record<string, () => void> = {
+        copy: () => { api?.copy(copySource); onToast('已复制'); }
+      };
+      const items: MenuItem[] = [
+        { key: 'copy', label: hasSelection ? '复制' : '复制这段文字' }
+      ];
+      if (block && hasSelection && block.text !== selected) {
+        actions.copyBlock = () => { api?.copy(block.text); onToast('已复制'); };
+        items.push({ key: 'copyBlock', label: '复制整段文字' });
+      }
+      if (block) {
+        const blockEl = block.el;
+        actions.selectBlock = () => {
+          const range = document.createRange();
+          range.selectNodeContents(blockEl);
+          const current = window.getSelection();
+          if (!current) return;
+          current.removeAllRanges();
+          current.addRange(range);
+        };
+        items.push({ key: 'selectBlock', label: '全选这段' });
+      }
+      setState({ open: true, x: event.clientX, y: event.clientY, items, actions });
+    };
+    document.addEventListener('selectionchange', rememberSelection);
+    document.addEventListener('contextmenu', onTextContextMenu);
+    return () => {
+      document.removeEventListener('selectionchange', rememberSelection);
+      document.removeEventListener('contextmenu', onTextContextMenu);
+    };
+  }, [api, onToast]);
 
   const menu = (
     <>
