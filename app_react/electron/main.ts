@@ -877,6 +877,8 @@ function genSettingsView() {
     promptSegments: Array.isArray(genSettings.promptSegments) ? genSettings.promptSegments : [],
     negativeSegments: Array.isArray(genSettings.negativeSegments) ? genSettings.negativeSegments : [],
     promptSegmentPresets: Array.isArray(genSettings.promptSegmentPresets) ? genSettings.promptSegmentPresets : [],
+    // 分段名预设：用户显式存下的常用段名，渲染层下拉直接读这份。
+    segmentNamePresets: Array.isArray(genSettings.segmentNamePresets) ? genSettings.segmentNamePresets : [],
     charCaptions: Array.isArray(genSettings.charCaptions) ? genSettings.charCaptions : [],
     charPromptPresets: Array.isArray(genSettings.charPromptPresets) ? genSettings.charPromptPresets : []
   };
@@ -910,6 +912,21 @@ function normalizeCharCaptions(value: any[]) {
     negativePrompt: String(item?.negativePrompt || '').slice(0, 20000)
   }));
 }
+// 分段名预设落盘规范：去空去重、单条 40 字、最多 100 条；与渲染层 format.ts#normalizeNamePresets 同口径。
+function normalizeSegmentNamePresets(value: any) {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of value) {
+    const name = String(raw ?? '').trim().slice(0, 40);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+    if (out.length >= 100) break;
+  }
+  return out;
+}
+
 // 角色预设与运行时的 charCaptions 同形，但只是一份快照清单，不受模型 22 角色上限约束。
 // 上限 100 与渲染层 saveCharPreset 的 slice(0, 100) 对齐；字段校验沿用同一套规则。
 function normalizeCharPresets(value: any[]) {
@@ -1065,6 +1082,9 @@ ipcMain.handle('gen:save', (_e, payload = {}) => {
       if (Array.isArray(preset.negativeSegments)) out.negativeSegments = normalizeSegmentList(preset.negativeSegments);
       return out;
     }).filter(Boolean);
+  }
+  if (Array.isArray(payload.segmentNamePresets)) {
+    genSettings.segmentNamePresets = normalizeSegmentNamePresets(payload.segmentNamePresets);
   }
   if (Array.isArray(payload.charCaptions)) genSettings.charCaptions = normalizeCharCaptions(payload.charCaptions);
   if (Array.isArray(payload.charPromptPresets)) genSettings.charPromptPresets = normalizeCharPresets(payload.charPromptPresets);

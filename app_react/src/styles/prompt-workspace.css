@@ -29,10 +29,19 @@
   color: var(--text-2);
   background: var(--surface-2);
   font-size: var(--fs-xs);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
 }
 .pseg-navigation button span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pseg-navigation button.is-off { opacity: .55; }
 .pseg-navigation button:hover { border-color: var(--accent-line); color: var(--accent-down); }
+/* 标签左右拖排序：拖动中的标签淡化，落点标签用朱砂左边线标出来（沿用全局 data-row-* 标记） */
+.pseg-navigation button[data-row-dragging] { opacity: .6; cursor: grabbing; border-style: dashed; }
+.pseg-navigation button[data-row-over] {
+  border-color: var(--accent-line); background: var(--accent-softer); color: var(--accent-down);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
 .pseg .pseg-item { padding: 8px 10px 10px; background: var(--surface); border-color: var(--border); }
 .pseg .pseg-head { margin-bottom: 6px; }
 .pseg textarea { max-height: min(220px, 32vh); line-height: 1.6; padding: 9px 10px; background: var(--panel-2); }

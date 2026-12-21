@@ -126,7 +126,8 @@
 .char-prompt-row{display:flex;flex-direction:column;gap:var(--gap-2);padding:var(--gap-2) var(--gap-3) var(--gap-3);border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface-2)}
 .char-prompt-row-head{display:flex;align-items:center;gap:var(--gap-2);min-width:0}
 .char-prompt-index{flex:0 0 auto;color:var(--faint);font:11px/1 var(--font-mono)}
-.char-prompt-row-head>input{flex:1 1 auto;min-width:0;width:0;height:var(--h-xs);font-size:var(--fs-sm)}
+.char-prompt-row-head .char-name-wrap{flex:1 1 auto;min-width:0;width:0}
+.char-prompt-row-head .char-name-wrap>input{width:100%;height:var(--h-xs);font-size:var(--fs-sm);padding:0 17px 0 6px}
 /* 删除按钮只用图标按钮本体（不挂 .danger，那个类会把它变成 36 高的实心按钮） */
 .char-row-del{flex:0 0 auto;width:var(--h-xs);height:var(--h-xs);color:var(--faint)}
 .char-row-del:hover{color:var(--danger);background:var(--danger-soft)}

@@ -185,8 +185,10 @@ button.net-chip:disabled { cursor: default; }
   border-radius: 4px; background: var(--surface-2); color: var(--faint);
   font: 10px/1 var(--font-mono);
 }
+/* 分段名输入外壳：NameSuggest 自带下拉，宽度仍由这一行分配 */
+.pseg-name-wrap { flex: 1 1 72px; min-width: 40px; }
 .pseg-name {
-  flex: 1 1 72px; min-width: 40px; height: 22px; padding: 0 4px;
+  width: 100%; height: 22px; padding: 0 17px 0 4px;
   border: 1px solid transparent; border-radius: 4px; background: transparent;
   color: var(--text); font: 600 12.5px var(--font-serif);
 }

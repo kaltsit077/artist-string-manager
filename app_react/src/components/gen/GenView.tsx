@@ -15,9 +15,10 @@ import { confirmAction } from '../ui/Confirm';
 import { useLibrary } from '../../store/library';
 import { ComicPromptPreset } from './ComicPromptPreset';
 import {
-  DEFAULT_SEGMENTS, appendTags, backfillSegments, buildPrompt, cleanField, cloneSegments, countSegmentsTags,
+  DEFAULT_SEGMENTS, SEGMENT_TEMPLATES, appendTags, backfillSegments, buildPrompt, cleanField, cloneSegments, countSegmentsTags,
   fillPresetSegments, groupPromptTags, mergeSegment,
-  newPresetId, newSegment, normalizeNegativeSegments, normalizePromptPunctuation, normalizeSegmentPresets, normalizeSegments, splitPromptTags, uniqueSegmentIds,
+  newPresetId, newSegment, normalizeNegativeSegments, normalizeNamePresets, normalizePromptPunctuation,
+  normalizeSegmentPresets, normalizeSegments, splitPromptTags, uniqueSegmentIds,
   parseTagWeight, tagKey,
   sizeKeysFromPixels, numericBackfill,
   type OutputMode, type PromptSegment, type PromptSegmentPreset
@@ -26,6 +27,7 @@ import { groupFullPath, groupTargets, isArtistGroup, normKey } from '../../lib/d
 import { LibraryPicker } from '../library/LibraryPicker';
 import { FormDialog } from '../ui/Modal';
 import { registerSelectionArtistDraw, registerSelectionLibrary } from '../ui/InputContextMenu';
+import type { NamePicker, NameSuggestion } from '../ui/NameSuggest';
 import { GenParams, type GenCanvasModule, type GenTab } from './GenParams';
 import { CharacterPromptList, characterPromptInfo, characterPromptTools, newCharId, type CharPrompt } from './CharacterPrompts';
 import { CharPresetBar, type CharPromptPreset } from './CharPresetBar';
@@ -101,6 +103,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   // 负面提示词单独一套分段：段数、顺序、增删都与正面无关。
   const [negSegments, setNegSegments] = useState<PromptSegment[]>(() => normalizeNegativeSegments(null));
   const [presets, setPresets] = useState<PromptSegmentPreset[]>([]);
+  // 分段名预设：用户在下拉里显式存下的常用段名（如「画风」），随设置落盘；当前段名另外汇总进选项。
+  const [segNamePresets, setSegNamePresets] = useState<string[]>([]);
   const [mode, setMode] = useState<OutputMode>('lines');
   const [tab, setTab] = useState<GenTab>('text');
   // 文生图视图：工作台模式暂停用，固定走自由画布；恢复时这里按设置读回即可。
@@ -234,6 +238,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
         setSegments(normalizeSegments(st?.promptSegments));
         setNegSegments(normalizeNegativeSegments(st?.negativeSegments, normalizeSegments(st?.promptSegments)));
         setPresets(normalizeSegmentPresets(st?.promptSegmentPresets));
+        setSegNamePresets(normalizeNamePresets((st as any)?.segmentNamePresets));
         segmentsLoaded.current = true;
         // 刚读回来的内容就是磁盘上的内容：记成已保存，防止挂载后立刻触发一次无意义的回写。
         savedSegments.current = JSON.stringify({
@@ -486,6 +491,27 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   const textOps = makeSegmentOps(setSegments, '提示词', 'text', segments);
   const negOps = makeSegmentOps(setNegSegments, '负面', 'negative', negSegments);
 
+  // 分段名下拉：显式存下的名称预设排最前（可删），其后是当前正/负面段名、分段预设里的段名和常用模板名。
+  // 全部汇总去重，所以应用过既有分段预设后，那套段名（主体 / 场景 / 【③ 画风】…）直接就能点选。
+  const segmentNameOptions = useMemo<NameSuggestion[]>(() => {
+    const options: NameSuggestion[] = [];
+    const seen = new Set<string>();
+    const push = (raw: unknown, preset = false) => {
+      const label = String(raw ?? '').trim().slice(0, 40);
+      if (!label || seen.has(label)) return;
+      seen.add(label);
+      options.push(preset
+        ? { key: label, label, hint: '名称预设', removable: true }
+        : { key: label, label });
+    };
+    segNamePresets.forEach(name => push(name, true));
+    segments.forEach(item => push(item.name));
+    negSegments.forEach(item => push(item.name));
+    presets.forEach(preset => preset.segments.forEach(item => push(item.name)));
+    SEGMENT_TEMPLATES.forEach(item => push(item.label));
+    return options;
+  }, [segNamePresets, segments, negSegments, presets]);
+
   const savePreset = (name: string) => {
     setPresets(prev => [...prev, {
       id: newPresetId(), name,
@@ -514,6 +540,29 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
 
   const saveSettings = async (patch: any) => {
     try { setSettings(await api?.genSave(patch)); } catch (e: any) { toast(`保存失败：${e?.message || e}`); }
+  };
+
+  // 分段名预设：跟着设置文件走；删除只删「显式存下的预设」，当前段名或分段预设里的名字还会继续作为候选项。
+  const saveSegmentNamePreset = (raw: string) => {
+    const name = String(raw ?? '').trim().slice(0, 40);
+    if (!name) return;
+    if (segNamePresets.includes(name)) { toast(`名称预设「${name}」已存在`); return; }
+    const next = normalizeNamePresets([...segNamePresets, name]);
+    setSegNamePresets(next);
+    void saveSettings({ segmentNamePresets: next });
+    toast(`已把「${name}」存为分段名预设，下次可直接点选`);
+  };
+  const deleteSegmentNamePreset = (raw: string) => {
+    const next = segNamePresets.filter(item => item !== raw);
+    if (next.length === segNamePresets.length) return;
+    setSegNamePresets(next);
+    void saveSettings({ segmentNamePresets: next });
+    toast(`已删除分段名预设「${raw}」`);
+  };
+  const segmentNamePicker: NamePicker = {
+    options: segmentNameOptions,
+    onSave: saveSegmentNamePreset,
+    onDelete: deleteSegmentNamePreset
   };
 
   // 角色预设：同名再存视为更新；插入时另生成 id，改文字不会回写预设。
@@ -1452,6 +1501,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       onNegativePick={segmentId => setPicker({ open: true, segmentId, negative: true })}
       onNegativeClear={negOps.clear}
       onSavePreset={savePreset} onApplyPreset={applyPreset} onDeletePreset={deletePreset}
+      segmentNamePicker={segmentNamePicker}
       dictSuggest={settings?.dictSuggest !== false}
       onToggleDictSuggest={next => { void saveSettings({ dictSuggest: next }); }}
       settings={settings} onTest={testKey} busy={busy}
@@ -1689,6 +1739,13 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       <div className="char-drawer-body">
         <CharacterPromptList items={charItems} onPatch={charTools.patch} onRemove={charTools.remove}
           onSavePreset={saveCharPreset}
+          presets={charPresets}
+          onApplyPreset={(id, preset) => {
+            charTools.patch(id, {
+              name: preset.name || `角色 ${charItems.findIndex((item: any) => item.id === id) + 1}`,
+              prompt: preset.prompt || '', negativePrompt: preset.negativePrompt || ''
+            });
+          }}
           dictSuggest={settings?.dictSuggest !== false} />
       </div>
     </aside>

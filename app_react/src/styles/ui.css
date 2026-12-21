@@ -206,3 +206,31 @@
 .row-drag-handle:active { cursor: grabbing; }
 [data-row-dragging] { opacity: .45; }
 [data-row-over] { box-shadow: inset 3px 0 0 var(--accent); }
+
+/* 名称输入 + 可搜索下拉（NameSuggest）：浮层复用 .ss-pop / .ss-list / .ss-opt，这里只补输入框外壳与操作行。
+   段名与角色名两处共用，不再各写一套下拉定位。 */
+.name-suggest { position: relative; display: block; min-width: 0; }
+.name-suggest > input { width: 100%; padding-right: 17px; }
+.name-suggest-caret {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  color: var(--faint); pointer-events: none; transition: transform .15s ease, color .15s ease;
+}
+.name-suggest.is-open .name-suggest-caret { transform: translateY(-50%) rotate(180deg); color: var(--accent); }
+/* 选择器带上 .name-suggest-pop：identity.css 的 .ss-pop / .ss-opt 在本文件之后载入，同权重会把它盖回去 */
+.name-suggest-pop.ss-pop { padding: 4px; gap: 4px; }
+.name-suggest-pop .ss-opt.name-suggest-row { align-items: center; width: auto; padding: 0; gap: 2px; }
+.name-suggest-row .name-suggest-pick {
+  flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px;
+  padding: 5px 7px; border: 0; border-radius: 5px; background: transparent; color: inherit;
+  font: inherit; text-align: left;
+}
+.name-suggest-del {
+  flex: 0 0 auto; width: 20px; height: 20px; display: grid; place-items: center; padding: 0;
+  border: 0; border-radius: 4px; background: transparent; color: var(--faint);
+}
+.name-suggest-del:hover { color: var(--danger); background: var(--danger-soft); }
+.name-suggest-pop .name-suggest-save { align-items: center; gap: 5px; color: var(--text-2); }
+.name-suggest-pop .name-suggest-save:hover { color: var(--accent-down); }
+.name-suggest-save span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name-suggest-pop .ss-opt.name-suggest-row:hover { background: var(--accent-softer); }
+.name-suggest-pop .ss-opt.name-suggest-row.is-active { background: var(--accent-soft); }

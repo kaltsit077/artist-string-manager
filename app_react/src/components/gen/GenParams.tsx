@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { PromptSegments } from './PromptSegments';
 import { ReferenceLibrary } from './ReferenceLibrary';
+import type { NamePicker } from '../ui/NameSuggest';
 import type { PromptSegment, PromptSegmentPreset } from '../../lib/format';
 
 export type GenTab = 'text' | 'image' | 'enhance';
@@ -77,6 +78,8 @@ export function GenParams(props: {
   /** 打字联想是否顺带查离线词典：模块级设置，落盘在 settings.json#dictSuggest。 */
   dictSuggest?: boolean;
   onToggleDictSuggest?: (next: boolean) => void;
+  /** 分段名下拉（已有段名 / 名称预设 / 模板名 + 存删预设）：正面与负面两个分段区共用。 */
+  segmentNamePicker?: NamePicker;
 }) {
   const { options, value, onChange, segments, presets, onSegmentChange, onSegmentAdd, onSegmentRemove, onSegmentMerge,
     onSegmentMove, onSegmentSplit, onSegmentPick, onSegmentClear, onSavePreset, onApplyPreset,
@@ -85,7 +88,7 @@ export function GenParams(props: {
     onDeletePreset, settings, onTest, busy,
     lastSeed, refImage, onPickRef, onPickHistory, onClearRef, onRefFiles, onOpenAccounts, onAccountChange, tab,
     onQuote, onDownloadTags, quote, onSaveStylePresets, onlyModule, onCopyPrompt, onCopyNegative,
-    dictSuggest = false, onToggleDictSuggest } = props;
+    dictSuggest = false, onToggleDictSuggest, segmentNamePicker } = props;
   const models = options?.models || [];
   const samplers = options?.samplers || [];
   const [promptTab, setPromptTab] = useState<'positive' | 'negative'>('positive');
@@ -251,6 +254,7 @@ export function GenParams(props: {
               onRemove={onSegmentRemove} onMerge={onSegmentMerge} onMove={onSegmentMove} onSplit={onSegmentSplit}
               onPick={onSegmentPick} onClear={onSegmentClear} dictSuggest={dictSuggest}
               onSavePreset={onSavePreset} onApplyPreset={onApplyPreset} onDeletePreset={onDeletePreset}
+              namePicker={segmentNamePicker}
               onCopy={onCopyPrompt} copyLabel="复制正面" />
           ) : (
             // 负面用自己的一套分段：增删、排序、拆分都不影响正面；预设只挂在正面。
@@ -258,7 +262,7 @@ export function GenParams(props: {
               segments={negativeSegments} presets={[]}
               onChange={onNegativeChange} onAdd={onNegativeAdd}
               onRemove={onNegativeRemove} onMerge={onNegativeMerge} onMove={onNegativeMove} onSplit={onNegativeSplit}
-              onPick={onNegativePick} onClear={onNegativeClear}
+              onPick={onNegativePick} onClear={onNegativeClear} namePicker={segmentNamePicker}
               onSavePreset={() => {}} onApplyPreset={() => false} onDeletePreset={() => {}}
               onCopy={onCopyNegative} copyLabel="复制负面" />
           )}

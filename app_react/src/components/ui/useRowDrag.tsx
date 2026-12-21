@@ -21,7 +21,13 @@ export function moveItem<T>(list: T[], from: number, to: number): T[] {
  */
 export function useRowDrag<T extends HTMLElement = HTMLDivElement>(
   onReorder: (from: number, to: number) => void,
-  externalListRef?: { current: T | null }
+  externalListRef?: { current: T | null },
+  options?: {
+    /** 需要同时保留点击/输入的横向标签（分段导航）：移动超过该像素才进入拖动，0 = 按下即拖。 */
+    threshold?: number;
+    /** 判定进入拖动时只看哪个轴；默认横向（标签条），纵向列表不传 threshold 时不受影响。 */
+    axis?: 'x' | 'y';
+  }
 ) {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
@@ -45,16 +51,36 @@ export function useRowDrag<T extends HTMLElement = HTMLDivElement>(
 
   useEffect(() => detach, []);
 
+  const threshold = Math.max(0, options?.threshold || 0);
+  const axis = options?.axis || 'x';
+
   const start = (event: React.PointerEvent<Element>, index: number) => {
     if (event.button !== 0) return;
-    event.preventDefault();
     detach();
-    active.current = { from: index, to: index };
-    setDragIndex(index);
-    setOverIndex(index);
-    document.body.style.userSelect = 'none';
+    const origin = { x: event.clientX, y: event.clientY };
+    // threshold > 0：按下先不动，等指针真的移出阈值再算拖动——标签条上的点击仍然能「回到分段」。
+    let activated = threshold <= 0;
+    const activate = () => {
+      activated = true;
+      active.current = { from: index, to: index };
+      setDragIndex(index);
+      setOverIndex(index);
+      document.body.style.userSelect = 'none';
+    };
+    if (activated) {
+      event.preventDefault();
+      activate();
+    }
 
     const move = (e: PointerEvent) => {
+      if (!activated) {
+        const dx = Math.abs(e.clientX - origin.x);
+        const dy = Math.abs(e.clientY - origin.y);
+        const moved = axis === 'y' ? dy : dx;
+        if (moved < threshold) return;
+        activate();
+      }
+      e.preventDefault();
       const current = active.current;
       if (!current) return;
       const target = document.elementFromPoint(e.clientX, e.clientY);
@@ -68,10 +94,12 @@ export function useRowDrag<T extends HTMLElement = HTMLDivElement>(
     const stop = () => {
       const current = active.current;
       active.current = null;
-      setDragIndex(null);
-      setOverIndex(null);
+      if (activated) {
+        setDragIndex(null);
+        setOverIndex(null);
+      }
       detach();
-      if (current && current.to !== current.from) reorder.current(current.from, current.to);
+      if (activated && current && current.to !== current.from) reorder.current(current.from, current.to);
     };
     listeners.current = { move, stop };
     window.addEventListener('pointermove', move);

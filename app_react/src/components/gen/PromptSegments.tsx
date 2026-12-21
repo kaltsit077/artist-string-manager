@@ -5,7 +5,8 @@ import {
   type PromptSegment, type PromptSegmentPreset
 } from '../../lib/format';
 import { TagSuggestTextarea } from '../ui/TagSuggestTextarea';
-import { RowDragHandle, useRowDrag } from '../ui/useRowDrag';
+import { NameSuggest, type NamePicker } from '../ui/NameSuggest';
+import { useRowDrag } from '../ui/useRowDrag';
 import { PromptTagList } from './PromptTagList';
 import { TranslateCard } from '../ui/TranslateCard';
 import '../../styles/prompt-workspace.css';
@@ -77,9 +78,11 @@ export function PromptSegments(props: {
   copyLabel?: string;
   /** 打字时是否同时联想离线词典（中英互查）：模块级开关，正面与负面共用同一份设置。 */
   dictSuggest?: boolean;
+  /** 分段名下拉：已有段名 / 名称预设 / 模板名，并可在下拉里存删名称预设；正面与负面共用一份。 */
+  namePicker?: NamePicker;
 }) {
   const { segments, field = 'text', id, disabled, showPresets = true, presets, onChange, onAdd, onRemove, onMerge, onMove, onSplit, onPick, onClear,
-    onSavePreset, onApplyPreset, onDeletePreset, onCopy, copyLabel, dictSuggest = false } = props;
+    onSavePreset, onApplyPreset, onDeletePreset, onCopy, copyLabel, dictSuggest = false, namePicker } = props;
   const total = countSegmentsTags(segments);
   const deduped = useMemo(() => dedupePromptSegments(segments, field), [segments, field]);
   const hasDuplicates = deduped.some((segment, index) => segment !== segments[index]);
@@ -87,13 +90,17 @@ export function PromptSegments(props: {
   const areas = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const items = useRef<Record<string, HTMLElement | null>>({});
   const listRef = useRef<HTMLDivElement>(null);
-  // 拖动一次只挪一格；跨多行时逐格调用同一个 onMove，写入口径不另起一套。
-  const rowDrag = useRowDrag((from, to) => {
-    const id = segments[from]?.id;
-    if (!id) return;
+  const navRef = useRef<HTMLDivElement>(null);
+  // 刚拖完标签松手会补发一次 click：短时间内的点击不再触发「回到分段」，避免拖完又跳走。
+  const navDraggedAt = useRef(0);
+  // 顶部导航标签左右拖排序（浏览器标签式）：移动超过阈值才算拖，单纯点击仍是跳回该段。
+  const navDrag = useRowDrag((from, to) => {
+    const draggedId = segments[from]?.id;
+    if (!draggedId) return;
+    navDraggedAt.current = Date.now();
     const step = to > from ? 1 : -1;
-    for (let at = from; at !== to; at += step) onMove(id, step);
-  }, listRef);
+    for (let at = from; at !== to; at += step) onMove(draggedId, step);
+  }, navRef, { axis: 'x', threshold: 5 });
   const [presetName, setPresetName] = useState('');
   const [selected, setSelected] = useState('');
   // 收起只是当前会话的视觉状态：不进预设、不落盘。
@@ -226,12 +233,15 @@ export function PromptSegments(props: {
         </div></details>
       )}
 
-      {segments.length > 1 && <div className="pseg-navigation" aria-label="分段导航">
+      {segments.length > 1 && <div className="pseg-navigation" aria-label="分段导航" ref={navRef}>
         {segments.map((segment, index) => {
           const id = segment.id;
           return <button type="button" className={segment.enabled === false ? 'is-off' : ''} key={id}
-            title={`回到分段 ${index + 1}`}
+            {...navDrag.rowProps(index)}
+            title={`回到分段 ${index + 1}（按住左右拖动可调整分段顺序）`}
+            onPointerDown={event => navDrag.start(event, index)}
             onClick={() => {
+              if (Date.now() - navDraggedAt.current < 350) return;
               // 目标落在 sticky 行下面，别刚滚过去就被自己挡住。
               const head = items.current[id]?.querySelector('.pseg-head') as HTMLElement | null;
               setCollapsed(prev => ({ ...prev, [id]: false }));
@@ -244,7 +254,7 @@ export function PromptSegments(props: {
 
       <div className="pseg-list" ref={listRef}>
         {segments.map((segment, index) => (
-          <section ref={node => { items.current[segment.id] = node; }} {...rowDrag.rowProps(index)}
+          <section ref={node => { items.current[segment.id] = node; }}
             className={`pseg-item${collapsed[segment.id] ? ' is-collapsed' : ''}${segment.enabled === false ? ' is-off' : ''}${segment.locked ? ' is-locked' : ''}`} key={segment.id}>
             <header className="pseg-head">
               <button type="button" className="pseg-fold"
@@ -254,12 +264,18 @@ export function PromptSegments(props: {
                 {collapsed[segment.id] ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
               </button>
               <span className="pseg-index" aria-hidden="true">{index + 1}</span>
-              <input
+              <NameSuggest
+                wrapClassName="pseg-name-wrap"
                 className="pseg-name"
                 value={segment.name}
-                aria-label={`第 ${index + 1} 段名称`}
-                title="改分段名，只影响这里显示，不进入提示词"
-                onChange={event => onChange(segment.id, { name: event.target.value })}
+                ariaLabel={`第 ${index + 1} 段名称`}
+                placeholder={`分段 ${index + 1}`}
+                title="改分段名，只影响这里显示，不进入提示词；点开可从已有段名 / 名称预设里选"
+                options={namePicker?.options || []}
+                onSaveOption={namePicker?.onSave}
+                onDeleteOption={namePicker?.onDelete}
+                saveLabel={name => `存为分段名预设「${name}」`}
+                onChange={value => onChange(segment.id, { name: value })}
               />
               {/* 名称之外的部分收成一个整体：窄窗口折到第二行，而不是每件控件各占一行。 */}
               <span className="pseg-meta">
@@ -303,7 +319,6 @@ export function PromptSegments(props: {
                     onClick={() => onSplit(segment.id, areas.current[segment.id]?.selectionStart ?? (segment[field] || '').length, field)}>
                     <Split size={12} />
                   </button>
-                  <RowDragHandle drag={rowDrag} index={index} label={`拖动第 ${index + 1} 段调整顺序`} />
                   <button type="button" className="pseg-tool"
                     title="并入上一段：本段内容接在上一段后面（保留上一段名）"
                     aria-label={`把第 ${index + 1} 段并入上一段`}

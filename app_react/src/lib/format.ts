@@ -96,6 +96,22 @@ export function newPresetId(): string {
   presetSeq += 1;
   return `preset-${Date.now().toString(36)}-${presetSeq}`;
 }
+/** 分段名预设：用户显式存下的常用段名（如「画风」），去空去重、限长 40、最多 100 个。
+ *  与主进程落盘规范化同一口径；当前分段里出现过的名字另外由 GenView 汇总，不混进这份预设。 */
+export function normalizeNamePresets(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of input) {
+    const name = String(raw ?? '').trim().slice(0, 40);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+    if (out.length >= 100) break;
+  }
+  return out;
+}
+
 /** 预设快照：深拷贝一份，应用预设时改文本不会回写预设本身。 */
 export function cloneSegments(segments: PromptSegment[]): PromptSegment[] {
   return segments.map(item => ({ ...item }));
