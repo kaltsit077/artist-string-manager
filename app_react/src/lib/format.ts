@@ -150,7 +150,7 @@ export function normalizeSegmentPresets(input: unknown): PromptSegmentPreset[] {
  * 旧数据把负面词挂在每段 `negative` 上，按有内容的段迁出来；全空则给一个空段。
  */
 export function normalizeNegativeSegments(input: unknown, legacy?: PromptSegment[]): PromptSegment[] {
-  if (Array.isArray(input) && input.length) return normalizeSegments(input);
+  if (Array.isArray(input)) return normalizeSegments(input);
   const migrated = (legacy || [])
     .filter(item => cleanField(item.negative || ''))
     .map(item => ({ id: `neg-${item.id}`, name: item.name, text: item.negative || '', group: item.group || '' }));
@@ -173,7 +173,7 @@ export function normalizeSegments(input: unknown): PromptSegment[] {
       out.push({ id, name, text: String(item.text ?? ''), negative: String(item.negative ?? ''), group: String(item.group || ''),
         enabled: item.enabled !== false, locked: item.locked === true });
     });
-    if (out.length) return out;
+    if (out.length || input.length === 0) return out;
   }
   if (input && typeof input === 'object') {
     const legacy = input as Record<string, unknown>;

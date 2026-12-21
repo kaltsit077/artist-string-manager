@@ -423,7 +423,8 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
                     className={`cw-window${win.z === topZ ? ' is-front' : ''}${win.fold ? ' is-collapsed' : ''}${win.w < 280 ? ' is-narrow' : ''}${win.h < 190 ? ' is-compact' : ''}${dragging === win.id ? ' is-dragging' : ''}`}
                     style={{ left: win.x, top: win.y, width: win.w, height: win.h, zIndex: win.z, ['--kind' as any]: KINDS[win.module], ['--cw-min-w' as any]: `${min.w}px`, ['--cw-min-h' as any]: `${min.h}px` }}
                     onPointerDown={e => {
-                      onLayoutChange(bringToFront(layout, win.id));
+                      const next = bringToFront(layout, win.id);
+                      if (next !== layout) onLayoutChange(next);
                       const target = e.target as HTMLElement;
                       if (target === e.currentTarget || target.classList.contains('cw-win-body')) startDrag(e, win);
                     }}>

@@ -174,6 +174,12 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   const appliedDrop = useRef(0);
   // 上一次落盘的分段快照：内容没变就不再写文件，避免「读回来 → 立刻写回去」把磁盘当草稿纸。
   const savedSegments = useRef('');
+  const segmentSavePending = useRef(0);
+  const segmentSaveQueue = useRef<Promise<void>>(Promise.resolve());
+  const liveSegments = useRef('');
+  liveSegments.current = JSON.stringify({
+    promptSegments: segments, negativeSegments: negSegments, promptSegmentPresets: presets
+  });
   // 分段落盘的防抖计时器：AI 写回后要能立刻取消它，避免旧状态回写覆盖（P3）。
   const segSaveTimer = useRef(0);
   // 设置读回后才算启动完成：prefill 必须等它，否则刚填进去的段会被读回的旧段覆盖。
@@ -261,16 +267,25 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     const payload = { promptSegments: segments, negativeSegments: negSegments, promptSegmentPresets: presets };
     const snapshot = JSON.stringify(payload);
     // 与磁盘内容一致就不写：读回、切预设这类「没有实际改动」不该产生一次写盘。
-    if (snapshot === savedSegments.current) return;
+    if (snapshot === savedSegments.current && !segmentSavePending.current) return;
     segSaveTimer.current = window.setTimeout(() => {
       segSaveTimer.current = 0;
-      savedSegments.current = snapshot;
-      void api.genSave(payload);
+      segmentSavePending.current += 1;
+      segmentSaveQueue.current = segmentSaveQueue.current.then(async () => {
+        try {
+          await api.genSave(payload);
+          savedSegments.current = snapshot;
+        } catch (error: any) {
+          toast(`提示词保存失败：${error?.message || error}`);
+        } finally {
+          segmentSavePending.current -= 1;
+        }
+      });
     }, 800);
     return () => {
       if (segSaveTimer.current) { window.clearTimeout(segSaveTimer.current); segSaveTimer.current = 0; }
     };
-  }, [api, segments, negSegments, presets]);
+  }, [api, segments, negSegments, presets, toast]);
   useEffect(() => {
     if (!api || !segmentsLoaded.current) return;
     const timer = window.setTimeout(() => { void api.genSave({ charCaptions: params.charCaptions || [] }); }, 800);
@@ -284,7 +299,6 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     const off = api.onGenChanged(() => {
       void (async () => {
         try {
-          if (segSaveTimer.current) { window.clearTimeout(segSaveTimer.current); segSaveTimer.current = 0; }
           void refreshHistoryIfStale(0);
           const st = await api.genSettings();
           if (!st) return;
@@ -292,10 +306,13 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
           const nextNeg = normalizeNegativeSegments((st as any).negativeSegments, nextSegments);
           const nextPresets = normalizeSegmentPresets((st as any).promptSegmentPresets);
           // 先记快照再 setState：effect 比对到同一份内容就不会触发一次无意义的回写。
-          savedSegments.current = JSON.stringify({ promptSegments: nextSegments, negativeSegments: nextNeg, promptSegmentPresets: nextPresets });
-          setSegments(nextSegments);
-          setNegSegments(nextNeg);
-          setPresets(nextPresets);
+          // 读取期间仍可编辑。尚未保存的本地输入优先保留，防止旧设置覆盖删除和键入。
+          if (!segmentSavePending.current && liveSegments.current === savedSegments.current && !segSaveTimer.current) {
+            savedSegments.current = JSON.stringify({ promptSegments: nextSegments, negativeSegments: nextNeg, promptSegmentPresets: nextPresets });
+            setSegments(nextSegments);
+            setNegSegments(nextNeg);
+            setPresets(nextPresets);
+          }
           setSettings(st as any);
           setParams((prev: any) => ({
             ...prev,
