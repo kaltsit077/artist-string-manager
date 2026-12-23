@@ -1107,11 +1107,12 @@ function genHistorySummary(record: any) {
 
 ipcMain.handle('gen:options', () => ({ models: nai.MODELS, samplers: nai.SAMPLERS, sizes: nai.SIZES }));
 ipcMain.handle('gen:settings', () => genSettingsView());
-// 账户面板显式点「显示 / 复制」时才回传明文 Token；平时 gen:settings 只给 hasKey / tail。
+// 账户面板显示 / 复制时才回传明文 Token；平时 gen:settings 只给 hasKey / tail。
 ipcMain.handle('gen:account-key', (_e, id: any) => {
   const hit = (genSettings.accounts || []).find((a: any) => String(a.id) === String(id));
   return hit ? String(hit.key || '') : '';
 });
+
 ipcMain.handle('gen:save', (_e, payload = {}) => {
   if (Array.isArray(payload.accounts)) {
     // 面板不回传已保存的 Key：同 id 沿用旧 Key，避免「改个名字或地址就把账户删了」。
