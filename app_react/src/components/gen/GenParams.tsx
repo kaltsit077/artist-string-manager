@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { PromptSegments } from './PromptSegments';
 import { ReferencePanel } from './ReferencePanel';
 import type { NamePicker } from '../ui/NameSuggest';
+import { NumberInput } from '../ui/NumberInput';
 import type { PromptSegment, PromptSegmentPreset } from '../../lib/format';
 
 export type GenTab = 'text' | 'image' | 'enhance';
@@ -263,9 +264,9 @@ export function GenParams(props: {
           <p className="muted small-text">{value.width} × {value.height} · {((value.width * value.height) / 1048576).toFixed(3)} MP</p>
           <div className="param-grid">
             <div><label className="param-label" htmlFor="p-width">宽度</label>
-              <input id="p-width" type="number" min={64} max={2048} step={64} value={value.width} onChange={e => onChange({ width: Number(e.target.value) })} /></div>
+              <NumberInput id="p-width" min={64} max={2048} step={64} value={value.width} onChange={width => onChange({ width })} /></div>
             <div><label className="param-label" htmlFor="p-height">高度</label>
-              <input id="p-height" type="number" min={64} max={2048} step={64} value={value.height} onChange={e => onChange({ height: Number(e.target.value) })} /></div>
+              <NumberInput id="p-height" min={64} max={2048} step={64} value={value.height} onChange={height => onChange({ height })} /></div>
           </div>
         </>
       );
@@ -273,7 +274,7 @@ export function GenParams(props: {
         <>
           <label className="param-label" htmlFor="p-seed">{value.seedMode === 'random' ? '随机模式下上次使用的种子' : '固定种子'}</label>
           <div className="key-row">
-            <input id="p-seed" type="number" min={0} value={value.seed} onChange={e => onChange({ seed: Number(e.target.value) })} />
+            <NumberInput id="p-seed" min={0} value={value.seed} onChange={seed => onChange({ seed })} />
             <label className="seed-check"><input type="checkbox" checked={value.seedMode === 'random'}
               onChange={e => onChange({ seedMode: e.target.checked ? 'random' : 'fixed' })} /> 随机种子</label>
           </div>
@@ -293,11 +294,11 @@ export function GenParams(props: {
           </select>
           <div className="param-grid">
             <div><label className="param-label" htmlFor="p-steps">步数</label>
-              <input id="p-steps" type="number" min={1} max={50} value={effective('steps')} disabled={locked}
-                onChange={e => onChange({ steps: Number(e.target.value) })} /></div>
+              <NumberInput id="p-steps" min={1} max={50} value={effective('steps')} disabled={locked}
+                onChange={steps => onChange({ steps })} /></div>
             <div><label className="param-label" htmlFor="p-scale">CFG</label>
-              <input id="p-scale" type="number" min={1} max={10} step={0.5} value={value.scale}
-                onChange={e => onChange({ scale: Number(e.target.value) })} /></div>
+              <NumberInput id="p-scale" min={1} max={10} step={0.5} value={value.scale}
+                onChange={scale => onChange({ scale })} /></div>
           </div>
           <label className="seed-check"><input type="checkbox" checked={!!value.variety} onChange={e => onChange({ variety: e.target.checked })} /> 多样化（Variety+）</label>
         </div>
@@ -306,11 +307,11 @@ export function GenParams(props: {
         <div className="batch-fields">
           <div className="param-grid">
             <div><label className="param-label" htmlFor="p-batch">批量张数</label>
-              <input id="p-batch" type="number" min={1} max={100} value={value.batchCount ?? 1}
-                onChange={e => onChange({ batchCount: Number(e.target.value) })} /></div>
+              <NumberInput id="p-batch" min={1} max={100} value={value.batchCount ?? 1}
+                onChange={batchCount => onChange({ batchCount })} /></div>
             <div><label className="param-label" htmlFor="p-interval">每张间隔（秒）</label>
-              <input id="p-interval" type="number" min={0} max={3600} value={value.batchInterval ?? 0}
-                onChange={e => onChange({ batchInterval: Number(e.target.value) })} /></div>
+              <NumberInput id="p-interval" min={0} max={3600} value={value.batchInterval ?? 0}
+                onChange={batchInterval => onChange({ batchInterval })} /></div>
           </div>
           <label className="param-label" htmlFor="p-prefix">图片命名（文件名前缀）</label>
           <input id="p-prefix" value={value.fileNamePrefix || ''} onChange={e => onChange({ fileNamePrefix: e.target.value })}
@@ -350,11 +351,11 @@ export function GenParams(props: {
           {refImage && (
             <div className="param-grid">
               <div><label className="param-label" htmlFor="p-strength">参考强度</label>
-                <input id="p-strength" type="number" min={0.01} max={0.99} step={0.05} value={value.strength ?? 0.6}
-                  onChange={e => onChange({ strength: Number(e.target.value) })} /></div>
+                <NumberInput id="p-strength" min={0.01} max={0.99} step={0.05} value={value.strength ?? 0.6}
+                  onChange={strength => onChange({ strength })} /></div>
               <div><label className="param-label" htmlFor="p-noise">噪声</label>
-                <input id="p-noise" type="number" min={0} max={0.99} step={0.05} value={value.noise ?? 0.2}
-                  onChange={e => onChange({ noise: Number(e.target.value) })} /></div>
+                <NumberInput id="p-noise" min={0} max={0.99} step={0.05} value={value.noise ?? 0.2}
+                  onChange={noise => onChange({ noise })} /></div>
             </div>
           )}
         </div>

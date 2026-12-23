@@ -4,6 +4,7 @@ import { blockCount, blockText, entryBlocks, groupLabel, type Block } from '../.
 import type { Groups } from '../../types';
 import { DictPanel } from '../dict/DictPanel';
 import { Modal } from '../ui/Modal';
+import { NumberInput } from '../ui/NumberInput';
 
 // 整串块视图：按分类分块，词条可在块间拖动、整块缩放权重，并与文本模式互转。
 export function BlockEditor(props: {
@@ -177,19 +178,15 @@ export function BlockEditor(props: {
                         onDragEnd={() => { drag.current = null; }}
                         title={tag.zh ? `${tag.text}\n中文：${tag.zh}` : tag.text}
                       >
-                        <input
+                        <NumberInput
                           className="be-w"
-                          type="number"
-                          step="0.1"
-                          min="-10"
-                          max="10"
+                          step={0.1}
+                          min={-10}
+                          max={10}
                           value={tag.weight}
-                          onChange={event => {
-                            const value = Number(event.target.value);
-                            setBlocks(prev => prev.map((item, index) => index === bi
-                              ? { ...item, tags: item.tags.map((t, i) => (i === ti ? { ...t, weight: Number.isFinite(value) ? value : 1 } : t)) }
-                              : item));
-                          }}
+                          onChange={weight => setBlocks(prev => prev.map((item, index) => index === bi
+                            ? { ...item, tags: item.tags.map((t, i) => (i === ti ? { ...t, weight } : t)) }
+                            : item))}
                         />
                         <span className="be-name">{tag.text}</span>
                         {tag.zh && <span className="be-zh">{tag.zh}</span>}

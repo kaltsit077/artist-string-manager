@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, RotateCcw, Square, Star, WandSparkles } from 'lucide-react';
 import { drawArtistRecipes, parseArtistDrawTags, replaceArtistSpan, type ArtistDrawRecipe } from '../../lib/artist-draw';
+import { NumberInput } from '../ui/NumberInput';
 
 type Candidate = ArtistDrawRecipe & {
   status: 'pending' | 'generating' | 'done' | 'failed';
@@ -123,18 +124,18 @@ export function ArtistDraw(props: {
       </div>
 
       <div className="artist-draw-grid">
-        <label>最低权重<input type="number" min={0.05} max={10} step={0.1} value={minWeight}
-          onChange={e => setMinWeight(Number(e.target.value))} /></label>
-        <label>最高权重<input type="number" min={0.05} max={10} step={0.1} value={maxWeight}
-          onChange={e => setMaxWeight(Number(e.target.value))} /></label>
-        <label>候选组数<input type="number" min={1} max={100} step={1} value={count}
-          onChange={e => setCount(Number(e.target.value))} /></label>
+        <label>最低权重<NumberInput min={0.05} max={10} step={0.1} value={minWeight}
+          onChange={setMinWeight} /></label>
+        <label>最高权重<NumberInput min={0.05} max={10} step={0.1} value={maxWeight}
+          onChange={setMaxWeight} /></label>
+        <label>候选组数<NumberInput min={1} max={100} step={1} value={count}
+          onChange={setCount} /></label>
         <label>对照 Seed
           <select value={seedMode} onChange={e => setSeedMode(e.target.value as 'fixed' | 'random')}>
             <option value="fixed">全批固定</option><option value="random">每张随机</option>
           </select>
         </label>
-        <label>Seed<input type="number" value={seed} onChange={e => setSeed(Number(e.target.value))}
+        <label>Seed<NumberInput value={seed} onChange={setSeed}
           disabled={seedMode === 'random'} /></label>
         <label className="artist-draw-check"><input type="checkbox" checked={keepFixed}
           onChange={e => setKeepFixed(e.target.checked)} />保留手写权重</label>
@@ -147,10 +148,10 @@ export function ArtistDraw(props: {
         <label>模型<select value={gen.model} onChange={e => updateGen('model', e.target.value)}>
           {models.map((m: any) => <option key={m.key} value={m.key}>{m.label}</option>)}
         </select></label>
-        <label>宽度<input type="number" step={64} value={gen.width} onChange={e => updateGen('width', Number(e.target.value))} /></label>
-        <label>高度<input type="number" step={64} value={gen.height} onChange={e => updateGen('height', Number(e.target.value))} /></label>
-        <label>步数<input type="number" min={1} max={50} value={gen.steps} onChange={e => updateGen('steps', Number(e.target.value))} /></label>
-        <label>CFG<input type="number" min={1} max={10} step={0.1} value={gen.scale} onChange={e => updateGen('scale', Number(e.target.value))} /></label>
+        <label>宽度<NumberInput step={64} value={gen.width} onChange={width => updateGen('width', width)} /></label>
+        <label>高度<NumberInput step={64} value={gen.height} onChange={height => updateGen('height', height)} /></label>
+        <label>步数<NumberInput min={1} max={50} value={gen.steps} onChange={steps => updateGen('steps', steps)} /></label>
+        <label>CFG<NumberInput min={1} max={10} step={0.1} value={gen.scale} onChange={scale => updateGen('scale', scale)} /></label>
         <label>采样器<select value={gen.sampler} onChange={e => updateGen('sampler', e.target.value)}>
           {samplers.map((s: string) => <option key={s} value={s}>{s}</option>)}
         </select></label>

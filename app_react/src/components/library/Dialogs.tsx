@@ -4,6 +4,7 @@ import { useThumb, clearThumb } from '../../lib/thumbs';
 import type { Entry, Groups, Section, Tag } from '../../types';
 import { Modal } from '../ui/Modal';
 import { moveItem, RowDragHandle, useRowDrag } from '../ui/useRowDrag';
+import { NumberInput } from '../ui/NumberInput';
 
 // 词条编辑：文本 / 权重 / 中文说明 / 显示名 / 标签 / 链接 + 配图管理。
 export function TagEditor(props: {
@@ -91,7 +92,8 @@ export function TagEditor(props: {
         )}
         <label className="form-row">
           <span className="form-label">权重（-10 ~ 10）</span>
-          <input type="number" step="0.1" min="-10" max="10" value={weight} onChange={event => setWeight(event.target.value)} />
+          <NumberInput step={0.1} min={-10} max={10} value={cleanWeight(weight)}
+            emptyValue={1} onChange={value => setWeight(String(value))} />
         </label>
         <label className="form-row">
           <span className="form-label">中文说明</span>

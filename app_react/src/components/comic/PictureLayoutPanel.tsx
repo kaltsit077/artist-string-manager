@@ -1,5 +1,6 @@
 import { pictureRects, type Scene, type Size } from './scene';
 import { transformFromBox, type PictureTransform } from './picture-transform';
+import { NumberInput } from '../ui/NumberInput';
 
 export function PictureLayoutPanel({ scene, sizes, index, onSelect, onTransform, onMove, onCrop, onRemove }: {
   scene: Scene; sizes: Size[]; index: number; onSelect: (index: number) => void;
@@ -25,12 +26,9 @@ export function PictureLayoutPanel({ scene, sizes, index, onSelect, onTransform,
     </div>)}
     {transform && <div className="comic-inline">
       {([['x', '中心 X'], ['y', '中心 Y'], ['w', '宽度'], ['h', '高度'], ['rotate', '旋转 °']] as const).map(([key, label]) =>
-        <label key={key}>{label}<input type="number" step="0.1" min={key === 'w' || key === 'h' ? 0.5 : undefined}
-          value={Math.round(transform[key] * 10) / 10} onChange={e => {
-            const value = Number(e.target.value);
-            if (!Number.isFinite(value)) return;
-            onTransform(index, { ...transform, [key]: key === 'w' || key === 'h' ? Math.max(.5, value) : value });
-          }}/></label>)}
+        <label key={key}>{label}<NumberInput step="0.1" min={key === 'w' || key === 'h' ? 0.5 : undefined}
+          value={Math.round(transform[key] * 10) / 10}
+          onChange={value => onTransform(index, { ...transform, [key]: value })}/></label>)}
     </div>}
     <p className="comic-hint">拖动图片移动，拖角点调整宽高，顶部圆点旋转。吸附可在工具栏关闭。</p>
   </section>;

@@ -21,7 +21,7 @@
 | 先判定分叉 / 更小方案 / 契约影响 | `CONTRIBUTING.md`「先判定，再动手」 |
 | 先认定对象 / 先确认期望 | `CONTRIBUTING.md` 同名两节；`LESSONS_LEARNED.md` LES-0001/0002 |
 | 一条链路一次做完 / 复用逻辑不复用版式 | `CONTRIBUTING.md` 同名两节；LES-0003 |
-| 同一件事只留一个入口 / 词库入口两处 / GroupSelect / 翻译浮层 / 浮层 z 阶梯 | `CONTRIBUTING.md`「代码与视觉」；浮层数值在 `styles/tokens.css` |
+| 同一件事只留一个入口 / 输入框不许锁死 / 词库入口两处 / GroupSelect / 翻译浮层 / 浮层 z 阶梯 | `CONTRIBUTING.md`「代码与视觉」；数字输入唯一实现 `components/ui/NumberInput.tsx`；浮层数值在 `styles/tokens.css` |
 | 预览视觉走 canvas / 批量删图 / rootDir | `CONTRIBUTING.md`「代码与视觉」；LES-0004/0005/0006 |
 | 整串三字段 / 图片渲染链路 / 页签语义 | `docs/ARCHITECTURE.md` |
 | 分层 / 目录落盘 / 布局契约 | `docs/LAYERS.md`、`docs/REPO-STRUCTURE.md`、`docs/FRONTEND-LAYOUT-RULES.md` |

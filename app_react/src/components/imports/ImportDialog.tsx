@@ -8,6 +8,7 @@ import { useLibrary } from '../../store/library';
 import type { ParsedEntry } from '../../types';
 import { Modal } from '../ui/Modal';
 import { GroupSelect } from '../library/GroupSelect';
+import { NumberInput } from '../ui/NumberInput';
 import { PasteMatchPanel } from './PasteMatchPanel';
 
 type Mode = 'merge' | 'artist' | 'tag';
@@ -459,14 +460,13 @@ export function ImportDialog({ open, onClose, onOpenCombo }: {
                     spellCheck={false}
                     onChange={event => setReview(prev => prev.map((item, i) => (i === index ? { ...item, text: event.target.value } : item)))}
                   />
-                  <input
+                  <NumberInput
                     className="review-weight"
-                    type="number"
-                    step="0.1"
-                    min="-10"
-                    max="10"
-                    value={String(entry.weight ?? 1)}
-                    onChange={event => setReview(prev => prev.map((item, i) => (i === index ? { ...item, weight: Number(event.target.value) } : item)))}
+                    step={0.1}
+                    min={-10}
+                    max={10}
+                    value={entry.weight ?? 1}
+                    onChange={weight => setReview(prev => prev.map((item, i) => (i === index ? { ...item, weight } : item)))}
                   />
                   <input
                     className="review-zh"

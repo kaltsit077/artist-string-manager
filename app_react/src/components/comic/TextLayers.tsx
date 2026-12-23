@@ -4,6 +4,7 @@ import { Copy, Plus, Trash2 } from 'lucide-react';
 import type { ComicTextLayer } from './render';
 import { BUBBLE_STYLES, duplicateTextLayer, newTextLayer } from './scene';
 import { FreeTextarea } from '../ui/FreeTextarea';
+import { NumberInput } from '../ui/NumberInput';
 
 /**
  * 图上文字图层的共享编辑件（三处图片工具共用同一份）：
@@ -93,8 +94,8 @@ export function TextLayerPanel(props: {
         storageKey={`comic-text-layer-${layer.id}`} minHeight={80}
         onFocus={() => onSelect(layer.id)} onChange={value => onPatch(layer.id, { text: value })}/>
       <div className="comic-inline">
-        <label>字号<input type="number" min="8" max="600" step="1" value={Math.round(layer.fontSize * 10) / 10}
-          onChange={event => onPatch(layer.id, { fontSize: Number(event.target.value) })}/></label>
+        <label>字号<NumberInput min={8} max={600} step={1} value={Math.round(layer.fontSize * 10) / 10}
+          onChange={fontSize => onPatch(layer.id, { fontSize })}/></label>
         <label>文字色<input type="color" value={layer.color}
           onChange={event => onPatch(layer.id, { color: event.target.value })}/></label>
         <label>描边色<input type="color" value={layer.outline}

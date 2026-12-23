@@ -3,6 +3,7 @@ import { Copy, Loader2, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { getApi } from '../../lib/api';
 import { confirmAction } from '../ui/Confirm';
 import { Modal } from '../ui/Modal';
+import { NumberInput } from '../ui/NumberInput';
 import { useAi } from '../../store/ai';
 import type { AiPreset, AiPresetOutput, AiPresetSections, AiTask } from '../../../electron/lib/ai/types';
 
@@ -219,9 +220,9 @@ export function PresetDialog({ open, onClose }: { open: boolean; onClose: () => 
               onChange={e => setOutput(prev => ({ ...prev, format: e.target.value as AiPresetOutput['format'] }))}>
               <option value="prose">散文 / 建议</option><option value="tags">一行词条</option><option value="blocks">分段</option><option value="json">JSON 结构</option>
             </select></label>
-            <label><span>词条上限</span><input className="ai-field" type="number" min={1} max={200} disabled={isSystem}
-              value={output.maxTags ?? ''} placeholder="不限制"
-              onChange={e => setOutput(prev => ({ ...prev, maxTags: e.target.value ? Number(e.target.value) : null }))} /></label>
+            <label><span>词条上限</span><NumberInput<number | null> className="ai-field" min={1} max={200} disabled={isSystem}
+              value={output.maxTags ?? null} placeholder="不限制" emptyValue={null}
+              onChange={maxTags => setOutput(prev => ({ ...prev, maxTags }))} /></label>
             <label className="ai-check"><input type="checkbox" checked={output.includeExplanation} disabled={isSystem}
               onChange={e => setOutput(prev => ({ ...prev, includeExplanation: e.target.checked }))} /><span>附解释</span></label>
           </div>

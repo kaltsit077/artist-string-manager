@@ -25,6 +25,7 @@ import { LikerField, PersonField, type ComicPerson } from './PersonField';
 import { applyCrop as sharedApplyCrop, undoCrop, isCropped } from './usePictureEditor';
 import { ContextMenu, Modal } from '../ui/Modal';
 import { SearchSelect } from '../ui/SearchSelect';
+import { NumberInput } from '../ui/NumberInput';
 import {
   useComicPeople, useComicHistory, useHistoryThumbMenu, useComicDrop,
   readImage, blobToDataUrl, downloadUrl, historyImageDataUrl
@@ -783,10 +784,8 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
           onChange={e => patchCard({ frameH: Number(e.target.value) })}/></label>}
       {tool === 'image' && imageCanvas && <div className="comic-inline">
         {(['w', 'h'] as const).map(key => <label key={key}>{key === 'w' ? '画布宽' : '画布高'}
-          <input type="number" min="64" max="8192" value={imageCanvas[key]} onChange={e => {
-            const value = Math.max(64, Math.min(8192, Math.round(Number(e.target.value) || 64)));
-            setFreeCanvasSize({ ...imageCanvas, [key]: value });
-          }}/></label>)}
+          <NumberInput min={64} max={8192} value={imageCanvas[key]}
+            onChange={value => setFreeCanvasSize({ ...imageCanvas, [key]: Math.round(value) })}/></label>)}
         <button type="button" className="ghost small" onClick={() => setFreeCanvasSize(null)}>恢复原图尺寸</button>
       </div>}
       <PictureLayoutPanel
@@ -939,8 +938,8 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             ? `卡片显示「${likers.join('，')} 点赞了此帖」：名字青色在前，末尾「点赞了此帖」加粗。`
             : '没选人时是灰色描边圆 +「点赞」；选中谁，卡片就写出谁。'}</p>
           <div className="comic-inline">
-            <label>收藏数量<input type="number" min="0" max="9999999" value={card.favoriteCount ?? 0} onChange={e => patchCard({ favoriteCount: Number(e.target.value) })}/></label>
-            <label>点赞数量<input type="number" min="0" max="9999999" value={card.likeCount ?? 0} onChange={e => patchCard({ likeCount: Number(e.target.value) })}/></label>
+            <label>收藏数量<NumberInput min={0} max={9999999} value={card.favoriteCount ?? 0} onChange={value => patchCard({ favoriteCount: Math.round(value) })}/></label>
+            <label>点赞数量<NumberInput min={0} max={9999999} value={card.likeCount ?? 0} onChange={value => patchCard({ likeCount: Math.round(value) })}/></label>
           </div>
           <p className="comic-hint">数量只作记录，不会画到卡片上。</p>
           <p className="comic-hint">评论在卡片里的评论区直接改：点某条评论右侧的铅笔（或它的头像），会在它下面展开一条紧凑编辑条，选人物、换头像、回复、删除都在这里；双击文字或名字仍是原位修改，底部「＋ 添加评论」写新评论。</p>
