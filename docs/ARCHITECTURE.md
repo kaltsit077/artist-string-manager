@@ -27,7 +27,7 @@ The renderer must not access Node APIs directly. Extend the preload API narrowly
 - `artist_combo_history.json` stores saved output snapshots.
 - `prompt_imports.json` stores one record per prompt import: raw text, counts, mode, and category breakdown.
 - `dictionary.json` is the optional user-imported Danbooru dictionary (normalized `{schema, source, entries:{key:[中文, 分类]}}`). It is never shipped in the repo or the release package; `dict:import` writes it here after parsing a user-chosen `dso-dictionary.json`, a DanbooruSearchOnline CSV, or a plain JSON map.
-- `generate/settings.json`, `generate/history.json` and `generate/images/` belong to the generation module. The API key is stored as plain text in the local profile (no OS keychain integration yet), and `gen:settings` never returns it to the renderer.
+- `generate/settings.json`, `generate/history.json` and `generate/images/` belong to the generation module. The API key is stored as plain text in the local profile (no OS keychain integration yet), and `gen:settings` never returns it to the renderer (only `hasKey` / `tail`). `gen:account-key(id)` returns one account's saved Token on demand when the account panel's 「显示 / 复制」 is clicked; the plaintext lives only in panel-local state and disappears when the panel closes.
 - Image paths in tags remain relative to the app data root and point inside `images/`.
 - Existing Python data is read in place when present; imported JSON may include an adjacent image path, which is copied into the managed image tree.
 - Never replace a corrupt data file with an empty store without first preserving a backup. Category renames run once at load and leave an `artist_group_tags.json.before-<timestamp>.bak` snapshot.

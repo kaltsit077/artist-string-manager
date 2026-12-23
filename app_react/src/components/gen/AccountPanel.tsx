@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link2 } from 'lucide-react';
+import { Copy, Link2 } from 'lucide-react';
 import { getApi } from '../../lib/api';
 
 type AccountKind = 'official' | 'relay';
@@ -61,6 +61,8 @@ export function AccountPanel(props: {
   });
   const [testing, setTesting] = useState(false);
   const [message, setMessage] = useState('');
+  /** 按账户 id 记住已显式显示的明文 Token；关闭面板即销毁，不随 settings 常驻。 */
+  const [revealed, setRevealed] = useState<Record<string, string>>({});
   const needUrl = proxy.mode === 'http' || proxy.mode === 'socks5' || proxy.mode === 'custom';
 
   const update = (id: string, patch: Partial<Account>) =>
@@ -79,6 +81,23 @@ export function AccountPanel(props: {
   const setKind = (id: string, kind: AccountKind) => {
     update(id, { kind });
     setMessage(kind === 'relay' ? '中转账户使用服务商发的独立 Token，不报官方地址' : '官方账户走 NovelAI 官方接口');
+  };
+  const toggleKey = async (a: Account) => {
+    if (revealed[a.id] !== undefined) {
+      setRevealed(prev => { const next = { ...prev }; delete next[a.id]; return next; });
+      if (a.key === revealed[a.id]) update(a.id, { key: '' });
+      return;
+    }
+    const saved = await api?.genAccountKey?.(a.id) || '';
+    if (!saved) return setMessage('这个账户还没有已保存的 Token，请先粘贴并保存');
+    setRevealed(prev => ({ ...prev, [a.id]: saved }));
+    if (!a.key.trim()) update(a.id, { key: saved });
+  };
+  const copyKey = async (a: Account) => {
+    const value = revealed[a.id] || a.key.trim() || await api?.genAccountKey?.(a.id) || '';
+    if (!value) return setMessage('没有可复制的 Token');
+    await api?.copy?.(value);
+    setMessage('已复制 Token 到剪贴板');
   };
   const extractEndpoint = async (id: string) => {
     const text = await api?.readClipboard?.().catch(() => '') || '';
@@ -173,9 +192,18 @@ export function AccountPanel(props: {
 
                 <label className="account-field">
                   <span>{a.kind === 'relay' ? '中转平台 API Token（不是官方 Token）' : '官方 API Token'}</span>
-                  <input type="password" value={a.key} onChange={e => update(a.id, { key: e.target.value })}
-                    placeholder={a.hasKey ? '已保存 · 留空保留原 Token' : '粘贴 API Token'}
-                    autoComplete="off" aria-label="API Token" />
+                  <span className="account-field-row">
+                    <input type={revealed[a.id] !== undefined ? 'text' : 'password'} value={a.key}
+                      onChange={e => update(a.id, { key: e.target.value })}
+                      placeholder={a.hasKey ? '已保存 · 点「显示」查看或复制' : '粘贴 API Token'}
+                      autoComplete="off" spellCheck={false} aria-label="API Token" />
+                    <button type="button" className="mini" onClick={() => { void toggleKey(a); }}>
+                      {revealed[a.id] !== undefined ? '隐藏' : '显示'}
+                    </button>
+                    <button type="button" className="mini" onClick={() => { void copyKey(a); }}>
+                      <Copy size={12} />复制
+                    </button>
+                  </span>
                 </label>
               </article>
             ))}

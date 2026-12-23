@@ -55,6 +55,7 @@ contextBridge.exposeInMainWorld('artistApp', {
   promptReadFile: (path: any) => ipcRenderer.invoke('prompt:read-file', path),
   genOptions: () => ipcRenderer.invoke('gen:options'),
   genSettings: () => ipcRenderer.invoke('gen:settings'),
+  genAccountKey: (id: any) => ipcRenderer.invoke('gen:account-key', id),
   genSave: (p: any) => ipcRenderer.invoke('gen:save', p),
   genTest: () => ipcRenderer.invoke('gen:test'),
   genRun: (p: any) => ipcRenderer.invoke('gen:run', p),
