@@ -18,7 +18,7 @@ import { StageZoomControls, useStageView } from './StageView';
 import { ComicWorkbench, type WorkbenchTab } from './Workbench';
 import { HistoryList } from './HistoryList';
 import { SCALE_DEFAULT, clampPosition, clampScale, type CropRect } from '../../lib/image-edit';
-import { createScene, clampOverlayWidth, DEFAULT_OVERLAY, type ImagePanPatch, type PictureOverlay } from './scene';
+import { createScene, pictureRects, clampOverlayWidth, DEFAULT_OVERLAY, type ImagePanPatch, type PictureOverlay } from './scene';
 import { CensoredText } from './CensoredText';
 import { LikeGlyph } from './LikeGlyph';
 import { LikerField, PersonField, type ComicPerson } from './PersonField';
@@ -32,7 +32,7 @@ import {
 } from './useComicShared';
 import type { ComicPreview } from './useComicShared';
 import { ComicLayoutEditor } from './ComicLayoutEditor';
-import type { PictureTransform } from './picture-transform';
+import { transformFromBox, type PictureTransform } from './picture-transform';
 import { PictureLayoutPanel } from './PictureLayoutPanel';
 import './comic.css';
 
@@ -236,6 +236,21 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     fit: 'cover', scale: imageScale, x: imagePos.x, y: imagePos.y,
     gap: comicGap(imageGap), direction, compose
   }) : null, [imageCanvas, pictures, freeLayout, textLayers.layers, marksHook.marks, liveHook.live, imageScale, imagePos.x, imagePos.y, imageGap, direction, compose]);
+
+  /** 改画布尺寸时只改取景范围：先把各图层当前像素框按新画布重算百分比，图片不跟着缩放或拉伸。 */
+  const changeFreeCanvas = (next: { w: number; h: number } | null) => {
+    if (!imageCanvas || !imageScene || !sizes[0]) return;
+    const target = next ?? { w: sizes[0].w, h: sizes[0].h };
+    if (target.w === imageCanvas.w && target.h === imageCanvas.h) {
+      setFreeCanvasSize(next);
+      return;
+    }
+    const boxes = pictureRects(imageScene, sizes);
+    setPictures(prev => prev.map((picture, index) => boxes[index]
+      ? { ...picture, transform: transformFromBox(boxes[index], target.w, target.h, picture.transform?.rotate ?? 0) }
+      : picture));
+    setFreeCanvasSize(next);
+  };
 
   const imageSceneData = (withLayers: boolean) => ({
     width: imageCanvas?.w ?? 0,
@@ -785,8 +800,8 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
       {tool === 'image' && imageCanvas && <div className="comic-inline">
         {(['w', 'h'] as const).map(key => <label key={key}>{key === 'w' ? '画布宽' : '画布高'}
           <NumberInput min={64} max={8192} value={imageCanvas[key]}
-            onChange={value => setFreeCanvasSize({ ...imageCanvas, [key]: Math.round(value) })}/></label>)}
-        <button type="button" className="ghost small" onClick={() => setFreeCanvasSize(null)}>恢复原图尺寸</button>
+            onChange={value => changeFreeCanvas({ ...imageCanvas, [key]: Math.round(value) })}/></label>)}
+        <button type="button" className="ghost small" onClick={() => changeFreeCanvas(null)}>恢复原图尺寸</button>
       </div>}
       <PictureLayoutPanel
         scene={activeScene} sizes={sizes} index={Math.min(pictureIndex, Math.max(0, pictures.length - 1))}
