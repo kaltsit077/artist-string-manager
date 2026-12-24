@@ -314,10 +314,17 @@ function applyVibe(payload: any, refs: any[], model: any): void {
 }
 
 // 角色提示：V4+ 的 char_captions，启用项写入 v4_prompt.caption.char_captions。
+// 从图片原数据回填的角色带坐标（x/y + useCoords）；手动创建的角色仍走 AI 自动排布（中心 0.5）。
 function applyCharacters(payload: any, captions: any[]): void {
   const clean = (captions || [])
     .filter(item => item && item.enabled !== false && String(item.prompt || '').trim())
-    .map(item => ({ positive: String(item.prompt || '').trim(), negative: String(item.negativePrompt || '').trim() }))
+    .map(item => ({
+      positive: String(item.prompt || '').trim(),
+      negative: String(item.negativePrompt || '').trim(),
+      x: clampNum(item.x, 0, 1, 0.5),
+      y: clampNum(item.y, 0, 1, 0.5),
+      useCoords: item.useCoords === true
+    }))
     .filter(item => item.positive);
   if (!clean.length) return;
   if (!payload.parameters?.v4_prompt?.caption) {
@@ -329,12 +336,64 @@ function applyCharacters(payload: any, captions: any[]): void {
   if (clean.length > maxCharacters) {
     throw new Error(`${isV5 ? 'V5' : 'V4/V4.5'} 最多支持 ${maxCharacters} 个启用角色，当前有 ${clean.length} 个。`);
   }
-  // NAI 的外部角色 caption 接口需要有效的中心坐标；AI 自动排布仍由 use_coords=false 控制。
-  const caption = (text: string) => ({ char_caption: text, centers: [{ x: 0.5, y: 0.5 }] });
-  payload.parameters.v4_prompt.caption.char_captions = clean.map(item => caption(item.positive));
+  // NAI 的外部角色 caption 接口需要有效的中心坐标；use_coords=false 时坐标作 AI 自动排布占位。
+  const useCoords = clean.some(item => item.useCoords);
+  const caption = (text: string, item: { x: number; y: number; useCoords: boolean }) => ({
+    char_caption: text,
+    centers: [{ x: item.useCoords ? item.x : 0.5, y: item.useCoords ? item.y : 0.5 }]
+  });
+  payload.parameters.use_coords = useCoords;
+  payload.parameters.v4_prompt.use_coords = useCoords;
+  payload.parameters.v4_prompt.caption.char_captions = clean.map(item => caption(item.positive, item));
   if (payload.parameters?.v4_negative_prompt?.caption) {
-    payload.parameters.v4_negative_prompt.caption.char_captions = clean.map(item => caption(item.negative));
+    payload.parameters.v4_negative_prompt.use_coords = useCoords;
+    payload.parameters.v4_negative_prompt.caption.char_captions = clean.map(item => caption(item.negative, item));
   }
+}
+
+// ===== 原采样标记回放（只接受白名单字段，主进程边界再次校验） =====
+const REPLAY_BOOL_FIELDS = new Set([
+  'straight_alpha', 'quality_boost', 'legacy_v3_extend', 'dynamic_thresholding',
+  'deliberate_euler_ancestral_bug', 'prefer_brownian', 'explike_fine_detail',
+  'minimize_sigma_inf', 'uncond_per_vibe', 'wonky_vibe_correlation'
+]);
+const REPLAY_NUMBER_FIELDS: Record<string, [number, number]> = {
+  uncond_scale: [0, 10],
+  skip_cfg_below_sigma: [0, 1000],
+  dynamic_thresholding_percentile: [0, 1],
+  dynamic_thresholding_mimic_scale: [0, 100]
+};
+
+export function normalizeMetaReplay(value: any): any {
+  const source = value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  if (!source || typeof source.model !== 'string' || !/^nai-diffusion-[a-z0-9-]{1,40}$/.test(source.model)) return undefined;
+  const parameters: Record<string, boolean | number | string> = {};
+  for (const [key, item] of Object.entries(source.parameters && typeof source.parameters === 'object' ? source.parameters : {})) {
+    if (REPLAY_BOOL_FIELDS.has(key) && typeof item === 'boolean') parameters[key] = item;
+    const range = REPLAY_NUMBER_FIELDS[key];
+    if (range && typeof item === 'number' && Number.isFinite(item) && item >= range[0] && item <= range[1]) parameters[key] = item;
+    if (key === 'cfg_sched_eligibility' && typeof item === 'string'
+      && ['enable_for_post_summer_samplers', 'enable', 'disable'].includes(item)) parameters[key] = item;
+  }
+  const flags = (input: any) => {
+    const out: Record<string, boolean> = {};
+    if (input && typeof input === 'object') {
+      if (typeof input.use_order === 'boolean') out.use_order = input.use_order;
+      if (typeof input.legacy_uc === 'boolean') out.legacy_uc = input.legacy_uc;
+    }
+    return out;
+  };
+  return { model: source.model, parameters, positive: flags(source.positive), negative: flags(source.negative) };
+}
+
+/** 把原图的采样标记回放到请求体；模型被换掉或处于 Medium 档时自动失效，避免好参数错配模型。 */
+function applyMetaReplay(payload: any, options: any): void {
+  const replay = normalizeMetaReplay(options.metaReplay);
+  if (!replay || String(options.model || '') !== replay.model) return;
+  if (options.effort === 'medium') return;
+  Object.assign(payload.parameters, replay.parameters);
+  if (payload.parameters.v4_prompt) Object.assign(payload.parameters.v4_prompt, replay.positive);
+  if (payload.parameters.v4_negative_prompt) Object.assign(payload.parameters.v4_negative_prompt, replay.negative);
 }
 
 // 生成前校验参考图与模型档位是否匹配，避免扣了基础费用才在请求里被静默忽略。
@@ -372,8 +431,10 @@ export function applyGenerateExtras(payload: any, options: any = {}): any {
   if (precise.length && supportsPreciseReference(options.model, options.effort)) applyPrecise(payload, precise, v5);
   if (vibe.length && !v5) applyVibe(payload, vibe, options.model);
   if (chars.length) applyCharacters(payload, chars);
-  if (options.variety === true) payload.parameters.variety = true;
+  // Variety+ 没有独立的 variety 布尔字段，协议上用 skip_cfg_above_sigma=58 表示。
+  if (options.variety === true) payload.parameters.skip_cfg_above_sigma = 58;
   if (options.sm === true) payload.parameters.sm = true;
-  if (options.smDyn === true) payload.parameters.sm_dyn = true;
+  if (options.sm === true && options.smDyn === true) payload.parameters.sm_dyn = true;
+  applyMetaReplay(payload, options);
   return payload;
 }

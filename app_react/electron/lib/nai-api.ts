@@ -15,7 +15,8 @@ const MODELS = [
   { key: 'nai-diffusion-3', label: 'V3' },
   { key: 'nai-diffusion-3-furry', label: 'V3 Furry' }
 ];
-const SAMPLERS = ['k_euler', 'k_euler_ancestral', 'k_dpmpp_2m', 'k_dpmpp_sde', 'k_dpmpp_2s_ancestral', 'k_dpmpp_2m_sde', 'ddim'];
+const SAMPLERS = ['k_euler', 'k_euler_ancestral', 'k_dpmpp_2m', 'k_dpmpp_sde', 'k_dpmpp_2s_ancestral', 'k_dpmpp_2m_sde', 'ddim_v3', 'ddim'];
+const NOISE_SCHEDULES = ['native', 'karras', 'exponential', 'polyexponential'];
 const SIZES = [
   { key: '832x1216', label: '竖 832×1216', width: 832, height: 1216 },
   { key: '1216x832', label: '横 1216×832', width: 1216, height: 832 },
@@ -64,14 +65,16 @@ function buildPayload(options: any = {}): any {
     steps: clampInt(options.steps, 1, 50, 14),
     n_samples: clampInt(options.count, 1, 4, 1),
     seed,
-    ucPreset: 0,
-    qualityToggle: true,
-    sm: false, sm_dyn: false,
+    // 恢复图片原数据时原样回填；普通生图不传这些字段，保持原默认值不变。
+    ucPreset: clampInt(options.ucPreset, 0, 3, 0),
+    qualityToggle: options.qualityToggle === false ? false : true,
+    sm: options.sm === true,
+    sm_dyn: options.sm === true && options.smDyn === true,
     dynamic_thresholding: false,
     controlnet_strength: 1,
     add_original_image: false,
-    cfg_rescale: 0,
-    noise_schedule: 'native',
+    cfg_rescale: clampNum(options.cfgRescale, 0, 1, 0),
+    noise_schedule: NOISE_SCHEDULES.includes(options.noiseSchedule) ? options.noiseSchedule : 'native',
     negative_prompt: negative
   };
   // 基础 img2img：带参考图时切 action 并附 image/strength/noise；无参考图输出不变。

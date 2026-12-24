@@ -43,6 +43,7 @@ import {
   addModule, buildPreset, clampWorldRect, getModuleMin, normalizeCanvas, type CanvasLayout, type CanvasModuleId
 } from '../../lib/canvas-layout';
 import { MAX_REFERENCE_IMAGES, createReference, probeReferenceSize, type ReferenceKind } from '../../lib/reference';
+import { metaParamPatch, metaSourceLabel, metaSummaryRows, type ImageMetaReport } from '../../lib/image-meta';
 
 const EMPTY_SEGMENTS = (): PromptSegment[] => DEFAULT_SEGMENTS.map(item => ({ ...item }));
 /** 工具条按真实像素面积显示 MP，避免尺寸手改后档位仍停在旧值。 */
@@ -112,7 +113,7 @@ function progressLabel(p: { done: number; total: number }): string {
 // prefill / droppedImage 是一次性投递：按 at 时间戳只消费一次，消费完回调父级清空，
 // 否则任何重新挂载都会把旧提示词再填一遍（历史回填用的 prefill 会把整组分段替换掉）。
 export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
-  prefill: { text: string; at: number; hint?: 'artist' | 'replace'; negative?: string; params?: Record<string, any> } | null;
+  prefill: { text: string; at: number; hint?: 'artist' | 'replace'; negative?: string; params?: Record<string, any>; meta?: ImageMetaReport } | null;
   droppedImage?: { path: string; at: number } | null;
   onPrefillDone?: () => void;
   onDropDone?: () => void;
@@ -371,6 +372,12 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     appliedPrefill.current = prefill.at;
     // 历史图元数据「应用到生图」：整段替换，并把采样参数一起回填（只覆盖解析到的字段）。
     if (prefill.hint === 'replace') {
+      // 原数据报告走统一回填实现：保留提示词原文标点/换行，连同尺寸、模型、角色坐标与原采样标记一起还原。
+      if (prefill.meta) {
+        applyImageMeta(prefill.meta, prefill.at);
+        onPrefillDone?.();
+        return;
+      }
       setSegments([{ id: `seg-hist-${prefill.at}`, name: '历史提示词', text: normalizePromptPunctuation(prefill.text), group: '' }]);
       if (typeof prefill.negative === 'string') {
         setNegSegments([{ id: `neg-hist-${prefill.at}`, name: '负面提示词', text: normalizePromptPunctuation(prefill.negative), group: '' }]);
@@ -800,6 +807,10 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     prompt: '', negative: buildPrompt(negSegments, mode), model: params.model,
     width: params.width, height: params.height, steps: params.steps, scale: params.scale,
     sampler: params.sampler, seed: params.seed, count: 1, effort: params.effort,
+    // 以下字段只在「原数据回填」后才有值；普通生图不传，请求体保持原默认值。
+    noiseSchedule: params.noiseSchedule, cfgRescale: params.cfgRescale,
+    sm: params.sm, smDyn: params.smDyn, ucPreset: params.ucPreset,
+    qualityToggle: params.qualityToggle, metaReplay: params.metaReplay,
     image: refImage || undefined, strength: params.strength, noise: params.noise,
     fields: segments,
     batchCount: params.batchCount || 1, batchInterval: params.batchInterval || 0,
@@ -1266,7 +1277,11 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
         scale: numericBackfill(p.scale, prev.scale), sampler: p.sampler || prev.sampler,
         seed: seed != null && Number.isFinite(Number(seed)) ? Number(seed) : prev.seed, seedMode: 'fixed',
         strength: numericBackfill(p.strength, prev.strength), noise: numericBackfill(p.noise, prev.noise),
-        effort: rec.effort === 'medium' ? 'medium' : 'high', group: rec.group || ''
+        effort: rec.effort === 'medium' ? 'medium' : 'high', group: rec.group || '',
+        // 回填原数据时记录的高级字段：无值也显式覆盖，避免上一条回填的标记残留到这一版。
+        variety: p.variety === true, ucPreset: p.ucPreset, qualityToggle: p.qualityToggle,
+        noiseSchedule: p.noiseSchedule, cfgRescale: p.cfgRescale,
+        sm: p.sm, smDyn: p.smDyn, metaReplay: p.metaReplay
       };
     });
     toast(`已回填第 ${imageIndex + 1} 张图片的提示词、尺寸与种子${lockedCount ? `；${lockedCount} 段已锁定，内容保持不变` : ''}`);
@@ -1385,19 +1400,24 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     // 路径已交给 readMeta，父级那份投递可以撤掉了；同一张图不会再被消费第二次。
     onDropDone?.();
   }, [droppedImage?.at]);
+  /** 原数据回填唯一实现：拖入图片、历史页/原数据页的「应用到生图」都走这里。
+   *  完整提示词作为单一分段原样写入（不归一化标点、不拆行），并同步全部可回填参数；
+   *  原图没有参考图本体，清空当前氛围迁移/精准参考/图生图底图，避免旧参考污染还原结果。 */
+  function applyImageMeta(report: ImageMetaReport, seed: string | number) {
+    const text = String(report?.prompt || '');
+    if (!text.trim()) { toast('这张图片没有可回填的提示词'); return false; }
+    const patch = metaParamPatch(report);
+    setSegments([{ id: `seg-meta-${seed}`, name: '原图提示词', text, group: '' }]);
+    setNegSegments([{ id: `neg-meta-${seed}`, name: '原图负面词', text: String(report.negative || ''), group: '' }]);
+    setParams((prev: any) => ({ ...prev, ...patch, vibeImages: [], preciseReferences: [] }));
+    setRefImage('');
+    setRefMeta(null);
+    return true;
+  }
   const applyMeta = () => {
     if (!metaRead) return;
-    const text = String(metaRead.prompt || '');
-    // 图片元数据是完整提示词，回填时作为单一分段写入，不能误塞进当前某一块。
-    // 之后用户仍可应用自己的分段预设来组织提示词。负面词写进它自己的列表。
-    setSegments([{ id: 'prompt', name: '提示词', text, group: '' }]);
-    setNegSegments([{ id: 'negative', name: '负面提示词', text: String(metaRead.negative || ''), group: '' }]);
-    setParams((prev: any) => ({
-      steps: Number(metaRead.meta?.steps) || prev.steps, scale: Number(metaRead.meta?.scale) || prev.scale,
-      sampler: metaRead.meta?.sampler || prev.sampler, seed: Number(metaRead.meta?.seed) || prev.seed,
-      model: metaRead.meta?.model || prev.model
-    }));
-    setMetaRead(null); toast('元数据已回填');
+    if (!applyImageMeta(metaRead, 'panel')) return;
+    setMetaRead(null); toast('原图数据已回填：提示词、尺寸、模型与采样参数已还原');
   };
   const confirmTags = (texts: string[]) => {
     const id = picker.segmentId;
@@ -1998,12 +2018,17 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
             <header className="strip-head"><span>图片元数据 · {metaRead.fileName || ''}</span>
               <button type="button" className="icon-button" onClick={() => setMetaRead(null)}>×</button></header>
             <div className="meta-body">
-              <p className="meta-line"><strong>来源：</strong>{metaRead.source === 'nai' ? 'NovelAI' : metaRead.source === 'a1111' ? 'Stable Diffusion WebUI' : metaRead.source || '未知'}</p>
+              <p className="meta-line"><strong>来源：</strong>{metaSourceLabel(metaRead)}</p>
               <p className="meta-line"><strong>提示词：</strong></p><pre className="meta-prompt">{metaRead.prompt || '—'}</pre>
               {metaRead.negative && <><p className="meta-line"><strong>负向词：</strong></p><pre className="meta-prompt">{metaRead.negative}</pre></>}
-              <p className="meta-line"><strong>参数：</strong>{metaRead.meta?.steps ? `${metaRead.meta.steps} 步 · ` : ''}{metaRead.meta?.sampler || ''}{metaRead.meta?.scale ? ` · CFG ${metaRead.meta.scale}` : ''}{metaRead.meta?.seed ? ` · seed ${metaRead.meta.seed}` : ''}{metaRead.meta?.model ? ` · ${metaRead.meta.model}` : ''}</p>
+              {metaSummaryRows(metaRead).length > 0 && (
+                <p className="meta-line"><strong>将还原：</strong>{metaSummaryRows(metaRead).map(row => `${row.label} ${row.value}`).join(' · ')}</p>
+              )}
+              {Array.isArray(metaRead.warnings) && metaRead.warnings.length > 0 && (
+                <p className="meta-line meta-warn"><strong>提示：</strong>{metaRead.warnings.join('；')}</p>
+              )}
             </div>
-            <footer className="pane-foot"><span className="muted small-text">提示词会放进最后一段。</span>
+            <footer className="pane-foot"><span className="muted small-text">将按原图数据整段替换提示词并还原参数；更多字段可到「原数据」页查看。</span>
               <button type="button" className="primary" onClick={applyMeta}>回填到画布</button></footer>
           </div>
         </div>

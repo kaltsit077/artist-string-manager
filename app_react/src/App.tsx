@@ -14,14 +14,17 @@ import { SettingsDialog } from './components/ui/SettingsDialog';
 import { useInputContextMenu } from './components/ui/InputContextMenu';
 import { ComicCardView } from './components/comic/ComicCardView';
 import { HistoryView } from './components/history/HistoryView';
+import { MetadataRecoveryView } from './components/metadata/MetadataRecoveryView';
+import { metaSourceLabel, type ImageMetaReport } from './lib/image-meta';
 import { AiStoreProvider } from './store/ai';
 import { AiView } from './components/ai/AiView';
 
-type TabKey = 'gen' | 'history' | 'library' | 'dict' | 'codex' | 'comic' | 'ai';
+type TabKey = 'gen' | 'history' | 'metadata' | 'library' | 'dict' | 'codex' | 'comic' | 'ai';
 
 const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'gen', label: '生图' },
   { key: 'history', label: '历史' },
+  { key: 'metadata', label: '原数据' },
   { key: 'library', label: '词库' },
   { key: 'dict', label: '词典' },
   { key: 'codex', label: '法典' },
@@ -64,7 +67,7 @@ function Shell() {
   const lib = useLibrary();
   const [tab, setTab] = useState<TabKey>('library');
   const [prefill, setPrefill] = useState<{
-    text: string; at: number; hint?: 'artist' | 'replace'; negative?: string; params?: Record<string, any>;
+    text: string; at: number; hint?: 'artist' | 'replace'; negative?: string; params?: Record<string, any>; meta?: ImageMetaReport;
   } | null>(null);
   const [droppedImage, setDroppedImage] = useState<{ path: string; at: number } | null>(null);
   const [dictIntent, setDictIntent] = useState<DictIntent | null>(null);
@@ -100,7 +103,7 @@ function Shell() {
       event.preventDefault();
       const file = Array.from(event.dataTransfer?.files || []).find(item => item.type.startsWith('image/'));
       const path = file && api?.filePath(file);
-      if (!path) { lib.toast('请拖入 PNG 图片'); return; }
+      if (!path) { lib.toast('请拖入图片（PNG / JPG / WebP）'); return; }
       setDroppedImage({ path, at: Date.now() });
       setTab('gen');
     };
@@ -176,11 +179,24 @@ function Shell() {
   };
 
   // 历史图元数据「应用到生图」：整段替换提示词，并把解析到的采样参数一起带过去。
-  const applyRecordToGen = (payload: { prompt: string; negative: string; params: Record<string, any> }) => {
-    if (!String(payload.prompt || '').trim()) { lib.toast('这张图没有可用的提示词'); return; }
-    setPrefill({ text: payload.prompt, at: Date.now(), hint: 'replace', negative: payload.negative, params: payload.params });
+  // 带完整解析报告（meta）时走统一原数据回填；只有旧参数时保留旧的轻量回填。
+  const applyRecordToGen = (payload: { prompt: string; negative: string; params: Record<string, any>; meta?: ImageMetaReport }) => {
+    if (!payload.meta && !String(payload.prompt || '').trim()) { lib.toast('这张图没有可用的提示词'); return; }
+    setPrefill({
+      text: String(payload.meta?.prompt ?? payload.prompt ?? ''), at: Date.now(), hint: 'replace',
+      negative: payload.meta ? String(payload.meta.negative ?? payload.negative ?? '') : payload.negative,
+      params: payload.params, ...(payload.meta ? { meta: payload.meta } : {})
+    });
     setTab('gen');
-    lib.toast('已填入生图提示词与参数');
+    lib.toast(payload.meta ? '已按原图数据回填提示词、尺寸与采样参数' : '已填入生图提示词与参数');
+  };
+
+  // 原数据页「应用到生图」：与历史页、拖入回填共用同一份解析报告与渲染层回填实现。
+  const applyMetaToGen = (report: ImageMetaReport) => {
+    if (!String(report?.prompt || '').trim()) { lib.toast('这张图片没有可用的提示词'); return; }
+    setPrefill({ text: report.prompt, at: Date.now(), hint: 'replace', negative: report.negative, meta: report });
+    setTab('gen');
+    lib.toast(`已回填 ${metaSourceLabel(report)} 原数据：提示词、尺寸与采样参数`);
   };
 
   // 词库右键「搜索该画师的作品 / 在 Danbooru 标签词典中查找」→ 切到词典页并带上来源词条。
@@ -241,6 +257,12 @@ function Shell() {
         {visited.current.has('history') && (
           <div className="tab-host" hidden={tab !== 'history'}>
             <HistoryView onApply={applyRecordToGen} />
+          </div>
+        )}
+        {/* 原数据页首次访问才挂载：不打开就不解析图片、不挂历史选择器。 */}
+        {visited.current.has('metadata') && (
+          <div className="tab-host" hidden={tab !== 'metadata'}>
+            <MetadataRecoveryView onApply={applyMetaToGen} />
           </div>
         )}
         {visited.current.has('library') && (

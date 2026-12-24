@@ -10,6 +10,7 @@ import { confirmAction } from '../ui/Confirm';
 import { GenThumb } from '../ui/GenThumb';
 import { Modal } from '../ui/Modal';
 import { Pager } from '../ui/Pager';
+import { metaSourceLabel, metaSummaryRows, type ImageMetaReport } from '../../lib/image-meta';
 
 // 历史模块：全部生成图分页铺开，点开才解析 PNG 元数据。
 // 四条约束写在实现里：
@@ -29,7 +30,7 @@ const seedOf = (item: Item) => item.img?.seed ?? item.rec?.params?.seed ?? null;
 /** 一张图的唯一标识：同一张图不会同时出现在两条记录里，但记录号 + 文件名才是稳定键。 */
 const keyOf = (item: Item) => `${item.rec?.id}::${item.img?.file ?? ''}`;
 
-export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string; negative: string; params: Record<string, any> }) => void }) {
+export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string; negative: string; params: Record<string, any>; meta?: ImageMetaReport }) => void }) {
   const api = getApi();
   const toast = useLibrary().toast;
   const history = useGenHistory();
@@ -228,8 +229,9 @@ export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string;
   const prompt = String(parsed?.prompt || detail?.prompt || open?.rec?.prompt || '');
   const negative = String(parsed?.negative || detail?.negative || '');
   const p = detail?.params || open?.rec?.params || {};
-  const params = parsed?.meta?.steps
-    ? [`${parsed.meta.steps} 步`, parsed.meta.sampler, parsed.meta.scale ? `CFG ${parsed.meta.scale}` : '', parsed.meta.model].filter(Boolean).join(' · ')
+  const metaRows = parsed ? metaSummaryRows(parsed) : [];
+  const params = metaRows.length
+    ? metaRows.slice(0, 7).map(row => `${row.label} ${row.value}`).join(' · ')
     : [p.steps ? `${p.steps} 步` : '', p.sampler, p.scale ? `CFG ${p.scale}` : '', p.width && p.height ? `${p.width}×${p.height}` : '', open?.rec?.model].filter(Boolean).join(' · ');
 
   return (
@@ -379,7 +381,8 @@ export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string;
                     seed: open ? seedOf(open) ?? undefined : undefined,
                     sampler: parsed?.meta?.sampler ?? p.sampler,
                     model: parsed?.meta?.model || open?.rec?.model
-                  }
+                  },
+                  meta: parsed || undefined
                 })}
               >
                 <CornerUpRight size={13} /> 应用到生图
@@ -398,9 +401,9 @@ export function HistoryView({ onApply }: { onApply?: (payload: { prompt: string;
             </div>
             <div className="hv-meta">
               <div className="hv-meta-line">
-                {meta?.status === 'loading' && <span className="hv-parsing"><Loader2 size={13} className="hv-spin" /> 正在解析 PNG 元数据…</span>}
-                {meta?.status === 'done' && <span className="muted small-text">来源：{parsed?.source === 'nai' ? 'NovelAI' : parsed?.source === 'a1111' ? 'Stable Diffusion WebUI' : parsed?.source || 'PNG 文本块'}</span>}
-                {meta?.status === 'error' && <span className="hv-warn">这张 PNG 没有可读提示词，下面是生成记录里的数据</span>}
+                {meta?.status === 'loading' && <span className="hv-parsing"><Loader2 size={13} className="hv-spin" /> 正在解析图片元数据…</span>}
+                {meta?.status === 'done' && <span className="muted small-text">来源：{metaSourceLabel(parsed)}</span>}
+                {meta?.status === 'error' && <span className="hv-warn">这张图片没有可读元数据，下面是生成记录里的数据</span>}
               </div>
               <p className="hv-meta-label">正面提示词</p>
               <pre className="hv-pre">{prompt || '—'}</pre>

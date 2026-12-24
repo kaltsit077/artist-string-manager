@@ -14,6 +14,7 @@ import './styles/ui.css';
 import './styles/combo.css';
 import './styles/dict.css';
 import './styles/codex.css';
+import './styles/metadata.css';
 import './styles/gen-extra.css';
 import './styles/reference.css';
 import './styles/version.css';

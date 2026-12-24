@@ -1013,7 +1013,11 @@ function normalizeCharCaptions(value: any[]) {
     name: String(item?.name || `角色 ${index + 1}`).slice(0, 80),
     enabled: item?.enabled !== false,
     prompt: String(item?.prompt || '').slice(0, 20000),
-    negativePrompt: String(item?.negativePrompt || '').slice(0, 20000)
+    negativePrompt: String(item?.negativePrompt || '').slice(0, 20000),
+    // 从图片原数据回填的角色保留中心坐标（仅在 useCoords=true 时生效）；手动角色的这两个字段不写。
+    ...(item?.useCoords === true && Number.isFinite(Number(item?.x)) && Number.isFinite(Number(item?.y))
+      ? { useCoords: true, x: Math.min(1, Math.max(0, Number(item.x))), y: Math.min(1, Math.max(0, Number(item.y))) }
+      : {})
   }));
 }
 // 分段名预设落盘规范：去空去重、单条 40 字、最多 100 条；与渲染层 format.ts#normalizeNamePresets 同口径。
@@ -1472,7 +1476,18 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
         sampler: String(payload.sampler || 'k_euler'), seed: seeds[0], seeds, count: files.length,
         strength: payload.strength != null ? Number(payload.strength) : undefined,
         noise: payload.noise != null ? Number(payload.noise) : undefined,
-        batchCount, interval: intervalMs / 1000
+        batchCount, interval: intervalMs / 1000,
+        // 原数据回填时的采样标记与高级字段：历史版本线再次加载要能还原同一组参数。
+        ...(payload.variety === true ? { variety: true } : {}),
+        ...(typeof payload.ucPreset === 'number' ? { ucPreset: payload.ucPreset } : {}),
+        ...(typeof payload.qualityToggle === 'boolean' ? { qualityToggle: payload.qualityToggle } : {}),
+        ...(payload.noiseSchedule ? { noiseSchedule: String(payload.noiseSchedule) } : {}),
+        ...(payload.cfgRescale != null && Number.isFinite(Number(payload.cfgRescale)) ? { cfgRescale: Number(payload.cfgRescale) } : {}),
+        ...(typeof payload.sm === 'boolean' ? { sm: payload.sm } : {}),
+        ...(typeof payload.smDyn === 'boolean' ? { smDyn: payload.smDyn } : {}),
+        ...(payload.metaReplay && typeof payload.metaReplay === 'object'
+          ? (() => { const replay = genExtras.normalizeMetaReplay(payload.metaReplay); return replay ? { metaReplay: replay } : {}; })()
+          : {})
       },
       files,
       // 实测扣费：前后端余额差（官方 Actual），null 表示这次没取到两侧余额、无法实测。
@@ -1787,11 +1802,15 @@ const importsPath = () => path.join(rootDir, 'prompt_imports.json');
 function readImports() { return readJsonArray(importsPath()); }
 function cleanWeight(value: any) { const n = Number(value); return Number.isFinite(n) ? Math.round(Math.min(10, Math.max(-10, n)) * 100) / 100 : 1; }
 
-// 从 PNG 读提示词：NovelAI 的 Comment JSON 或 WebUI 的 parameters 文本。
+// 从图片元数据读提示词与生成参数：NovelAI Comment JSON / WebUI parameters / ComfyUI prompt。
+// 支持 PNG（含透明通道隐写）、JPG/JPEG、WebP；离线本地解析，不发网络请求。
 ipcMain.handle('png:read', async (_e, chosenPath) => {
   let file = typeof chosenPath === 'string' ? chosenPath : '';
   if (!file) {
-    const result = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'PNG 图片', extensions: ['png'] }] });
+    const result = await dialog.showOpenDialog(win!, {
+      properties: ['openFile'],
+      filters: [{ name: '图片（PNG / JPG / WebP）', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
+    });
     if (result.canceled || !result.filePaths.length) return null;
     file = result.filePaths[0];
   }

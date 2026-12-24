@@ -131,7 +131,7 @@ export function ImportDialog({ open, onClose, onOpenCombo }: {
       if (!result) return;
       setRaw(result.prompt || '');
       if (!name.trim() && result.fileName) setName(String(result.fileName).replace(/\.png$/i, '').slice(0, 40));
-      setPngHint(`已读取${result.source === 'nai' ? ' NovelAI ' : result.source === 'a1111' ? ' WebUI ' : ''}参数${result.negative ? '（负面提示词未导入）' : ''}`);
+      setPngHint(`已读取${result.source === 'nai' ? ' NovelAI ' : result.source === 'a1111' ? ' WebUI ' : result.source === 'comfyui' ? ' ComfyUI ' : ''}参数${result.negative ? '（负面提示词未导入）' : ''}`);
       toast('已从图片读取提示词');
     } catch (e: any) { toast(`读取图片失败：${e?.message || e}`); }
   };
@@ -139,7 +139,7 @@ export function ImportDialog({ open, onClose, onOpenCombo }: {
   const readFile = async (file: File) => {
     const path = api?.filePath(file) || '';
     try {
-      if (/\.png$/i.test(file.name)) { await readPng(path); return; }
+      if (/\.(png|jpe?g|webp)$/i.test(file.name)) { await readPng(path); return; }
       const result = await api?.promptReadFile(path);
       if (result) {
         setRaw(result.text || '');

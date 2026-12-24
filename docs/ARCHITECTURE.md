@@ -99,14 +99,18 @@ Group rows are draggable: dropping one group onto another re-parents it (its key
 
 `groupContextMenu` adds the file-manager-style right-click menu: on a group row it offers 新建子分组 / 新建同级分组 / 重命名 / 更改归属目录 (top-level only) / 移动到分组 / 删除分组 (plus 移到顶级 for nested groups); on the list background it offers 新建顶级分组. `createGroupUnder(parent)` and `renameGroup(old, new)` (which rewrites descendant keys, `parent`/`label`, combo items and the current selection) back these actions. Dragging a group onto a directory title assigns it to that directory; dragging onto another group re-parents it. The generic `formDialog` cancel button carries `formnovalidate`, so cancelling a required-field dialog closes it instead of triggering the browser's “请填写此字段” validation bubble; the OK button still validates.
 
-## PNG metadata import
+## 原数据读取与回填（PNG / JPG / WebP，2026-12-25）
 
-`png-metadata.cjs` is a pure module that walks PNG chunks and collects `tEXt` / `zTXt` / `iTXt` text entries:
+`electron/lib/png-metadata.ts` 是主进程唯一的图片元数据解析器（纯解析，渲染层不出网、不碰文件）：
 
-- NovelAI: the `Comment` chunk holds JSON; `v4_prompt.caption.base_caption` plus every `char_captions[].char_caption` become the prompt, and `v4_negative_prompt` / `uc` become the negative prompt. `prompt` / `uc` cover V3-era files.
-- A1111 / WebUI: the `parameters` chunk is split at `Negative prompt:` and `Steps:`.
-- Bare `prompt` / `Description` chunks are the last fallback.
-- `png:read` (IPC) opens a file dialog (or accepts a path) and returns `{prompt, negative, source, meta, fileName}`; the import dialog fills the textarea and reports the source. The negative prompt is deliberately not imported.
+- 容器与编码：PNG 读 `tEXt` / `zTXt` / `iTXt`（含压缩标志）+ `eXIf`，并按列读取透明通道 LSB 隐写（`stealth_pnginfo` 原文 / `stealth_pngcomp` 解压）；JPEG 读 APP1 Exif（`UserComment`、`XPComment`、`ImageDescription`）；WebP 读 `EXIF` chunk（把 `Software` 当 Source、`ImageDescription` 当 Description）。图片像素解压用 `pngjs`，单图上限 64MB / 16M 像素。
+- 来源识别：NovelAI `Comment`（同时保留 `prompt` / `uc` 的 V3 口径与 `char_captions` 的 centers 坐标）、A1111 / Forge `parameters`（`Negative prompt:` + `Steps:` 分拆，采样器/调度器别名映射到本应用 `k_euler_ancestral` 等）、ComfyUI `prompt` / `workflow`（沿上游节点找正负提示词与采样器/步数/CFG/种子/尺寸）、裸文本 `prompt` / `Description` 兜底。
+- 结构化报告 `ImageMetaReport`：`prompt / negative / source / kind / software / imported / characters / entries / raw / rawText / warnings`。`imported` 是本应用能回填的全部参数：模型（`modelToApp` 推断 `5-full|5-curated|4-5-full|…|-medium`，无 Full/Curated 区分时按 Full 推断并告警）、`effort`、`width/height`、`steps`、`scale`、`sampler`、`samplerRaw`、`noiseSchedule`、`seed`、`seedMode`、`cfgRescale`、`sm`、`smDyn`、`variety`、`ucPreset`、`qualityToggle`、`transparentBackground`、`charCaptions`（名称/正负词/坐标 x,y/`useCoords`）、`metaReplay`。`entries` 是分组（生成参数 / 模型与来源 / 图像 / 其他）的原始字段清单，供界面完整展示与复制。
+- 原采样标记 `metaReplay`：白名单复刻参考项目 `metadata-replay.ts`，只收布尔开关（`straight_alpha`、`quality_boost`、`legacy_v3_extend`、`dynamic_thresholding`、`deliberate_euler_ancestral_bug`、`prefer_brownian`、`explike_fine_detail`、`minimize_sigma_inf`、`uncond_per_vibe`、`wonky_vibe_correlation`）、数值范围（`uncond_scale [0,10]`、`skip_cfg_below_sigma [0,1000]`、`dynamic_thresholding_percentile [0,1]`、`dynamic_thresholding_mimic_scale [0,100]`）与 `cfg_sched_eligibility` 三枚举，并记录正负 `use_order` / `legacy_uc`。只在 `replay.model === 当前模型` 且当前不是 Medium 时，由 `gen-extras.ts#applyMetaReplay` 叠加到 `payload.parameters` 与 `v4_prompt` / `v4_negative_prompt`，保证同一组采样开关能复现原图。
+- 协议修正：`variety` 不是 NAI 协议字段，`variety: true` 改为 `skip_cfg_above_sigma = 58`；`sm_dyn` 仅在 `sm === true && smDyn === true` 时发送；`nai-api.ts#SAMPLERS` 补 `ddim_v3`，新增 `NOISE_SCHEDULES = ['native','karras','exponential','polyexponential']`；`cfg_rescale`、`ucPreset`、`qualityToggle` 进请求体，普通生图默认值与原行为一致。`gen:run` 的 `params` 落盘新增 `variety / ucPreset / qualityToggle / noiseSchedule / cfgRescale / sm / smDyn / metaReplay`，版本线再次加载可还原同一组参数。
+- 回填唯一口径：渲染层 `src/lib/image-meta.ts` 提供 `metaParamPatch`（模型/尺寸/步数/CFG/采样器/种子/噪声调度/参考项/原采样标记/角色，一次给出并清空旧的 `vibeImages` / `preciseReferences` 与当前角色）、`metaSummaryRows`（「将回填」摘要行，历史页、拖入浮层、原数据页共用）、`metaSourceLabel`、`metaCanApply`、`metaImageMime`。回填时正面/负面整段替换（保留原文标点，不再 `normalizePromptPunctuation`），并清空 `refImage` / 参考图；原图没有参考图本体，Vibe / 精准参考计数会转为告警。
+- `png:read`（IPC，方法名/通道不变）接受可选路径，无参时弹出对话框（png / jpg / jpeg / webp），返回 `ImageMetaReport & {fileName}`。
+- 界面：「原数据」页签（`App.tsx` 的 `metadata` 页签，位于「历史」右侧，`MetadataRecoveryView.tsx` + `styles/metadata.css`）。支持拖入图片、选择文件、从历史图片选择；左侧显示图片与来源，右侧依次为「将回填的生成参数」、正面/负面提示词（可复制）、角色提示词（坐标或自动排布）、原采样标记、可折叠的「完整原始字段」（按组展示、逐项/整组复制）；底部固定「应用到生图」直接回填并跳到生图页。拖入图片的元数据浮层、历史页图片解析（`HistoryView`）与「原数据」页签共用同一份报告与回填逻辑。
 
 ## Generation module (NovelAI)
 

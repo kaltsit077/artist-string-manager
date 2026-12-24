@@ -11,6 +11,7 @@ import type {
 } from '../../electron/lib/ai/types';
 // 法典数据模型与回执类型也在主进程纯模块里（type-only，跨引不增加运行时依赖）。
 import type { CodexResult } from '../../electron/lib/prompt-codex';
+import type { ImageMetaReport } from './image-meta';
 
 type Unwrap<T> = T extends (...args: any[]) => Promise<infer R> ? R : never;
 
@@ -194,7 +195,7 @@ export type ArtistApi = {
   danbooruImage: (url: string) => Promise<string>;
   danbooruImport: (payload: any) => Promise<any>;
 
-  pngRead: (path?: string) => Promise<{ prompt: string; negative?: string; source?: string; fileName?: string }>;
+  pngRead: (path?: string) => Promise<ImageMetaReport & { fileName?: string }>;
   imageBase64: (input: string) => Promise<string | null>;
   promptReadFile: (path: string) => Promise<{ text: string; fileName: string }>;
 
