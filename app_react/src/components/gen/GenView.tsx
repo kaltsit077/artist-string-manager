@@ -356,6 +356,14 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     return off;
   }, [api]);
 
+  // 余额/免费额度在测试连接、生成完成、切换账户后由主进程广播：与顶栏共用同一份订阅缓存。
+  useEffect(() => {
+    if (!api || typeof api.onGenSubscription !== 'function') return;
+    return api.onGenSubscription((sub: any) => {
+      setSettings((prev: any) => (prev ? { ...prev, subscription: sub || null } : prev));
+    });
+  }, [api]);
+
   useEffect(() => {
     if (!prefill?.text || !booted) return;
     // 同一个 prefill 只消费一次：不复用旧投递，也不依赖挂载时机（父级消费后会清空）。

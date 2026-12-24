@@ -59,6 +59,23 @@
   font-weight: 600;
 }
 .topbar-actions { gap: 8px; }
+/* 顶栏剩余积分：常驻最上方（参考 Langbai 的「● Opus · Anlas 9118」），安静一枚，不抢主操作 */
+.topbar-balance {
+  display: inline-flex; align-items: center; gap: 7px;
+  flex: 0 0 auto;
+  height: 28px; margin-right: 12px; padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.topbar-balance-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 2px var(--ok-soft);
+}
+.topbar-balance-text { letter-spacing: .02em; }
 
 /* ---------- 左栏：档案抽屉 ---------- */
 .library-view { grid-template-columns: 268px minmax(0, 1fr); }

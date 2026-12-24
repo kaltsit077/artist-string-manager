@@ -209,6 +209,8 @@ export type ArtistApi = {
   /** 生图队列：暂停 / 继续当前批量在张与张之间的推进（不打断正在采样的一帧）。 */
   genPause: (paused: boolean) => Promise<{ ok: boolean; paused: boolean; running?: boolean }>;
   onGenProgress: (cb: (event: GenProgressEvent) => void) => () => void;
+  /** 余额/订阅更新广播（测试连接、生成完成等）：顶栏剩余 Anlas 据此即时刷新。 */
+  onGenSubscription: (cb: (subscription: any) => void) => () => void;
   /** 历史摘要列表（不含 fields / charCaptions / negative 整段快照）；全文按需 genRecord。 */
   genHistory: () => Promise<any[]>;
   genHistoryStamp: () => Promise<string>;

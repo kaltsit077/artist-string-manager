@@ -941,9 +941,17 @@ async function refreshSubscription(account?: any): Promise<any | null> {
     if (!account || String(activeAccount()?.id || '') === String(account.id || '')) {
       genSettings.subscription = parsed;
       writeGenSettings();
+      broadcastSubscription();
     }
     return parsed;
   } catch { return null; }
+}
+/** 余额/订阅更新后推给所有窗口：顶栏的剩余 Anlas 不用等切页签或重开才能变。 */
+function broadcastSubscription() {
+  for (const target of BrowserWindow.getAllWindows()) {
+    if (target.isDestroyed()) continue;
+    try { target.webContents.send('gen:subscription', genSettings.subscription); } catch { /* 窗口已关 */ }
+  }
 }
 
 function genSettingsView() {
@@ -1122,6 +1130,7 @@ ipcMain.handle('gen:account-key', (_e, id: any) => {
 });
 
 ipcMain.handle('gen:save', (_e, payload = {}) => {
+  const beforeActiveId = genSettings.activeId;
   if (Array.isArray(payload.accounts)) {
     // 面板不回传已保存的 Key：同 id 沿用旧 Key，避免「改个名字或地址就把账户删了」。
     const previous = new Map<string, any>((genSettings.accounts || []).map((a: any) => [String(a.id), a]));
@@ -1213,8 +1222,15 @@ ipcMain.handle('gen:save', (_e, payload = {}) => {
       }).filter(Boolean)
     };
   }
+  // 切换账户后旧余额不属于新账户：先清空并广播，再异步刷新新账户（结果通过 gen:subscription 广播）。
+  const switchedAccount = genSettings.activeId !== beforeActiveId;
+  if (switchedAccount) genSettings.subscription = null;
   fs.mkdirSync(genRoot(), { recursive: true });
   writeGenSettings();
+  if (switchedAccount) {
+    broadcastSubscription();
+    if (activeKey()) void refreshSubscription();
+  }
   return genSettingsView();
 });
 ipcMain.handle('gen:test', async () => {

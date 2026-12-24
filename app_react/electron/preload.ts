@@ -68,6 +68,12 @@ contextBridge.exposeInMainWorld('artistApp', {
     ipcRenderer.on('gen:progress', listener);
     return () => ipcRenderer.removeListener('gen:progress', listener);
   },
+  // 余额 / 免费额度刷新（测试连接、生成完成）后主进程推给所有窗口，顶栏据此更新剩余 Anlas。
+  onGenSubscription: (cb: (sub: any) => void) => {
+    const listener = (_e: unknown, sub: any) => cb(sub);
+    ipcRenderer.on('gen:subscription', listener);
+    return () => ipcRenderer.removeListener('gen:subscription', listener);
+  },
   genHistory: () => ipcRenderer.invoke('gen:history'),
   genHistoryStamp: () => ipcRenderer.invoke('gen:history-stamp'),
   genRecord: (id: any) => ipcRenderer.invoke('gen:record', id),

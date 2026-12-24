@@ -29,6 +29,28 @@ const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'ai', label: 'AI 创作' }
 ];
 
+/** 订阅档位显示名：官方 tier 3/2/1 对应 Opus/Scroll/Tablet；字符串原样显示。 */
+function tierName(tier: any): string {
+  const n = Number(tier);
+  if (n === 3) return 'Opus';
+  if (n === 2) return 'Scroll';
+  if (n === 1) return 'Tablet';
+  return String(tier || '');
+}
+/** 顶栏余额文案（参考 Langbai 的「Opus · Anlas 9118」）。 */
+function balanceLabel(sub: any): string {
+  const tier = tierName(sub?.tier);
+  const anlas = sub?.anlas != null && Number.isFinite(Number(sub.anlas))
+    ? Number(sub.anlas).toLocaleString('zh-CN') : '—';
+  return `${tier ? `${tier} · ` : ''}Anlas ${anlas}`;
+}
+function balanceTitle(sub: any): string {
+  const pct = sub?.usage && Number.isFinite(Number(sub.usage.percent)) ? Math.round(Number(sub.usage.percent)) : null;
+  const anlas = sub?.anlas != null && Number.isFinite(Number(sub.anlas))
+    ? `${Number(sub.anlas).toLocaleString('zh-CN')} Anlas` : '未知';
+  return `剩余余额 ${anlas}${pct != null ? ` · V5 免费额度剩余 ${pct}%` : ''}\n测试连接或生成完成后自动刷新；中转站余额由平台接口返回，以平台账单为准`;
+}
+
 export function App() {
   return (
     <LibraryProvider>
@@ -55,6 +77,15 @@ function Shell() {
   const [importOpen, setImportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const inputMenu = useInputContextMenu(lib.toast);
+  const [subscription, setSubscription] = useState<any>(null);
+  // 顶栏剩余积分：启动读缓存；之后每次测试连接 / 生成完成主进程都会广播最新订阅。
+  useEffect(() => {
+    if (!api) return;
+    let live = true;
+    api.genSettings?.().then((st: any) => { if (live) setSubscription(st?.subscription || null); }).catch(() => {});
+    const off = api.onGenSubscription?.((sub: any) => { setSubscription(sub || null); });
+    return () => { live = false; off?.(); };
+  }, [api]);
 
   // 应用级拖入图片：阻止浏览器默认打开文件，交给生图页读取 PNG 元数据。
   useEffect(() => {
@@ -173,6 +204,12 @@ function Shell() {
           ))}
         </nav>
         <span className="grow" />
+        {subscription && (
+          <span className="topbar-balance" title={balanceTitle(subscription)}>
+            <span className="topbar-balance-dot" aria-hidden="true" />
+            <span className="topbar-balance-text">{balanceLabel(subscription)}</span>
+          </span>
+        )}
         <div className="topbar-actions">
           {undoLabel && (
             <button type="button" className="ghost small" onClick={() => { void lib.undoLast(); }} title={undoLabel}>
