@@ -8,6 +8,7 @@ import { SearchSelect } from '../ui/SearchSelect';
 import { VersionLine } from './VersionLine';
 import { BranchMap } from './BranchMap';
 import { VersionCompare } from './VersionCompare';
+import { historyCost } from '../../lib/gen-cost';
 
 const UNGROUPED = '未分组';
 const groupOf = (record: any) => String(record?.group || '').trim() || UNGROUPED;
@@ -336,6 +337,7 @@ export function GenResult(props: {
             const multi = (rec.images?.length || 0) > 1;
             const key = cardKey(rec, index);
             const pickOrder = picked.indexOf(key);
+            const costView = historyCost(rec);
             return (
               <article
                 key={`${id}-${index}`}
@@ -354,9 +356,9 @@ export function GenResult(props: {
                     : <span className="no-thumb">无图</span>}
                   {multi && !picking && <span className="history-card-multi">{index + 1}/{(rec.images?.length || 0)}</span>}
                   {rec.archive && !picking && <span className="history-card-archived" title="已归档到词库">已归档</span>}
-                  {rec.cost?.anlas != null && !picking && <span className="history-card-cost"
-                    title={`本次实测扣费 ${rec.cost.anlas} Anlas（余额前后差）${rec.cost.before != null && rec.cost.after != null ? `：${rec.cost.before} → ${rec.cost.after}` : ''}`}
-                  >−{rec.cost.anlas}</span>}
+                  {costView && !picking && <span className={`history-card-cost is-${costView.kind}`} title={costView.title}>
+                    {costView.kind === 'measured' ? `−${costView.measured}` : `异动 −${costView.anomaly}`}
+                  </span>}
                   {picking && <span className="history-card-pick" aria-hidden="true">{pickOrder >= 0 ? pickOrder + 1 : ''}</span>}
                 </button>
                 {/* 星标直接收藏：点图进预览、点星收藏，两件事都在卡片上完成；多选时只做勾选。 */}

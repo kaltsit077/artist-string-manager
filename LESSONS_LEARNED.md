@@ -11,6 +11,7 @@
 | LES-0004 | 可见视觉层写在 CSS 里，导出后消失 | accepted | 漫画卡、文字卡片、图片工具 | [lessons/LES-0004.md](lessons/LES-0004.md) |
 | LES-0005 | 批量删图按张串行，整条记录被误判清空 | accepted | `lib/gen-history.ts`、回收站 | [lessons/LES-0005.md](lessons/LES-0005.md) |
 | LES-0006 | 注册期读 `rootDir` 拿到空串，逻辑静默失效 | accepted | 主进程 IPC 注册、启动自检 | [lessons/LES-0006.md](lessons/LES-0006.md) |
+| LES-0007 | 档位显示代替真实像素、余额差冒充本次扣费 | accepted | 生图工具条显示、计费预估、历史实测扣费 | [lessons/LES-0007.md](lessons/LES-0007.md) |
 
 ## 收录门槛
 

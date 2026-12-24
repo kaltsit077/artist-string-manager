@@ -25,7 +25,7 @@ import {
 } from '../../lib/format';
 import { groupFullPath, groupTargets, isArtistGroup, normKey } from '../../lib/domain';
 import { LibraryPicker } from '../library/LibraryPicker';
-import { FormDialog } from '../ui/Modal';
+import { FormDialog, Modal } from '../ui/Modal';
 import { registerSelectionArtistDraw, registerSelectionLibrary } from '../ui/InputContextMenu';
 import type { NamePicker, NameSuggestion } from '../ui/NameSuggest';
 import { GenParams, type GenCanvasModule, type GenTab } from './GenParams';
@@ -49,6 +49,22 @@ const EMPTY_SEGMENTS = (): PromptSegment[] => DEFAULT_SEGMENTS.map(item => ({ ..
 function resolutionLabel(width: any, height: any): string {
   const mp = Number(width) * Number(height) / 1048576;
   return Number.isFinite(mp) && mp > 0 ? `${Number(mp.toFixed(2))} MP` : '1 MP';
+}
+
+/**
+ * 哪些生成必须先弹确认：多张、带参考图（有附加费）、尺寸超出 1MP（V5 不再免费）、或预估 ≥ 50 Anlas。
+ * 单张小额付费不打扰；免费的直接放行。确认框用真实请求参数重算的报价，不看界面旧值。
+ */
+function needsChargeConfirm(payload: any, quote: any): boolean {
+  const amount = Number(quote?.amount) || 0;
+  if (amount <= 0) return false;
+  if ((Number(payload?.batchCount) || 1) > 1) return true;
+  const refs = (Array.isArray(payload?.preciseReferences) ? payload.preciseReferences.length : 0)
+    + (Array.isArray(payload?.vibeImages) ? payload.vibeImages.length : 0);
+  if (refs > 0) return true;
+  const pixels = Number(payload?.width) * Number(payload?.height);
+  if (Number.isFinite(pixels) && pixels > 1048576) return true;
+  return amount >= 50;
 }
 
 /**
@@ -170,6 +186,9 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   const [genGroups, setGenGroups] = useState<string[]>([]);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [quote, setQuote] = useState<any>(null);
+  // 生成前扣费确认：多张 / 参考附加费 / 超 1MP / 较大额时先让人看清真实参数与预估再发出。
+  const [chargeConfirm, setChargeConfirm] = useState<{ job: GenQueueJob; payload: any; quote: any } | null>(null);
+  const chargeBusyRef = useRef(false);
   // 点图投递：历史页/版本线点图时发到看图窗，非对照切左图、对照切右图；按 at 去重。
   const [previewPick, setPreviewPick] = useState<PreviewPick | null>(null);
   // 「加载参数」把看图窗的「当前」指到加载的那张图上：一次性投递，按 at 去重。
@@ -710,21 +729,23 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     try { setSettings(await api.genSave({ activeId: id })); }
     catch (e: any) { toast(`切换失败：${e?.message || e}`); }
   };
+  /** 报价只送张数与算价字段，参考图 base64 不跨 IPC：界面实时估算与生成前确认共用这一份。 */
+  const requestQuote = (body: any) => {
+    if (!api) throw new Error('接口未就绪');
+    const { vibeImages, preciseReferences, image, action, ...quoteParams } = body || {};
+    return api.genQuote({
+      ...quoteParams,
+      vibeImages: new Array(Array.isArray(vibeImages) ? vibeImages.length : 0).fill(1),
+      preciseReferences: new Array(Array.isArray(preciseReferences) ? preciseReferences.length : 0).fill(1),
+      count: Number(quoteParams.batchCount ?? quoteParams.count) || 1,
+      action: action || (image ? 'img2img' : 'generate'),
+      subscription: settings?.subscription
+    });
+  };
   const doQuote = async () => {
     if (!api) return;
     try {
-      // 报价只用到参考图的“张数”，不需要把整张 base64 过 IPC。
-      // 原先把整个 params 展开送过去，8 张参考图就是几十 MB 的结构化克隆，
-      // 调一次参数抖一次，主线程跟着 GC 卡顿；这里只送计数与算价字段。
-      const { vibeImages, preciseReferences, ...quoteParams } = params;
-      const next = await api.genQuote({
-        ...quoteParams,
-        vibeImages: new Array(Array.isArray(vibeImages) ? vibeImages.length : 0).fill(1),
-        preciseReferences: new Array(Array.isArray(preciseReferences) ? preciseReferences.length : 0).fill(1),
-        count: params.batchCount || 1,
-        action: tab === 'image' && refImage ? 'img2img' : 'generate',
-        subscription: settings?.subscription
-      });
+      const next = await requestQuote({ ...params, action: tab === 'image' && refImage ? 'img2img' : 'generate' });
       setQuote(next);
     } catch (e: any) { toast(`估算失败：${e?.message || e}`); }
   };
@@ -933,20 +954,35 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     }
   };
 
-  /** 点击「生成 / 加入排队」：把当前提示词与参数定格成一个队列任务；空闲时立即开跑。 */
-  const generate = () => {
-    if (!api) return;
-    const text = cleanField(prompt);
-    if (!text) return toast('提示词还是空的，先在分段里填内容');
-    if (!settings?.hasKey) return toast('请先填写并保存 NovelAI API Key');
-    const payload = buildGenerationPayload({ prompt: text });
-    const modelKey = String(payload.model || '');
-    const modelLabel = options.models.find((item: any) => item.key === modelKey)?.label || modelKey;
-    const job = makeGenQueueJob(payload, { modelLabel });
+  const enqueueJob = (job: GenQueueJob) => {
     queueJobsRef.current = [...queueJobsRef.current, job];
     syncQueueState();
     toast(queueRunningRef.current ? `已加入排队（等待 ${queueJobsRef.current.length} 个）` : '生成中…');
     void pumpQueue();
+  };
+
+  /** 点击「生成 / 加入排队」：按真实请求参数先算一次价，多张 / 参考附加 / 超 1MP / 较大额先弹确认。 */
+  const generate = async () => {
+    if (!api) return;
+    const text = cleanField(prompt);
+    if (!text) return toast('提示词还是空的，先在分段里填内容');
+    if (!settings?.hasKey) return toast('请先填写并保存 NovelAI API Key');
+    if (chargeBusyRef.current) return;
+    const payload = buildGenerationPayload({ prompt: text });
+    const modelKey = String(payload.model || '');
+    const modelLabel = options.models.find((item: any) => item.key === modelKey)?.label || modelKey;
+    const job = makeGenQueueJob(payload, { modelLabel });
+    chargeBusyRef.current = true;
+    try {
+      // 用真正要发出去的 payload 现算一次：不拿界面可能滞后的报价替实际扣费背锅。
+      const fresh = await requestQuote(payload).catch(() => null);
+      if (fresh) setQuote(fresh);
+      if (fresh && needsChargeConfirm(payload, fresh)) {
+        setChargeConfirm({ job, payload, quote: fresh });
+        return;
+      }
+      enqueueJob(job);
+    } finally { chargeBusyRef.current = false; }
   };
 
   /** 暂停 / 继续：当前这一张（或多张批量的当前张）不打断，后续等「继续」再出队。 */
@@ -1862,8 +1898,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
           </span>
         )}
         <span className="muted small-text">{enabledSegCount === segments.length ? `${segments.length} 段` : `${enabledSegCount}/${segments.length} 段`} · {promptTags} 词条</span>
-        {quote && (quote.freeQuota
-          ? <span className="gen-cost-indicator gen-quota-badge" title={`V5 免费额度约 ${quote.freeQuota.remainingCount != null ? quote.freeQuota.remainingCount.toLocaleString('zh-CN') : '—'} 张（剩余 ${Math.round(quote.freeQuota.percent)}%，1MP·23 步 ≈17 张/% 基准，按当前参数换算；超过 1MP 或 28 步不再适用免费额度）\nAnlas 余额 ${quote.balance != null ? Number(quote.balance).toLocaleString('zh-CN') : '—'} · 本次预估 ${quote.amount} Anlas${quote.free ? '（订阅条件内免费）' : ''}；实际扣费以 NovelAI 为准`}>
+        {quote && (quote.freeQuota && (quote.amount === 0 || quote.free)
+          ? <span className="gen-cost-indicator gen-quota-badge" title={`V5 免费额度约 ${quote.freeQuota.remainingCount != null ? quote.freeQuota.remainingCount.toLocaleString('zh-CN') : '—'} 张（剩余 ${Math.round(quote.freeQuota.percent)}%，1MP·23 步 ≈17 张/% 基准，按当前参数换算；超过 1MP 或 28 步不再适用免费额度）\nAnlas 余额 ${quote.balance != null ? Number(quote.balance).toLocaleString('zh-CN') : '—'} · 本次预估 ${quote.amount} Anlas${quote.free ? '（订阅条件内免费）' : ''}${quote.amount > 0 ? '（参考图附加费照常计）' : ''}\n中转站余额/免费额度由平台接口返回，可能滞后或跳变；实际扣费以 NovelAI / 平台账单为准`}>
             <span className="quota-main">
               <Zap size={13} aria-hidden="true" />
               <span className="quota-count">{quote.freeQuota.remainingCount != null ? `约 ${quote.freeQuota.remainingCount.toLocaleString('zh-CN')} 张` : 'V5 免费额度'}</span>
@@ -1873,7 +1909,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
               <span className="quota-fill" style={{ width: `${Math.min(100, Math.max(0, quote.freeQuota.percent))}%` }} />
             </span>
           </span>
-          : <span className="gen-cost-indicator" title="本次预估扣费与订阅余额；实际扣费以 NovelAI 为准">
+          : <span className="gen-cost-indicator" title="本次预估扣费与订阅余额；中转站余额由平台接口返回，可能滞后或跳动；实际扣费以 NovelAI / 平台账单为准">
             约 {quote.amount} Anlas{quote.balance != null ? ` · 余额 ${Number(quote.balance).toLocaleString('zh-CN')}` : ''}
             {quote.free
               ? <span className="cost-remaining"> · 订阅条件内免费</span>
@@ -1982,6 +2018,49 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       <HistoryImagePicker open={historyOpen} onClose={() => setHistoryOpen(false)}
         title="从历史生成选择参考图"
         onPick={img => useRefImage(img.abs || img.file)} />
+
+      <Modal open={Boolean(chargeConfirm)} title="确认本次扣费" size="sm"
+        subtitle="按即将发出的真实参数重新估算；确认后才会开始生成"
+        onClose={() => setChargeConfirm(null)}
+        footer={<>
+          <button type="button" className="ghost" onClick={() => setChargeConfirm(null)}>取消</button>
+          <button type="button" className="primary" onClick={() => {
+            const pending = chargeConfirm;
+            setChargeConfirm(null);
+            if (pending) enqueueJob(pending.job);
+          }}>确认生成</button>
+        </>}>
+        {chargeConfirm && (() => {
+          const p = chargeConfirm.payload || {};
+          const q = chargeConfirm.quote || {};
+          const width = Number(p.width) || 0;
+          const height = Number(p.height) || 0;
+          const mp = width * height / 1048576;
+          const batch = Number(p.batchCount) || 1;
+          const preciseCount = Array.isArray(p.preciseReferences) ? p.preciseReferences.length : 0;
+          const vibeCount = Array.isArray(p.vibeImages) ? p.vibeImages.length : 0;
+          return (
+            <div className="charge-confirm">
+              <div className="charge-confirm-params">
+                <span>{width} × {height} px · {Number.isFinite(mp) ? Number(mp.toFixed(2)) : 0} MP</span>
+                <span>{Number(p.steps) || 14} 步</span>
+                <span>{batch} 张</span>
+                {(preciseCount > 0 || vibeCount > 0) && <span>参考：{preciseCount > 0 ? `精准 ${preciseCount} 张` : ''}{preciseCount > 0 && vibeCount > 0 ? ' · ' : ''}{vibeCount > 0 ? `氛围 ${vibeCount} 张` : ''}</span>}
+              </div>
+              <p className="charge-confirm-total">预计约 <strong>{Number(q.amount) || 0} Anlas</strong>{q.balance != null ? ` · 当前余额 ${Number(q.balance).toLocaleString('zh-CN')} Anlas` : ''}</p>
+              {Array.isArray(q.details) && q.details.length > 0 && (
+                <ul className="charge-confirm-details">
+                  {q.details.map((line: string, index: number) => <li key={index}>{line}</li>)}
+                </ul>
+              )}
+              {Number.isFinite(mp) && mp > 1 && (
+                <p className="charge-confirm-warn">当前尺寸 {Number(mp.toFixed(2))} MP 超过 1 MP：V5 免费额度不适用，本次会实际扣 Anlas。</p>
+              )}
+              <p className="muted small-text">本地公式估算，实际以 NovelAI / 中转平台账单为准；生成中可随时暂停或停止。</p>
+            </div>
+          );
+        })()}
+      </Modal>
 
       <FormDialog open={Boolean(saveSeg)} title="存入词库" submitLabel="存入"
         hint="默认按目标分组决定：画师分组按词条拆开保存（分组自己补 artist: 前缀），其他分组整段存成一条，之后可一次带回整串。也可以在「存入方式」里改。同名重复自动跳过。"

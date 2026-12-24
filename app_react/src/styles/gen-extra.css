@@ -83,6 +83,14 @@
 .gen-quota-badge .quota-main svg{flex:none}
 .gen-quota-badge .quota-count{font-weight:600}
 .gen-quota-badge .quota-cost{font-weight:600;color:var(--accent-down);white-space:nowrap}
+/* 生成前扣费确认：把真实尺寸、张数、参考与预估金额一次列清，避免误扣。 */
+.charge-confirm{display:flex;flex-direction:column;gap:var(--gap-2);font-size:var(--fs-sm)}
+.charge-confirm-params{display:flex;flex-wrap:wrap;gap:var(--gap-1) var(--gap-3);font-variant-numeric:tabular-nums;color:var(--text)}
+.charge-confirm-params span{padding:2px 8px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface-2)}
+.charge-confirm-total{margin:0;font-size:var(--fs-base)}
+.charge-confirm-total strong{color:var(--accent-down);font-variant-numeric:tabular-nums}
+.charge-confirm-details{margin:0;padding:var(--gap-2) var(--gap-3);border:1px solid var(--border);border-radius:var(--r-sm);background:var(--accent-softer);color:var(--muted);font-size:var(--fs-xs);line-height:1.7;list-style:none}
+.charge-confirm-warn{margin:0;padding:var(--gap-1) var(--gap-2);border:1px solid var(--warn);border-radius:var(--r-sm);background:var(--warn-soft);color:var(--warn);font-size:var(--fs-xs);line-height:1.6}
 .gen-quota-badge .quota-track{display:block;height:3px;border-radius:99px;background:var(--border);background:color-mix(in srgb,var(--ok) 22%,transparent);overflow:hidden}
 .gen-quota-badge .quota-fill{display:block;height:100%;border-radius:99px;background:var(--ok)}
 @media(max-width:760px){.gen-quota-badge{padding:3px 5px 4px}}

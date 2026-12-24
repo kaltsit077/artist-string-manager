@@ -4,6 +4,7 @@ import { Overlay } from '../ui/Overlay';
 import { ContextMenu, type MenuItem } from '../ui/Modal';
 import { backfillDiff, type TokenDiff } from '../../lib/diff';
 import { loadGenRecord } from '../../lib/gen-history-store';
+import { historyCost } from '../../lib/gen-cost';
 
 type PreviewImage = { url: string; file: string; id: string; label: string; record: any; index: number };
 /** 点图投递：历史页/版本线点某张图时按 id + index 定位到 images；at 去重。 */
@@ -457,9 +458,13 @@ export function ImagePreview(props: {
 
       <footer className="image-preview-foot">
         <span className="muted small-text">{size ? `${size.w} × ${size.h} px` : '等待图片'}</span>
-        {shown?.record?.cost?.anlas != null && <span className="image-preview-cost"
-          title={`本次整批实测扣费 ${shown.record.cost.anlas} Anlas（生成前后余额差）`}
-        >实测 −{shown.record.cost.anlas} Anlas</span>}
+        {(() => {
+          const costView = historyCost(shown?.record);
+          if (!costView) return null;
+          return costView.kind === 'measured'
+            ? <span className="image-preview-cost" title={costView.title}>实测 −{costView.measured} Anlas</span>
+            : <span className="image-preview-cost is-anomaly" title={costView.title}>余额异动 −{costView.anomaly} Anlas（非本次扣费）</span>;
+        })()}
         <span className="grow" />
         {shown && <button type="button" className="mini" onClick={() => onUseAsReference(shown.file)}>设为参考图</button>}
         {shown && <button type="button" className="mini" disabled={!size}

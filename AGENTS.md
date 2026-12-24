@@ -1,6 +1,6 @@
 # Repository Guide
 
-## 红线：动手前过这 8 条
+## 红线：动手前过这 9 条
 
 > 全部来自返工事故（`lessons/LES-*`）或用户反复点名的高频错误。犯一次代价极大。
 > 其余规则见下方「规则索引」，按需读详版；权威正文是 [CONTRIBUTING.md](CONTRIBUTING.md)，冲突以它为准。
@@ -13,6 +13,7 @@
 6. **批量删图走 `deleteHistoryImages` 整条判定。** 别按张串行调；整条命中 / 部分命中分开处理。〔LES-0005〕
 7. **`rootDir` 在 `app.whenReady()` 后读。** 注册期读到的是空串，逻辑会静默失效。〔LES-0006〕
 8. **改完只跑 `typecheck` + `build` 就停手。** 不跑 smoke / verify、不写一次性脚本；冒烟与目检交给用户。〔ADR-0004〕
+9. **扣费与显示以真实请求为准。** 界面档位 / 余额差都不能替实际扣费：手改宽高必须同步档位、工具条按真实像素显示；「实测扣费」只在同账户且不超过理论上限时采信，超限只记「余额异动」（中转站余额接口可能跳变）。〔LES-0007〕
 
 ## 规则索引：按需读，别在入口堆长句
 
@@ -22,7 +23,7 @@
 | 先认定对象 / 先确认期望 | `CONTRIBUTING.md` 同名两节；`LESSONS_LEARNED.md` LES-0001/0002 |
 | 一条链路一次做完 / 复用逻辑不复用版式 | `CONTRIBUTING.md` 同名两节；LES-0003 |
 | 同一件事只留一个入口 / 输入框不许锁死 / 词库入口两处 / GroupSelect / 翻译浮层 / 浮层 z 阶梯 | `CONTRIBUTING.md`「代码与视觉」；数字输入唯一实现 `components/ui/NumberInput.tsx`；浮层数值在 `styles/tokens.css` |
-| 预览视觉走 canvas / 批量删图 / rootDir | `CONTRIBUTING.md`「代码与视觉」；LES-0004/0005/0006 |
+| 预览视觉走 canvas / 批量删图 / rootDir / 扣费口径 | `CONTRIBUTING.md`「代码与视觉」；LES-0004/0005/0006/0007；`lib/gen-cost.ts` |
 | 整串三字段 / 图片渲染链路 / 页签语义 | `docs/ARCHITECTURE.md` |
 | 分层 / 目录落盘 / 布局契约 | `docs/LAYERS.md`、`docs/REPO-STRUCTURE.md`、`docs/FRONTEND-LAYOUT-RULES.md` |
 | 助手只做静态检查 | `CONTRIBUTING.md`「交付前校验」；`docs/decisions/ADR-0004` |

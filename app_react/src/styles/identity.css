@@ -407,6 +407,8 @@
   position: absolute; bottom: 5px; left: 6px; z-index: 2; padding: 1px 5px; border-radius: 8px;
   background: rgba(0,0,0,.55); color: #fff; font-size: var(--fs-xs); font-variant-numeric: tabular-nums;
 }
+/* 余额跳变（非本次扣费）用暖色区分，不能与实测扣费混为一谈。 */
+.history-card-cost.is-anomaly { background: rgba(0,0,0,.72); color: #ffd591; }
 /* 备份多选：勾选态描边 + 左上角序号（序号即导出文件名顺序），悬浮收藏/分组在勾选时隐藏。 */
 .history-card.is-picking .history-card-img { cursor: pointer; }
 .history-card.is-picking:hover { border-color: var(--accent); }

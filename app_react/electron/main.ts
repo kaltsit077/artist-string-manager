@@ -926,15 +926,23 @@ function naiSettings() {
  * 测试连接、生成完成后同步余额都走这里，保证 anlas / tier 的解释只有一份。
  * 失败时保留上一次缓存，返回 null 表示这次没拿到（调用方据此判断能否算实际扣费）。
  */
-async function refreshSubscription(): Promise<any | null> {
+async function refreshSubscription(account?: any): Promise<any | null> {
+  const target = account || activeAccount();
   try {
-    const res = await naiFetch(`${endpointOfActive()}/user/subscription`, {
-      headers: { Authorization: `Bearer ${activeKey()}`, Accept: 'application/json' }
+    const ownEndpoint = target?.kind === 'relay' ? normalizeEndpoint(target.endpoint) : '';
+    const endpoint = ownEndpoint || normalizeEndpoint(genSettings.endpoint) || 'https://image.novelai.net';
+    const key = String(target?.key || genSettings.apiKey || '');
+    const res = await naiFetch(`${endpoint}/user/subscription`, {
+      headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' }
     });
     if (!res?.ok) return null;
-    genSettings.subscription = genExtras.parseSubscription(await res.json());
-    writeGenSettings();
-    return genSettings.subscription;
+    const parsed = genExtras.parseSubscription(await res.json());
+    // 生成途中切了账户：不把另一个账户的余额写进当前缓存；返回值仍可用于本次实测。
+    if (!account || String(activeAccount()?.id || '') === String(account.id || '')) {
+      genSettings.subscription = parsed;
+      writeGenSettings();
+    }
+    return parsed;
   } catch { return null; }
 }
 
@@ -1352,8 +1360,23 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
     sendProgress({ stage: 'start', done: 0, total: batchCount });
     // 生成前取一次余额：与生成后的余额相减就是这次真实扣费（官方以 Actual 为准）。
     // 拿不到就记 null，不影响生成；刷新内部会更新余额缓存（当天的备份只留一份，不会重复堆文件）。
-    const beforeSub = await refreshSubscription();
+    const runAccount = activeAccount();
+    const runKind = runAccount?.kind === 'relay' ? 'relay' : 'official';
+    const preciseRefCount = Array.isArray(payload.preciseReferences) ? payload.preciseReferences.length : 0;
+    const vibeRefCount = Array.isArray(payload.vibeImages) ? payload.vibeImages.length : 0;
+    const beforeSub = await refreshSubscription(runAccount);
     const beforeAnlas = beforeSub?.anlas != null ? Number(beforeSub.anlas) : null;
+    // 按真正要发出的参数再算一次预估（不依赖渲染层报价），落进记录里便于事后对账。
+    const plannedEstimate = genExtras.estimateAnlas({
+      model: String(baseOptions.model || payload.model || genSettings.model),
+      effort: baseOptions.effort || payload.effort,
+      width: payload.width, height: payload.height, steps: payload.steps, scale: payload.scale,
+      action: payload.image ? 'img2img' : 'generate', strength: payload.strength,
+      count: batchCount,
+      preciseReferences: new Array(preciseRefCount).fill(1),
+      vibeImages: new Array(vibeRefCount).fill(1),
+      subscription: beforeSub || genSettings.subscription
+    });
     const files: string[] = [];
     const seeds: number[] = [];
     let model = String(payload.model || genSettings.model || '');
@@ -1398,11 +1421,19 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
     // 生成完成后同步余额并持久化缓存；与生成前的余额相减得到这次真实扣费。
     // 有订阅免费/电量抵扣时差值可能是 0，这也是有效的实测值，只有任一侧缺数才记 null。
     // 取消时跳过余额刷新（尽快把已落盘的张交回渲染层），本次扣费记 null。
-    const afterSub = control.cancelled ? null : await refreshSubscription();
+    const afterSub = control.cancelled ? null : await refreshSubscription(runAccount);
     const afterAnlas = afterSub?.anlas != null ? Number(afterSub.anlas) : null;
-    const actualCost = beforeAnlas != null && afterAnlas != null && afterAnlas <= beforeAnlas
+    // 单次扣费理论上限：单张公式硬顶 140 Anlas + 参考附加费（精准 5/张/图、氛围 2/张且超 4 张另计）。
+    // 超过上限的余额差不是本次扣费：中转站上游账号池切换/其它消费都会造成余额跳变（曾出现单张 1MP 被记 7103）。
+    const costCeiling = Math.max(140 * batchCount
+      + 5 * preciseRefCount * batchCount + 2 * vibeRefCount + 2 * Math.max(0, vibeRefCount - 4) * batchCount,
+      plannedEstimate.amount * 3) + 60;
+    const rawDiff = beforeAnlas != null && afterAnlas != null && afterAnlas <= beforeAnlas
       ? Math.max(0, Math.round((beforeAnlas - afterAnlas) * 100) / 100)
       : null;
+    // 实测只信「同账户、且没超过理论上限」的余额差；其余记为 anomaly，界面标「余额异动」而不是实测扣费。
+    const actualCost = rawDiff != null && rawDiff <= costCeiling ? rawDiff : null;
+    const costAnomaly = rawDiff != null && rawDiff > costCeiling ? rawDiff : null;
     const history = readGenHistory();
     const fields = lineage.appendLineage(history, { id, parentId });
     const record = {
@@ -1430,7 +1461,7 @@ ipcMain.handle('gen:run', async (event, payload = {}) => {
       files,
       // 实测扣费：前后端余额差（官方 Actual），null 表示这次没取到两侧余额、无法实测。
       // 与报价的预估分开存，界面上分别标注「预估 / 实测」，不混为一谈。
-      cost: { anlas: actualCost, before: beforeAnlas, after: afterAnlas },
+      cost: { anlas: actualCost, before: beforeAnlas, after: afterAnlas, anomaly: costAnomaly, estimate: plannedEstimate.amount, accountKind: runKind },
       ...fields,
       operation: { kind: payload.image ? 'img2img' : 'generate' }
     };
