@@ -209,7 +209,7 @@ export function CodexView() {
     if (!api) return;
     try {
       await api.copy(entry.prompt);
-      flash({ kind: 'ok', text: `已复制 · ${entry.section}` });
+      flash({ kind: 'ok', text: `已复制 · ${entry.title || entry.section}` });
     } catch (err: any) {
       flash({ kind: 'error', text: `复制失败：${String(err?.message || err)}` });
     }
@@ -352,7 +352,8 @@ export function CodexView() {
                   <article key={entry.id} className="codex-entry">
                     <header>
                       <span className="codex-entry-num">#{String(index + 1).padStart(3, '0')}</span>
-                      <h3 title={entry.section}>{entry.section}</h3>
+                      <h3 title={entry.title || entry.section}>{entry.title || entry.section}</h3>
+                      <span className="codex-entry-section" title={`章节：${entry.section}`}>{entry.section}</span>
                       <span className="codex-entry-badge" title={CODEX_CATEGORY_LABELS[entry.category]}>
                         {CHIP_LABELS[entry.category] || entry.category}
                       </span>

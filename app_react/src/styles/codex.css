@@ -115,7 +115,7 @@
 }
 .codex-notice.is-error { color: var(--accent); border-color: var(--accent-line); background: var(--accent-softer); }
 
-/* 双列卡片网格：#编号 + 章节名 + 分类徽章 + 组合/复制/来源；正文独立暗底 */
+/* 双列卡片网格：#编号 + 原名称 + 章节小字 + 分类徽章 + 组合/复制/来源；正文独立暗底 */
 .codex-grid-scroll { flex: 1; min-height: 0; overflow: auto; padding-right: 2px; }
 .codex-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap-3); align-content: start; }
 .codex-entry {
@@ -129,8 +129,12 @@
   color: var(--muted); font: 11px/1.4 var(--font-mono); font-variant-numeric: tabular-nums;
 }
 .codex-entry > header h3 {
-  margin: 0; min-width: 0; flex: 0 1 auto; font-size: var(--fs-sm); font-weight: 600;
+  margin: 0; min-width: 0; flex: 1 1 auto; font-size: var(--fs-sm); font-weight: 600;
   color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.codex-entry-section {
+  flex: 0 1 auto; min-width: 0; max-width: 30%; color: var(--muted); font-size: var(--fs-xs);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .codex-entry-badge {
   flex: none; padding: 1px 7px; border-radius: var(--r-pill);
