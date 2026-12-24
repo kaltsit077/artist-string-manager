@@ -195,7 +195,7 @@ button.net-chip:disabled { cursor: default; }
 }
 .pseg-name:hover { border-color: var(--border); }
 .pseg-name:focus { border-color: var(--accent-line); background: var(--surface); outline: none; }
-/* 词条数同时是词条清单的开关：外观仍是计数，点开才展开清单 */
+/* 词条数只报数：逐词对照在右侧「中文对照」 */
 .pseg-count {
   flex: 0 0 auto; display: inline-flex; align-items: center; gap: 3px;
   height: 18px; padding: 0 5px; border: 1px solid transparent; border-radius: 4px;
@@ -203,9 +203,6 @@ button.net-chip:disabled { cursor: default; }
   font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .pseg-count svg { display: block; color: var(--faint); }
-.pseg-count:hover { border-color: var(--border); background: var(--surface-2); color: var(--text); }
-.pseg-count.is-open { border-color: var(--accent-line); background: var(--accent-softer); color: var(--accent-down); }
-.pseg-count.is-open svg { color: currentColor; }
 /* 锁定：只挡住「回填」，正文仍可手动改；左侧朱砂线 + 高亮锁图标表示这一段固定 */
 .pseg-item.is-locked { box-shadow: inset 3px 0 0 var(--accent-line); }
 /* 每段启停：停用只影响拼接，正文留在框里 */
@@ -220,7 +217,7 @@ button.net-chip:disabled { cursor: default; }
 .pseg-item.is-off .pseg-count { color: var(--faint); }
 .pseg-item.is-off textarea { opacity: .55; }
 /* 窄窗口里「启用」二字让位：勾选框、词条数、取词与工具仍在，启停状态由虚线边框与页脚提示。
-   词条数不再隐藏——它同时是词条清单的入口，藏了就没有别的入口。 */
+   词条数不再隐藏：逐词中文对照靠右侧「中文对照」与每段的翻译按钮，计数只负责报数。 */
 .cw-window.is-narrow .pseg-enable span { display: none; }
 .cw-window.is-narrow .pseg-meta { gap: var(--gap-1); }
 .pseg-tools { display: flex; align-items: center; gap: 1px; }
@@ -247,76 +244,6 @@ button.net-chip:disabled { cursor: default; }
 .pseg textarea:focus { border-color: var(--accent-line); background: var(--surface); outline: none; }
 .pseg-empty { margin: var(--gap-1) 0; }
 
-/* 词条清单：像账册一样安静地一行一条。默认只显示词条、中文与重复记号；
-   权重下拉、去重、删除在行悬停 / 键盘聚焦时才出现，避免一整屏小按钮。 */
-.ptags { margin-top: var(--gap-2); padding-top: var(--gap-2); border-top: 1px solid var(--border); }
-.ptags.is-off { opacity: .6; }
-.ptags-head { display: flex; align-items: center; gap: var(--gap-2); flex-wrap: wrap; margin-bottom: var(--gap-1); }
-.ptags-stat { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
-.ptags-filter {
-  margin-left: auto; display: inline-flex; align-items: center; gap: 4px;
-  color: var(--faint); font-size: var(--fs-xs); white-space: nowrap; cursor: pointer;
-}
-.ptags-filter input { width: 12px; height: 12px; margin: 0; accent-color: var(--accent); }
-.ptags-filter:hover { color: var(--text); }
-.ptags-list {
-  list-style: none; margin: 0; padding: 0;
-  max-height: min(300px, 42vh); overflow-x: hidden; overflow-y: auto;
-}
-.ptags-row {
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-1) var(--gap-2);
-  padding: 5px var(--gap-2) 5px var(--gap-1);
-  border-left: 2px solid transparent;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
-}
-.ptags-row:hover, .ptags-row:focus-within { background: var(--surface-2); }
-/* 重复只留一道朱砂边与浅底，字仍是正常墨色，不再整行红字红块 */
-.ptags-row.is-dup { border-left-color: var(--accent-line); background: color-mix(in srgb, var(--accent-softer) 60%, transparent); }
-.ptags-row.is-dup:hover, .ptags-row.is-dup:focus-within { background: var(--accent-softer); }
-.ptags-jump {
-  flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: baseline;
-  gap: 0 var(--gap-2); flex-wrap: wrap; padding: 0; border: 0;
-  background: transparent; color: inherit; text-align: left;
-}
-.ptags-jump:hover:not(:disabled) .ptags-text { text-decoration: underline dotted var(--accent-line); text-underline-offset: 3px; }
-.ptags-jump:disabled { cursor: default; }
-.ptags-text {
-  font-family: var(--font-mono); font-size: var(--fs-base); line-height: 1.5;
-  color: var(--text); overflow-wrap: anywhere;
-}
-.ptags-zh {
-  font-family: var(--font-sans); font-size: var(--fs-sm); line-height: 1.5;
-  color: var(--muted); overflow-wrap: anywhere;
-}
-.ptags-zh::before { content: '·'; margin-right: var(--gap-1); color: var(--faint); }
-.ptags-count { font: 600 var(--fs-xs)/1.4 var(--font-mono); color: var(--accent-down); white-space: nowrap; }
-.ptags-flags { margin-left: auto; display: inline-flex; align-items: center; gap: var(--gap-2); flex: 0 0 auto; }
-.ptags-else { font-size: var(--fs-xs); color: var(--faint); white-space: nowrap; }
-.ptags-weight-wrap { display: inline-flex; align-items: center; justify-content: flex-end; min-width: 30px; }
-.ptags-weight-text { font: var(--fs-xs)/1.4 var(--font-mono); color: var(--muted); }
-.ptags-weight-select {
-  display: none; width: 50px; height: 19px; padding: 0 16px 0 4px;
-  border-color: var(--accent-line); border-radius: 4px;
-  background-color: var(--surface); color: var(--accent-down);
-  font: var(--fs-xs)/1.4 var(--font-mono); background-size: 11px 11px;
-}
-.ptags-row:hover .ptags-weight-wrap:not(.is-static) .ptags-weight-text,
-.ptags-row:focus-within .ptags-weight-wrap:not(.is-static) .ptags-weight-text { display: none; }
-.ptags-row:hover .ptags-weight-select, .ptags-row:focus-within .ptags-weight-select { display: inline-block; }
-.ptags-acts { display: inline-flex; align-items: center; gap: var(--gap-1); visibility: hidden; }
-.ptags-acts:empty { display: none; }
-.ptags-row:hover .ptags-acts, .ptags-row:focus-within .ptags-acts { visibility: visible; }
-.ptags-act {
-  height: 19px; display: inline-flex; align-items: center; padding: 0 4px;
-  border: 1px solid transparent; border-radius: 4px;
-  background: transparent; color: var(--faint); font-size: var(--fs-xs); white-space: nowrap;
-}
-.ptags-act svg { display: block; }
-.ptags-act:hover:not(:disabled) { border-color: var(--border); color: var(--accent-down); background: var(--surface); }
-.ptags-act.danger:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
-.ptags-act:disabled { opacity: .4; cursor: not-allowed; }
-.ptags-none { padding: var(--gap-1) var(--gap-2); list-style: none; }
-.ptags-empty { margin: var(--gap-1) 0; }
 /* 预设行：起名 / 存为预设 / 选预设 / 应用 / 删除 要在常见窗口宽度里排成一行。
    基准宽度按「六个孩子 + 5 个 gap」估：50+88+63+104+38+38+30 ≈ 411，418 宽的窗口刚好一行。 */
 .pseg-presets { display: flex; align-items: center; gap: var(--gap-2); flex-wrap: wrap; }

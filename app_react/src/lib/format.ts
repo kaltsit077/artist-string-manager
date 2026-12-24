@@ -337,7 +337,7 @@ export function reweightSelection(text: string, weight: number): string {
 }
 
 /**
- * 权重档位：0.1 ~ 2.0，步长 0.1。词条清单的下拉与输入框右键加权菜单共用这一份，
+ * 权重档位：0.1 ~ 2.0，步长 0.1。输入框右键加权菜单用这一份，
  * 改范围只改这里，不要各写一套。
  */
 export const WEIGHT_PRESETS: number[] = Array.from({ length: 20 }, (_, index) => Number(((index + 1) / 10).toFixed(1)));

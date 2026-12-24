@@ -5,10 +5,11 @@ import type { PromptSegment } from '../../lib/format';
 import { cachedZh, fillTranslations, parseTranslateRows, type TranslateRow } from '../../lib/translate';
 
 /**
- * 中文对照栏：按分段顺序把整篇提示词翻成中文，点词条跳回左侧英文对应位置。
- * - 只读视图，不改提示词；译文复用 lib/translate 的共享缓存（与词条清单同一份）；
- * - 词典查不到时自动走联网翻译，失败时保留英文原文并提供「重试」；
- * - 顶部搜索框按中文 / 英文过滤词条，点一下仍跳左侧对应英文。
+ * 中文对照栏（唯一的词条对照视图，词条清单已并入这里）：
+ * - 每段一组，一个词条一块，沿用翻译对照浮层的两行样式（上中文、下英文，颜色区分）；
+ * - 只读展示，不改提示词；译文复用 lib/translate 的共享缓存，缺的离线词典优先、再走联网翻译；
+ * - 点词条跳回左侧英文对应位置；顶部搜索按中文 / 英文过滤；
+ * - `scopeId` 指定某一段时只展示并只翻译这一段（分段上的翻译按钮走这里），不传则是整篇。
  */
 
 const rowKey = (text: string) => String(text || '').trim().toLowerCase();
@@ -36,8 +37,12 @@ export function PromptZhView(props: {
   /** 点中文词条时把左侧正文里的对应英文词条选中并滚到视野内。 */
   onLocate: (segmentId: string, start: number, end: number) => void;
   onClose?: () => void;
+  /** 只看这一段：点分段的翻译按钮时传入；空值表示整篇。 */
+  scopeId?: string | null;
+  /** 作用域内时回到整篇。 */
+  onShowAll?: () => void;
 }) {
-  const { segments, field, onLocate, onClose } = props;
+  const { segments, field, onLocate, onClose, scopeId, onShowAll } = props;
   const api = getApi();
   const [query, setQuery] = useState('');
   const [tick, setTick] = useState(0);
@@ -47,11 +52,16 @@ export function PromptZhView(props: {
   // 联网翻译失败过的词条：改字时不再自动重试同一批，点「重试」才清空。
   const failedRef = useRef<Set<string>>(new Set());
 
-  const groups = useMemo(() => segments.map((segment, index) => ({
+  const allGroups = useMemo(() => segments.map((segment, index) => ({
     segment,
     index,
     rows: parseTranslateRows(segment[field] || '')
   })), [segments, field]);
+  const groups = useMemo(
+    () => (scopeId ? allGroups.filter(group => group.segment.id === scopeId) : allGroups),
+    [allGroups, scopeId]
+  );
+  const scopeGroup = scopeId ? groups[0] : null;
 
   // 没译出的英文词条：缓存命中直接用，缺的批量翻（离线词典优先、缺的走 Google），结果写回共享缓存。
   useEffect(() => {
@@ -108,6 +118,14 @@ export function PromptZhView(props: {
       <header className="pzh-head">
         <Languages size={12} aria-hidden="true" />
         <span className="pzh-title">中文对照</span>
+        {scopeGroup && (
+          <>
+            <span className="pzh-scope" title="只翻译并显示这一段">仅第 {scopeGroup.index + 1} 段</span>
+            {onShowAll && (
+              <button type="button" className="pzh-all" title="查看全部段落的中文对照" onClick={onShowAll}>全部</button>
+            )}
+          </>
+        )}
         <span className="pzh-meta">{loading ? '翻译中…' : `${doneRows}/${totalRows} 条`}</span>
         {onClose && (
           <button type="button" className="pzh-close" title="关闭中文对照" aria-label="关闭中文对照" onClick={onClose}>
@@ -139,24 +157,32 @@ export function PromptZhView(props: {
               <span className="pzh-seg-name">{segment.name || `分段 ${index + 1}`}</span>
               {segment.enabled === false && <span className="pzh-seg-off">已停用</span>}
             </header>
-            <p className="pzh-flow">
-              {rows.map((row, i) => {
+            <div className="pzh-rows">
+              {rows.map(row => {
                 const zh = zhOf(row);
                 const missing = !zh;
+                const top = zh || row.en || row.text;
+                const bottom = zh ? row.en : '';
                 const weight = Math.abs(row.weight - 1) > 0.001 ? row.weight : 0;
                 return (
-                  <span className="pzh-item" key={row.id}>
-                    {i > 0 && <span className="pzh-sep" aria-hidden="true">，</span>}
-                    <button type="button" className={`pzh-tag${missing ? ' is-missing' : ''}`}
-                      title={`${row.en}${weight ? ` · 权重 ${weight}` : ''}${missing ? ' · 暂无中文译文' : ''}`}
-                      onClick={() => onLocate(segment.id, row.start, row.end)}>
-                      {highlight(missing ? row.en : zh, q)}
-                      {weight ? <span className="pzh-weight">{weight}</span> : null}
-                    </button>
-                  </span>
+                  <div key={row.id} className={`pzh-row${missing ? ' is-missing' : ''}`}
+                    role="button" tabIndex={0}
+                    title={`${row.en || row.text}${weight ? ` · 权重 ${weight}` : ''}${missing ? ' · 暂无中文译文' : ''} · 点一下跳到左侧正文`}
+                    onClick={() => onLocate(segment.id, row.start, row.end)}
+                    onKeyDown={event => {
+                      if (event.key !== 'Enter' && event.key !== ' ') return;
+                      event.preventDefault();
+                      onLocate(segment.id, row.start, row.end);
+                    }}>
+                    <span className="xlate-lines">
+                      <span className="xline xline-zh">{highlight(top, q)}</span>
+                      {bottom && bottom !== top && <span className="xline xline-en">{highlight(bottom, q)}</span>}
+                    </span>
+                    {weight > 0 && <span className="xlate-rowside"><span className="xlate-weight">{weight}</span></span>}
+                  </div>
                 );
               })}
-            </p>
+            </div>
           </section>
         ))}
         {!visible.length && <p className="pzh-empty">{q ? `没有匹配「${query.trim()}」的词条` : '还没有提示词可对照'}</p>}

@@ -92,7 +92,21 @@ export function GenParams(props: {
   const [promptTab, setPromptTab] = useState<'positive' | 'negative'>('positive');
   const [styleName, setStyleName] = useState('');
   // 右侧中文对照栏：会话内开关，正面 / 负面两个分段区共用同一个状态。
+  // zhScope 为某段 id 时只展示并只翻译那一段（点分段的翻译按钮进入）；null = 整篇。
   const [showZh, setShowZh] = useState(false);
+  const [zhScope, setZhScope] = useState<string | null>(null);
+  const closeZh = () => { setShowZh(false); setZhScope(null); };
+  const toggleZh = () => {
+    if (showZh) { closeZh(); return; }
+    setZhScope(null);
+    setShowZh(true);
+  };
+  const zhSegment = (id: string) => { setZhScope(id); setShowZh(true); };
+  // 切正面 / 负面时，单段作用域属于另一侧：清掉作用域回到整篇，避免面板整块消失而开关还亮着。
+  const switchPromptTab = (next: 'positive' | 'negative') => {
+    setPromptTab(next);
+    if (zhScope) setZhScope(null);
+  };
 
   // V5 Effort 挡位：Medium 固定 14 步 / k_euler_ancestral / 无负向词（内置重 UC）。
   const effortSupported = value.model === 'nai-diffusion-5-full';
@@ -205,8 +219,8 @@ export function GenParams(props: {
         <>
           <div className="prompt-tabs-row">
             <div className="prompt-tabs" role="group" aria-label="提示词类型">
-              <button type="button" className={promptTab === 'positive' ? 'is-active' : ''} onClick={() => setPromptTab('positive')}>正面提示词</button>
-              <button type="button" className={promptTab === 'negative' ? 'is-active' : ''} onClick={() => setPromptTab('negative')}>负面提示词</button>
+              <button type="button" className={promptTab === 'positive' ? 'is-active' : ''} onClick={() => switchPromptTab('positive')}>正面提示词</button>
+              <button type="button" className={promptTab === 'negative' ? 'is-active' : ''} onClick={() => switchPromptTab('negative')}>负面提示词</button>
             </div>
             {/* 词典联想：打字时就查离线词典（5.2 万条，中英互查），不必再切到词典页搜。
                 关掉只联想自己的词库，输入过程完全不碰词典索引。 */}
@@ -221,8 +235,8 @@ export function GenParams(props: {
             <button type="button" className="linklike prompt-dict-download" onClick={onDownloadTags}
               title="下载离线 Danbooru 词典并补全中文说明（与词典页的入口同一份数据）">下载词典</button>
             <button type="button" className={`ghost small prompt-zh-toggle${showZh ? ' is-on' : ''}`} aria-pressed={showZh}
-              title={showZh ? '收起右侧中文对照' : '展开右侧中文对照：整段中文可读，点词条跳到左侧英文'}
-              onClick={() => setShowZh(value => !value)}>
+              title={showZh ? '收起右侧中文对照' : '展开右侧中文对照：整篇逐词中文可读，点词条跳到左侧英文'}
+              onClick={toggleZh}>
               <Languages size={12} aria-hidden="true" /> 中文对照
             </button>
           </div>
@@ -231,7 +245,8 @@ export function GenParams(props: {
               onRemove={onSegmentRemove} onMerge={onSegmentMerge} onMove={onSegmentMove} onSplit={onSegmentSplit}
               onPick={onSegmentPick} onClear={onSegmentClear} dictSuggest={dictSuggest}
               onSavePreset={onSavePreset} onApplyPreset={onApplyPreset} onDeletePreset={onDeletePreset}
-              namePicker={segmentNamePicker} showZh={showZh} onCloseZh={() => setShowZh(false)}
+              namePicker={segmentNamePicker} showZh={showZh} zhScope={zhScope}
+              onCloseZh={closeZh} onZhSegment={zhSegment} onZhAll={() => setZhScope(null)}
               onCopy={onCopyPrompt} copyLabel="复制正面" />
           ) : (
             // 负面用自己的一套分段：增删、排序、拆分都不影响正面；预设只挂在正面。
@@ -239,7 +254,8 @@ export function GenParams(props: {
               segments={negativeSegments} presets={[]}
               onChange={onNegativeChange} onAdd={onNegativeAdd}
               onRemove={onNegativeRemove} onMerge={onNegativeMerge} onMove={onNegativeMove} onSplit={onNegativeSplit}
-              onPick={onNegativePick} onClear={onNegativeClear} namePicker={segmentNamePicker} showZh={showZh} onCloseZh={() => setShowZh(false)}
+              onPick={onNegativePick} onClear={onNegativeClear} namePicker={segmentNamePicker} showZh={showZh} zhScope={zhScope}
+              onCloseZh={closeZh} onZhSegment={zhSegment} onZhAll={() => setZhScope(null)}
               onSavePreset={() => {}} onApplyPreset={() => false} onDeletePreset={() => {}}
               onCopy={onCopyNegative} copyLabel="复制负面" />
           )}

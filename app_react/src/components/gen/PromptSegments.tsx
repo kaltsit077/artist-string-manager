@@ -1,15 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowUpToLine, ChevronDown, ChevronRight, Languages, Library, ListTree, Lock, LockOpen, Split, X } from 'lucide-react';
 import {
-  SEGMENT_TEMPLATES, countSegmentsTags, countTags, dedupePromptSegments, dedupeTag, groupPromptTags, movePromptTagGroup, removeTag, reweightTag,
+  SEGMENT_TEMPLATES, countSegmentsTags, countTags, dedupePromptSegments,
   type PromptSegment, type PromptSegmentPreset
 } from '../../lib/format';
 import { TagSuggestTextarea } from '../ui/TagSuggestTextarea';
 import { NameSuggest, type NamePicker } from '../ui/NameSuggest';
 import { useRowDrag } from '../ui/useRowDrag';
-import { PromptTagList } from './PromptTagList';
 import { PromptZhView } from './PromptZhView';
-import { TranslateCard } from '../ui/TranslateCard';
 import '../../styles/prompt-workspace.css';
 
 /** 随内容增高的文本框：不再固定几行，窗口内放得下多少就显示多少。 */
@@ -83,10 +81,16 @@ export function PromptSegments(props: {
   namePicker?: NamePicker;
   /** 右侧中文对照栏：开关在提示词页签行，这里负责渲染与点词条定位。 */
   showZh?: boolean;
+  /** 中文对照只看某一段（点该段翻译按钮）；空值 = 整篇。 */
+  zhScope?: string | null;
   onCloseZh?: () => void;
+  /** 点分段的翻译按钮：打开右侧中文对照并只翻译这一段。 */
+  onZhSegment?: (id: string) => void;
+  /** 作用域内回到整篇。 */
+  onZhAll?: () => void;
 }) {
   const { segments, field = 'text', id, disabled, showPresets = true, presets, onChange, onAdd, onRemove, onMerge, onMove, onSplit, onPick, onClear,
-    onSavePreset, onApplyPreset, onDeletePreset, onCopy, copyLabel, dictSuggest = false, namePicker, showZh = false, onCloseZh } = props;
+    onSavePreset, onApplyPreset, onDeletePreset, onCopy, copyLabel, dictSuggest = false, namePicker, showZh = false, zhScope = null, onCloseZh, onZhSegment, onZhAll } = props;
   const total = countSegmentsTags(segments);
   const deduped = useMemo(() => dedupePromptSegments(segments, field), [segments, field]);
   const hasDuplicates = deduped.some((segment, index) => segment !== segments[index]);
@@ -111,9 +115,6 @@ export function PromptSegments(props: {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   // 中文栏点词条：等被收起的分段展开、正文框挂上后再选中对应英文词条。
   const [pendingLocate, setPendingLocate] = useState<{ id: string; start: number; end: number } | null>(null);
-  // 词条清单的展开态同样只在当前会话：默认收起，避免 90 多条把窗口撑满。
-  const [openTags, setOpenTags] = useState<Record<string, boolean>>({});
-  const [translation, setTranslation] = useState<{ id: string; text: string; at: { x: number; y: number } } | null>(null);
 
   // 下拉只负责「选哪个」；真正替换分段要点右边的「应用」。
   // 选中态不跟着内容变：保存新预设、应用完都保持当前选择，想再应用一次直接再点「应用」。
@@ -133,28 +134,7 @@ export function PromptSegments(props: {
     if (ok === false) setSelected(prev => (presets.some(item => item.id === prev) ? prev : ''));
   };
 
-  // 跨段重复索引：同一个词条出现在哪些启用段里。清单据此标「另 N 段」——
-  // 只在当前这块正文里找重复会漏掉「质量词里已经写过」这类真正会重复发送的情况。
-  const tagIndex = useMemo(() => {
-    const map = new Map<string, Array<{ id: string; name: string }>>();
-    segments.forEach((item, index) => {
-      if (item.enabled === false) return;
-      const seen = new Set<string>();
-      for (const group of groupPromptTags(item[field] || '')) {
-        if (seen.has(group.key)) continue;
-        seen.add(group.key);
-        const list = map.get(group.key) || [];
-        if (!list.some(entry => entry.id === item.id)) list.push({ id: item.id, name: item.name || `分段 ${index + 1}` });
-        map.set(group.key, list);
-      }
-    });
-    return map;
-  }, [segments, field]);
-
   const allCollapsed = segments.length > 0 && segments.every(item => collapsed[item.id]);
-
-  /** 清单里的操作只改写同一段正文：不产生第二份数据，也不绕过 textarea。 */
-  const editTags = (id: string, next: string) => onChange(id, { [field]: next });
 
   /** 窗口体是本模块唯一该滚的东西：窗口外的祖先（壳 / 画布）只要被动滚一下，
    *  看起来就是「整块画布重定位」，所以这里一律手算 scrollTop，不用 scrollIntoView。 */
@@ -299,19 +279,11 @@ export function PromptSegments(props: {
               />
               {/* 名称之外的部分收成一个整体：窄窗口折到第二行，而不是每件控件各占一行。 */}
               <span className="pseg-meta">
-                {/* 词条数同时是词条清单的入口：一个位置既报数又能展开，不再单独加一个按钮。 */}
-                <button type="button" className={`pseg-count${openTags[segment.id] && !collapsed[segment.id] ? ' is-open' : ''}`}
-                  aria-expanded={Boolean(openTags[segment.id] && !collapsed[segment.id])}
-                  aria-label={`${openTags[segment.id] ? '收起' : '展开'}第 ${index + 1} 段的词条清单`}
-                  title="词条清单：一行一条、同项归组、重复高亮"
-                  onClick={() => {
-                    setOpenTags(prev => ({ ...prev, [segment.id]: !prev[segment.id] }));
-                    // 分身收起时点清单要能直接看到：顺手把这一段展开，避免「点了没反应」。
-                    if (collapsed[segment.id]) setCollapsed(prev => ({ ...prev, [segment.id]: false }));
-                  }}>
+                {/* 词条数只报数：逐词翻译与对照统一在右侧「中文对照」，词条清单不再单独展开。 */}
+                <span className="pseg-count" title="词条数；逐词中文对照点右侧翻译按钮，或打开「中文对照」">
                   <ListTree size={11} aria-hidden="true" />
                   <span>{segment.enabled === false ? '已停用' : `${countTags(segment[field] || '')} 词条`}</span>
-                </button>
+                </span>
                 <label className="pseg-enable" title="关掉后这一段不拼进提示词，内容原样保留">
                   <input type="checkbox" checked={segment.enabled !== false}
                     aria-label={`启用第 ${index + 1} 段`}
@@ -319,11 +291,10 @@ export function PromptSegments(props: {
                   <span>启用</span>
                 </label>
                 <span className="pseg-tools">
-                  <button type="button" className="pseg-tool" title="逐词翻译与编辑" aria-label={`翻译第 ${index + 1} 段`}
-                    disabled={disabled || !segment[field]?.trim()} onClick={event => {
-                      const rect = event.currentTarget.getBoundingClientRect();
-                      setTranslation({ id: segment.id, text: segment[field] || '', at: { x: rect.left, y: rect.bottom } });
-                    }}><Languages size={13}/></button>
+                  <button type="button" className="pseg-tool"
+                    title="在右侧中文对照里只翻译这一段" aria-label={`只翻译第 ${index + 1} 段`}
+                    disabled={disabled || !segment[field]?.trim()}
+                    onClick={() => onZhSegment?.(segment.id)}><Languages size={13}/></button>
                   <button type="button" className="pseg-tool" title="从词库取词" aria-label={`从词库取词到第 ${index + 1} 段`}
                     onClick={() => onPick(segment.id)}>
                     <Library size={12} />
@@ -374,22 +345,16 @@ export function PromptSegments(props: {
                   : '直接打字即可从词库联想；逗号或换行分隔，这一段的词条按顺序拼进最终提示词'}
               />
             )}
-            {!collapsed[segment.id] && openTags[segment.id] && (
-              <PromptTagList text={segment[field] || ''} disabled={disabled}
-                shared={tagIndex} selfId={segment.id}
-                onLocate={(start, end) => locateTag(segment.id, start, end)}
-                onWeight={(key, weight) => editTags(segment.id, reweightTag(segment[field] || '', key, weight))}
-                onDedupe={key => editTags(segment.id, dedupeTag(segment[field] || '', key))}
-                onRemove={key => editTags(segment.id, removeTag(segment[field] || '', key))}
-                onReorder={(key, targetKey) => editTags(segment.id, movePromptTagGroup(segment[field] || '', key, targetKey))} />
-            )}
           </section>
         ))}
         {!segments.length && (
           <p className="pseg-empty muted small-text">还没有分段。先加一段，再往里填提示词。</p>
         )}
       </div>
-      {showZh && <PromptZhView segments={segments} field={field} onLocate={locateFromZh} onClose={onCloseZh} />}
+      {showZh && (!zhScope || segments.some(segment => segment.id === zhScope)) && (
+        <PromptZhView segments={segments} field={field} scopeId={zhScope} onLocate={locateFromZh}
+          onClose={onCloseZh} onShowAll={onZhAll} />
+      )}
       </div>
 
       <footer className="pseg-foot">
@@ -417,10 +382,6 @@ export function PromptSegments(props: {
         {onCopy && <button type="button" className="linklike" onClick={onCopy}>{copyLabel || '复制提示词'}</button>}
         <span className="muted small-text">{segments.length} 段 · {total} 词条{offCount ? ` · ${offCount} 段未启用` : ''} · 从上到下合并</span>
       </footer>
-      <TranslateCard open={Boolean(translation)} text={translation?.text || ''} at={translation?.at || null}
-        onClose={() => setTranslation(null)} onToast={() => {}}
-        onUpdate={translation ? text => onChange(translation.id, { [field]: text }) : undefined}
-        onApply={translation ? text => { onChange(translation.id, { [field]: text }); setTranslation(null); } : undefined}/>
     </div>
   );
 }

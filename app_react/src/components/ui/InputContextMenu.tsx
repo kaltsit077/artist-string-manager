@@ -8,7 +8,7 @@ import { TranslateCard } from './TranslateCard';
 const TEXT_INPUTS = ['text', 'search', 'url', 'tel', 'email', 'password', 'number', ''];
 
 // 选中词加权的档位：小于 1 是减弱，大于 1 是强调。数值写法与词库权重同一套（`1.2::tag::`）。
-// 档位本身来自 lib/format 的 WEIGHT_PRESETS（0.1~2.0，步长 0.1），与词条清单下拉共用一份。
+// 档位本身来自 lib/format 的 WEIGHT_PRESETS（0.1~2.0，步长 0.1），与右键加权菜单共用一份。
 
 /** 选区里真正会被改写的词条数（按逗号/换行切）。 */
 function countSelectionTags(text: string): number {

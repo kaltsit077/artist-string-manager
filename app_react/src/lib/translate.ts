@@ -41,7 +41,7 @@ function cleanError(error: unknown): string {
   return text.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '').slice(0, 180);
 }
 
-/** 中文译文缓存：键是词条正文（去首尾空白、小写）。离线词典与 Google 的结果都进这里，翻译对照栏与词条清单共用。 */
+/** 中文译文缓存：键是词条正文（去首尾空白、小写）。离线词典与 Google 的结果都进这里，翻译对照浮层与中文对照栏共用。 */
 export type ZhEntry = { zh: string; from: 'dict' | 'google' };
 const zhCache = new Map<string, ZhEntry>();
 const zhMiss = new Set<string>();

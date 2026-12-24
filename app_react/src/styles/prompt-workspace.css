@@ -46,19 +46,6 @@
 .pseg .pseg-head { margin-bottom: 6px; }
 .pseg textarea { max-height: min(220px, 32vh); line-height: 1.6; padding: 9px 10px; background: var(--panel-2); }
 .pseg .pseg-tools { gap: 3px; }
-.pseg .ptags-list { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; max-height: 180px; overflow: auto; }
-.pseg .ptags-row {
-  flex: 0 1 auto;
-  flex-wrap: nowrap;
-  padding: 3px 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  background: var(--surface-2);
-  gap: 5px;
-}
-.pseg .ptags-row.is-dup { border-color: var(--accent-line); background: var(--accent-softer); }
-.pseg .ptags-text { font-size: var(--fs-sm); }
-.pseg .ptags-flags { gap: 4px; }
 
 /* ===== 提示词中文对照：左英文分段、右整篇中文；窄容器自动上下排 ===== */
 .pseg { container-type: inline-size; }
@@ -115,18 +102,27 @@
 }
 .pzh-seg-name { font-weight: 600; color: var(--text-2); }
 .pzh-seg-off { padding: 0 4px; border: 1px dashed var(--border); border-radius: 4px; color: var(--faint); font-size: 10px; }
-.pzh-flow { margin: 0; line-height: 1.95; }
-.pzh-item { display: inline; }
-.pzh-sep { color: var(--faint); user-select: none; }
-.pzh-tag {
-  display: inline-block; margin: 0 1px; padding: 1px 3px; border: 0; border-radius: 4px;
-  background: transparent; color: var(--text); font: inherit; font-size: var(--fs-sm);
-  line-height: inherit; text-align: left; cursor: pointer;
+.pzh-scope {
+  flex: none; padding: 0 5px; border: 1px dashed var(--accent-line); border-radius: 4px;
+  color: var(--accent-down); font-size: 10px; white-space: nowrap;
 }
-.pzh-tag:hover { background: var(--accent-soft); color: var(--accent-down); }
-.pzh-tag.is-missing { color: var(--muted); font-style: italic; }
-.pzh-tag mark { padding: 0 1px; border-radius: 2px; background: var(--accent-soft); color: var(--accent-down); }
-.pzh-weight { margin-left: 2px; color: var(--faint); font: 10px/1 var(--font-mono); }
+.pzh-all { flex: none; padding: 0; border: 0; background: transparent; color: var(--accent-down); font-size: 10px; cursor: pointer; }
+.pzh-all:hover { text-decoration: underline; }
+/* 一行一个词条，沿用翻译对照浮层的两行样式：上中文（accent）、下英文（muted mono），只读。 */
+.pzh-rows { display: flex; flex-direction: column; }
+.pzh-row {
+  display: flex; align-items: flex-start; gap: var(--gap-2);
+  padding: 4px 6px; border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  border-radius: var(--r-sm); cursor: pointer;
+}
+.pzh-row:last-child { border-bottom: 0; }
+.pzh-row:hover, .pzh-row:focus-visible { background: var(--accent-softer); outline: none; }
+.pzh-row .xline { display: block; width: auto; padding: 0 2px; border: 0; overflow-wrap: anywhere; }
+.pzh-row .xline:hover { border: 0; }
+.pzh-row .xline-zh { font-family: var(--font-sans); font-size: var(--fs-sm); line-height: 1.5; color: var(--accent-2); }
+.pzh-row.is-missing .xline-zh { color: var(--muted); font-style: italic; }
+.pzh-row .xline-en { font-size: 11.5px; line-height: 1.4; }
+.pzh-row mark { padding: 0 1px; border-radius: 2px; background: var(--accent-soft); color: var(--accent-down); }
 .pzh-empty { margin: 0; color: var(--faint); font-size: var(--fs-xs); }
 /* 提示词页签行的「中文对照」开关 */
 .prompt-zh-toggle { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
