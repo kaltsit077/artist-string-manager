@@ -7,6 +7,24 @@ import {
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, LayoutGrid, Minus, Maximize2, Minimize2, X, ZoomIn, ZoomOut } from 'lucide-react';
 
 const SNAP = 7, GRID = 8;
+/** 滚轮平移灵敏度：原生滚动一格约 100px，这里一格只平移 35px，避免一下滚太远。 */
+const WHEEL_PAN_STEP = 0.35;
+
+/** 指针所在的可滚动祖先（到画布为止）在当前方向还能继续滚，就交给它自己滚；滚到头再让画布接手。 */
+function scrollsInner(target: EventTarget | null, root: HTMLElement, deltaY: number) {
+  let node = target instanceof Element ? target : null;
+  while (node && node !== root) {
+    if (node instanceof HTMLElement) {
+      const overflow = getComputedStyle(node).overflowY;
+      if ((overflow === 'auto' || overflow === 'scroll') && node.scrollHeight > node.clientHeight + 1) {
+        const max = node.scrollHeight - node.clientHeight;
+        if (deltaY > 0 ? node.scrollTop < max - 1 : node.scrollTop > 1) return true;
+      }
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
 
 type Bounds = { w: number; h: number };
 type Props = {
@@ -317,11 +335,37 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
     document.addEventListener('pointerup', up);
   };
 
-  const onWheel = (e: React.WheelEvent) => {
-    if (!e.ctrlKey && !e.metaKey) return;
-    e.preventDefault();
-    setZoom(layout.zoom * (e.deltaY > 0 ? 0.92 : 1.08), e.clientX, e.clientY);
-  };
+  // 滚轮：普通滚轮上下平移画布（低灵敏度），Ctrl/⌘ + 滚轮围绕指针缩放。
+  // 指针落在还能继续滚动的窗口内容上时让给窗口自己滚；用原生监听 + passive:false，
+  // 避免浏览器把滚轮当默认滚动抢走 preventDefault。
+  const wheelState = useRef({ layout, onLayoutChange, setZoom });
+  wheelState.current = { layout, onLayoutChange, setZoom };
+
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const onWheel = (event: WheelEvent) => {
+      const state = wheelState.current;
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        const zoomed = state.layout.zoom * (event.deltaY > 0 ? 0.92 : 1.08);
+        state.setZoom(zoomed, event.clientX, event.clientY);
+        return;
+      }
+      if (!event.deltaY || scrollsInner(event.target, el, event.deltaY)) return;
+      // 窄屏堆叠布局不靠 panY 平移（cw-world 不套 transform），不拦默认行为。
+      if (window.matchMedia('(max-width: 900px)').matches) return;
+      event.preventDefault();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? el.clientHeight : 1;
+      const dy = Math.max(-120, Math.min(120, event.deltaY * unit)) * WHEEL_PAN_STEP;
+      const next = { ...state.layout, panY: state.layout.panY - dy };
+      // 同一帧内连续滚轮事件还没重渲染时，基于刚算出的 panY 继续累加，避免丢步。
+      wheelState.current = { ...state, layout: next };
+      state.onLayoutChange(next);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   const applyPreset = (preset: CanvasPreset) => {
     const el = canvasRef.current;
@@ -404,7 +448,7 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
 
         <div className="cw-main">
           <div ref={canvasRef} className={`cw-canvas${panning ? ' is-pannable' : ''}`}
-            onPointerDown={onCanvasPointerDown} onWheel={onWheel}
+            onPointerDown={onCanvasPointerDown}
             onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }}
             onDrop={e => {
               e.preventDefault();
