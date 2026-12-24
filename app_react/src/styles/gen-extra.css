@@ -82,6 +82,7 @@
 .gen-quota-badge .quota-main{display:flex;align-items:center;gap:var(--gap-2)}
 .gen-quota-badge .quota-main svg{flex:none}
 .gen-quota-badge .quota-count{font-weight:600}
+.gen-quota-badge .quota-cost{font-weight:600;color:var(--accent-down);white-space:nowrap}
 .gen-quota-badge .quota-track{display:block;height:3px;border-radius:99px;background:var(--border);background:color-mix(in srgb,var(--ok) 22%,transparent);overflow:hidden}
 .gen-quota-badge .quota-fill{display:block;height:100%;border-radius:99px;background:var(--ok)}
 @media(max-width:760px){.gen-quota-badge{padding:3px 5px 4px}}

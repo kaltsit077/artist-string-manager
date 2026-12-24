@@ -45,6 +45,11 @@ import {
 import { MAX_REFERENCE_IMAGES, createReference, probeReferenceSize, type ReferenceKind } from '../../lib/reference';
 
 const EMPTY_SEGMENTS = (): PromptSegment[] => DEFAULT_SEGMENTS.map(item => ({ ...item }));
+/** 工具条按真实像素面积显示 MP，避免尺寸手改后档位仍停在旧值。 */
+function resolutionLabel(width: any, height: any): string {
+  const mp = Number(width) * Number(height) / 1048576;
+  return Number.isFinite(mp) && mp > 0 ? `${Number(mp.toFixed(2))} MP` : '1 MP';
+}
 
 /**
  * 把「一串画师 Tag 文本」落回分段：先找含原串的那一段原位替换，其次画师段，最后才新建一段。
@@ -407,7 +412,16 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   // 停用中的分段也算在段数里，但要让人一眼看出实际发出去几段。
   const enabledSegCount = segments.filter(item => item.enabled !== false).length;
   const updateParams = (patch: any) => {
-    setParams((prev: any) => ({ ...prev, ...patch }));
+    setParams((prev: any) => {
+      const next = { ...prev, ...patch };
+      // 手动改宽/高时同步派生分辨率档与比例，避免档位停在旧值（显示 1 MP 实际却是更大尺寸）。
+      // 选档 / 换比例会显式带上 sizeKey，不走这里。
+      if (patch && (Object.prototype.hasOwnProperty.call(patch, 'width') || Object.prototype.hasOwnProperty.call(patch, 'height'))
+        && !Object.prototype.hasOwnProperty.call(patch, 'sizeKey')) {
+        Object.assign(next, sizeKeysFromPixels(next.width, next.height));
+      }
+      return next;
+    });
     // 步数默认 14；用户改过就记住，下次启动读回上次填的值，不再每次重置。
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'steps') && Number(patch.steps) > 0) {
       window.clearTimeout(stepsSaveTimer.current);
@@ -1829,7 +1843,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
           {paramModule('advanced')}
         </ParamDropdown>
         <ParamDropdown label="分辨率" title="分辨率与画面比例" keepLabel
-          value={String(params.sizeKey || '1MP').replace('MP', ' MP')}
+          value={resolutionLabel(params.width, params.height)}
           open={quickOpen === 'resolution'} flashKey={paramFlash.resolution}
           onToggle={() => setQuickOpen(quickOpen === 'resolution' ? null : 'resolution')}
           onClose={() => setQuickOpen(null)}>
@@ -1853,6 +1867,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
             <span className="quota-main">
               <Zap size={13} aria-hidden="true" />
               <span className="quota-count">{quote.freeQuota.remainingCount != null ? `约 ${quote.freeQuota.remainingCount.toLocaleString('zh-CN')} 张` : 'V5 免费额度'}</span>
+              {quote.amount > 0 && <span className="quota-cost">本次 {quote.amount} Anlas</span>}
             </span>
             <span className="quota-track" aria-hidden="true">
               <span className="quota-fill" style={{ width: `${Math.min(100, Math.max(0, quote.freeQuota.percent))}%` }} />
