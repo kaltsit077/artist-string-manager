@@ -41,6 +41,48 @@ function cleanError(error: unknown): string {
   return text.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '').slice(0, 180);
 }
 
+/** 中文译文缓存：键是词条正文（去首尾空白、小写）。离线词典与 Google 的结果都进这里，翻译对照栏与词条清单共用。 */
+export type ZhEntry = { zh: string; from: 'dict' | 'google' };
+const zhCache = new Map<string, ZhEntry>();
+const zhMiss = new Set<string>();
+const zhKey = (text: string) => String(text || '').trim().toLowerCase();
+
+/** 已缓存的中文译文；没查过或没译出返回 undefined。 */
+export function cachedZh(text: string): ZhEntry | undefined {
+  return zhCache.get(zhKey(text));
+}
+
+/** 这个词条是否已经查过词典（命中或确认没有），避免同一批缺词反复请求。 */
+export function zhLookedUp(text: string): boolean {
+  const key = zhKey(text);
+  return zhCache.has(key) || zhMiss.has(key);
+}
+
+/** 批量查中文：缓存 → 离线词典；查不到记入未命中。返回与 texts 等长的中文数组（空串表示没有）。 */
+export async function lookupZhBatch(api: ArtistApi, texts: string[]): Promise<string[]> {
+  const out = texts.map(text => cachedZh(text)?.zh || '');
+  const missing: number[] = [];
+  texts.forEach((text, index) => {
+    if (out[index] || zhMiss.has(zhKey(text))) return;
+    missing.push(index);
+  });
+  if (!missing.length) return out;
+  let dict: string[] = [];
+  let ok = true;
+  try { dict = (await api.dictLookup(missing.map(index => texts[index]))) || []; } catch { ok = false; }
+  if (!ok) return out;
+  missing.forEach((at, k) => {
+    const zh = String(dict[k] || '').trim();
+    if (zh && HAS_ZH.test(zh)) {
+      out[at] = zh;
+      zhCache.set(zhKey(texts[at]), { zh, from: 'dict' });
+    } else {
+      zhMiss.add(zhKey(texts[at]));
+    }
+  });
+  return out;
+}
+
 /** Google 单次上限 128 条，这里分批；目标语言按方向切换。 */
 async function batchGoogle(api: ArtistApi, texts: string[], target: 'zh-CN' | 'en'): Promise<string[]> {
   const out: string[] = [];
@@ -116,21 +158,34 @@ export async function fillTranslations(api: ArtistApi, rows: TranslateRow[]): Pr
   let error = '';
 
   if (needZh.length) {
-    let dict: string[] = [];
-    try { dict = (await api.dictLookup(needZh.map(row => row.en))) || []; } catch { dict = []; }
-    needZh.forEach((row, index) => {
-      const zh = String(dict[index] || '').trim();
-      if (HAS_ZH.test(zh)) { row.zh = zh; row.from = 'dict'; }
+    // 先读缓存，缺的走离线词典，仍缺的再走 Google；结果写回共享缓存，下次不再请求。
+    const pending: TranslateRow[] = [];
+    needZh.forEach(row => {
+      const hit = cachedZh(row.text);
+      if (hit) { row.zh = hit.zh; row.from = hit.from; }
+      else pending.push(row);
     });
-    const missing = needZh.filter(row => !row.zh);
-    if (missing.length) {
-      try {
-        const out = await batchGoogle(api, missing.map(row => row.en), 'zh-CN');
-        missing.forEach((row, index) => {
-          const zh = String(out[index] || '').trim();
-          if (zh && HAS_ZH.test(zh)) { row.zh = zh; row.from = row.from || 'google'; }
-        });
-      } catch (e) { error = cleanError(e); }
+    if (pending.length) {
+      const dictZh = await lookupZhBatch(api, pending.map(row => row.en));
+      const missing: TranslateRow[] = [];
+      pending.forEach((row, index) => {
+        const zh = String(dictZh[index] || '').trim();
+        if (zh && HAS_ZH.test(zh)) { row.zh = zh; row.from = 'dict'; }
+        else missing.push(row);
+      });
+      if (missing.length) {
+        try {
+          const out = await batchGoogle(api, missing.map(row => row.en), 'zh-CN');
+          missing.forEach((row, index) => {
+            const zh = String(out[index] || '').trim();
+            if (zh && HAS_ZH.test(zh)) {
+              row.zh = zh;
+              row.from = row.from || 'google';
+              zhCache.set(zhKey(row.text), { zh, from: 'google' });
+            }
+          });
+        } catch (e) { error = cleanError(e); }
+      }
     }
   }
 

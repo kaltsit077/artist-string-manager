@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowUpToLine, ChevronDown, ChevronRight, Languages, Library, ListTree, Lock, LockOpen, Split, X } from 'lucide-react';
 import {
   SEGMENT_TEMPLATES, countSegmentsTags, countTags, dedupePromptSegments, dedupeTag, groupPromptTags, movePromptTagGroup, removeTag, reweightTag,
@@ -8,6 +8,7 @@ import { TagSuggestTextarea } from '../ui/TagSuggestTextarea';
 import { NameSuggest, type NamePicker } from '../ui/NameSuggest';
 import { useRowDrag } from '../ui/useRowDrag';
 import { PromptTagList } from './PromptTagList';
+import { PromptZhView } from './PromptZhView';
 import { TranslateCard } from '../ui/TranslateCard';
 import '../../styles/prompt-workspace.css';
 
@@ -80,9 +81,12 @@ export function PromptSegments(props: {
   dictSuggest?: boolean;
   /** 分段名下拉：已有段名 / 名称预设 / 模板名，并可在下拉里存删名称预设；正面与负面共用一份。 */
   namePicker?: NamePicker;
+  /** 右侧中文对照栏：开关在提示词页签行，这里负责渲染与点词条定位。 */
+  showZh?: boolean;
+  onCloseZh?: () => void;
 }) {
   const { segments, field = 'text', id, disabled, showPresets = true, presets, onChange, onAdd, onRemove, onMerge, onMove, onSplit, onPick, onClear,
-    onSavePreset, onApplyPreset, onDeletePreset, onCopy, copyLabel, dictSuggest = false, namePicker } = props;
+    onSavePreset, onApplyPreset, onDeletePreset, onCopy, copyLabel, dictSuggest = false, namePicker, showZh = false, onCloseZh } = props;
   const total = countSegmentsTags(segments);
   const deduped = useMemo(() => dedupePromptSegments(segments, field), [segments, field]);
   const hasDuplicates = deduped.some((segment, index) => segment !== segments[index]);
@@ -105,6 +109,8 @@ export function PromptSegments(props: {
   const [selected, setSelected] = useState('');
   // 收起只是当前会话的视觉状态：不进预设、不落盘。
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // 中文栏点词条：等被收起的分段展开、正文框挂上后再选中对应英文词条。
+  const [pendingLocate, setPendingLocate] = useState<{ id: string; start: number; end: number } | null>(null);
   // 词条清单的展开态同样只在当前会话：默认收起，避免 90 多条把窗口撑满。
   const [openTags, setOpenTags] = useState<Record<string, boolean>>({});
   const [translation, setTranslation] = useState<{ id: string; text: string; at: { x: number; y: number } } | null>(null);
@@ -198,8 +204,21 @@ export function PromptSegments(props: {
     revealInBody(el);
   };
 
+  /** 中文栏点词条：先展开对应分段（若收起），等正文框挂上后再选中英文词条并滚到视野内。 */
+  const locateFromZh = (segmentId: string, start: number, end: number) => {
+    setCollapsed(prev => (prev[segmentId] ? { ...prev, [segmentId]: false } : prev));
+    setPendingLocate({ id: segmentId, start, end });
+  };
+  useEffect(() => {
+    if (!pendingLocate) return;
+    const el = areas.current[pendingLocate.id];
+    if (!el) return;
+    locateTag(pendingLocate.id, pendingLocate.start, pendingLocate.end);
+    setPendingLocate(null);
+  }, [pendingLocate, collapsed]);
+
   return (
-      <div className="pseg">
+      <div className={`pseg${showZh ? ' is-split' : ''}`}>
       {showPresets && (
         <details className="pseg-settings"><summary>分段预设</summary>
         <div className="pseg-presets">
@@ -252,6 +271,7 @@ export function PromptSegments(props: {
         })}
       </div>}
 
+      <div className="pseg-columns">
       <div className="pseg-list" ref={listRef}>
         {segments.map((segment, index) => (
           <section ref={node => { items.current[segment.id] = node; }}
@@ -368,6 +388,8 @@ export function PromptSegments(props: {
         {!segments.length && (
           <p className="pseg-empty muted small-text">还没有分段。先加一段，再往里填提示词。</p>
         )}
+      </div>
+      {showZh && <PromptZhView segments={segments} field={field} onLocate={locateFromZh} onClose={onCloseZh} />}
       </div>
 
       <footer className="pseg-foot">

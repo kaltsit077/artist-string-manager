@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { getApi } from '../../lib/api';
 import { groupPromptTags, WEIGHT_PRESETS, type PromptTagGroup } from '../../lib/format';
+import { cachedZh, lookupZhBatch, zhLookedUp } from '../../lib/translate';
 import { RowDragHandle, useRowDrag } from '../ui/useRowDrag';
 
 /**
@@ -13,9 +14,7 @@ import { RowDragHandle, useRowDrag } from '../ui/useRowDrag';
  *   不走第二套数据：改写规则全在 `lib/format.ts` 的 `mapPromptTags` 系列。
  */
 
-// 中文缓存：键是 tagKey，查不到的记成哨兵值，避免每次展开都重查。
-const ZH_MISSING = '\u0000';
-const zhCache = new Map<string, string>();
+// 中文缓存与翻译对照栏共用 lib/translate 的模块级缓存；这里只留去重用的 key。
 const lookupKey = (text: string) => text.trim().toLowerCase();
 
 // 权重档位（0.1~2.0）与右键加权菜单共用 lib/format 的 WEIGHT_PRESETS；正文里若有别的数值，
@@ -60,25 +59,21 @@ export function PromptTagList(props: {
   const isDup = (group: PromptTagGroup) => group.count > 1 || othersOf(group).length > 0;
   const dupCount = groups.filter(isDup).length;
 
-  // 词典查询：本清单挂载时才查（展开才挂载），停手 200ms 后批量查缺的，查过的进模块级缓存。
+  // 词典查询：本清单挂载时才查（展开才挂载），停手 200ms 后批量查缺的；译文进共享缓存。
   useEffect(() => {
     if (!api || !groups.length) return;
     const missing: string[] = [];
     for (const group of groups) {
       const key = lookupKey(group.text);
-      if (zhCache.has(key) || missing.some(item => lookupKey(item) === key)) continue;
+      if (zhLookedUp(group.text) || missing.some(item => lookupKey(item) === key)) continue;
       missing.push(group.text);
       if (missing.length >= 120) break;
     }
     if (!missing.length) return;
     let alive = true;
     const timer = window.setTimeout(() => {
-      void api.dictLookup(missing)
-        .then((list: any) => {
-          if (!alive) return;
-          missing.forEach((item, index) => zhCache.set(lookupKey(item), String(list?.[index] || '') || ZH_MISSING));
-          bump(value => value + 1);
-        })
+      void lookupZhBatch(api, missing)
+        .then(() => { if (alive) bump(value => value + 1); })
         .catch(() => { /* 词典没装/查询失败就不显示中文，不影响清单本身 */ });
     }, 200);
     return () => { alive = false; window.clearTimeout(timer); };
@@ -119,7 +114,7 @@ export function PromptTagList(props: {
       <ol className="ptags-list" ref={rowDrag.listRef}>
         {!rows.length && <li className="ptags-none muted small-text">这一段没有重复项。</li>}
         {rows.map((group, index) => {
-          const zh = zhCache.get(lookupKey(group.text));
+          const zh = cachedZh(group.text)?.zh || '';
           const others = othersOf(group);
           const conflict = weightLabel(group);
           const current = group.weights[0] ?? 1;
@@ -130,7 +125,7 @@ export function PromptTagList(props: {
             conflict ? `权重 ${conflict}（改权重会统一全部出现）` : '点权重可改',
             group.count > 1 ? `点词条跳定位，再点跳下一处（当前第 ${cursor % group.count + 1}/${group.count} 处）` : '点词条跳到正文里的这一条',
             others.length ? `也出现在：${others.map(seg => seg.name).join('、')}` : '',
-            zh && zh !== ZH_MISSING ? zh : ''
+            zh
           ].filter(Boolean).join(' · ');
           return (
             <li key={group.key} {...rowDrag.rowProps(index)}
@@ -139,7 +134,7 @@ export function PromptTagList(props: {
               <button type="button" className="ptags-jump" disabled={disabled || !onLocate}
                 onClick={() => jump(group)}>
                 <span className="ptags-text">{group.text}</span>
-                {zh && zh !== ZH_MISSING && <span className="ptags-zh">{zh}</span>}
+                {zh && <span className="ptags-zh">{zh}</span>}
                 {group.count > 1 && <span className="ptags-count">×{group.count}</span>}
               </button>
               <span className="ptags-flags">

@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { Languages } from 'lucide-react';
 import { PromptSegments } from './PromptSegments';
 import { ReferencePanel } from './ReferencePanel';
 import type { NamePicker } from '../ui/NameSuggest';
@@ -90,6 +91,8 @@ export function GenParams(props: {
   const samplers = options?.samplers || [];
   const [promptTab, setPromptTab] = useState<'positive' | 'negative'>('positive');
   const [styleName, setStyleName] = useState('');
+  // 右侧中文对照栏：会话内开关，正面 / 负面两个分段区共用同一个状态。
+  const [showZh, setShowZh] = useState(false);
 
   // V5 Effort 挡位：Medium 固定 14 步 / k_euler_ancestral / 无负向词（内置重 UC）。
   const effortSupported = value.model === 'nai-diffusion-5-full';
@@ -217,13 +220,18 @@ export function GenParams(props: {
                 和角色提示词没有关系，同一件事在词典页也有一份入口。 */}
             <button type="button" className="linklike prompt-dict-download" onClick={onDownloadTags}
               title="下载离线 Danbooru 词典并补全中文说明（与词典页的入口同一份数据）">下载词典</button>
+            <button type="button" className={`ghost small prompt-zh-toggle${showZh ? ' is-on' : ''}`} aria-pressed={showZh}
+              title={showZh ? '收起右侧中文对照' : '展开右侧中文对照：整段中文可读，点词条跳到左侧英文'}
+              onClick={() => setShowZh(value => !value)}>
+              <Languages size={12} aria-hidden="true" /> 中文对照
+            </button>
           </div>
           {promptTab === 'positive' ? (
             <PromptSegments segments={segments} presets={presets} onChange={onSegmentChange} onAdd={onSegmentAdd}
               onRemove={onSegmentRemove} onMerge={onSegmentMerge} onMove={onSegmentMove} onSplit={onSegmentSplit}
               onPick={onSegmentPick} onClear={onSegmentClear} dictSuggest={dictSuggest}
               onSavePreset={onSavePreset} onApplyPreset={onApplyPreset} onDeletePreset={onDeletePreset}
-              namePicker={segmentNamePicker}
+              namePicker={segmentNamePicker} showZh={showZh} onCloseZh={() => setShowZh(false)}
               onCopy={onCopyPrompt} copyLabel="复制正面" />
           ) : (
             // 负面用自己的一套分段：增删、排序、拆分都不影响正面；预设只挂在正面。
@@ -231,7 +239,7 @@ export function GenParams(props: {
               segments={negativeSegments} presets={[]}
               onChange={onNegativeChange} onAdd={onNegativeAdd}
               onRemove={onNegativeRemove} onMerge={onNegativeMerge} onMove={onNegativeMove} onSplit={onNegativeSplit}
-              onPick={onNegativePick} onClear={onNegativeClear} namePicker={segmentNamePicker}
+              onPick={onNegativePick} onClear={onNegativeClear} namePicker={segmentNamePicker} showZh={showZh} onCloseZh={() => setShowZh(false)}
               onSavePreset={() => {}} onApplyPreset={() => false} onDeletePreset={() => {}}
               onCopy={onCopyNegative} copyLabel="复制负面" />
           )}
