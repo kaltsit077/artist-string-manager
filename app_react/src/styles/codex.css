@@ -1,70 +1,113 @@
 /* ===== 法典页（所长 NovelAI 个人法典 · nai4.top） =====
-   顶部页签「法典」；首次进入联网拉取三套页面并缓存，之后离线读缓存。
-   版式与「历史」页一致：头部一条 + 自己的滚动区；颜色/间距只用 tokens。 */
-.codex-view { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.codex-head {
-  display: flex; align-items: center; gap: var(--gap-3); flex-wrap: wrap;
-  padding: 9px 14px; border-bottom: 1px solid var(--border); background: var(--panel);
-}
-.codex-title { display: flex; align-items: baseline; gap: var(--gap-2); min-width: 0; flex-wrap: wrap; }
-.codex-title h2 { margin: 0; font-size: 13.5px; font-weight: 600; }
-.codex-actions { margin-left: auto; display: flex; align-items: center; gap: var(--gap-2); flex-wrap: wrap; }
-.codex-date { color: var(--muted); font-size: var(--fs-xs); }
-.codex-spin { animation: codex-spin 1s linear infinite; }
-@keyframes codex-spin { to { transform: rotate(360deg); } }
+   左侧法典切换 / 分类 / 章节树 / 说明卡，右侧搜索 + 双列卡片网格。
+   颜色、圆角、间距只取 tokens，深浅主题共用一份结构。 */
+.codex-view { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 
 .codex-state {
   flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--gap-2);
   color: var(--muted); font-size: var(--fs-sm); padding: 40px 16px; text-align: center;
 }
 .codex-state.is-error { color: var(--accent); }
+.codex-spin { animation: codex-spin 1s linear infinite; }
+@keyframes codex-spin { to { transform: rotate(360deg); } }
 
-.codex-scroll {
-  flex: 1; min-height: 0; overflow: auto; padding: 12px 14px 18px;
-  display: flex; flex-direction: column; gap: var(--gap-3);
+.codex-workspace { flex: 1; min-height: 0; display: flex; }
+.codex-side {
+  flex: 0 0 236px; width: 236px; min-height: 0; display: flex; flex-direction: column;
+  gap: var(--gap-4); padding: var(--gap-4) var(--gap-3);
+  border-right: 1px solid var(--border); background: var(--surface);
 }
+.codex-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--gap-3); padding: var(--gap-3) var(--gap-4) var(--gap-4); }
 
-/* 法典说明：默认折叠，不进搜索与复制结果 */
-.codex-intro {
-  flex: none; border: 1px solid var(--border); border-radius: var(--r-lg);
-  background: var(--surface); overflow: hidden;
+/* 法典切换：一整条胶囊，选中项朱砂实底 */
+.codex-books {
+  display: flex; flex: none; align-items: center; gap: 2px; padding: 3px;
+  border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface-2);
 }
-.codex-intro > summary {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 8px 12px; cursor: pointer; list-style: none;
-}
-.codex-intro > summary::-webkit-details-marker { display: none; }
-.codex-intro-title { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; font-size: var(--fs-sm); color: var(--text-2); }
-.codex-intro-title small { color: var(--muted); font-size: var(--fs-xs); }
-.codex-intro-body {
-  border-top: 1px solid var(--border); padding: 10px 12px;
-  display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow: auto;
-}
-.codex-intro-body h3 { margin: 0 0 2px; font-size: var(--fs-sm); color: var(--text); }
-.codex-intro-body p { margin: 0; font-size: var(--fs-xs); line-height: 1.65; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
-.codex-intro-body .codex-permission { color: var(--muted); border-top: 1px dashed var(--border); padding-top: 6px; }
-
-/* 筛选：搜索 + 三套书切换 + 统一分类 / 原始章节 */
-.codex-filters { flex: none; display: flex; flex-direction: column; gap: 8px; }
-.codex-search { display: flex; align-items: center; gap: 8px; color: var(--faint); }
-.codex-search .search-input { width: min(460px, 100%); }
-.codex-books { display: flex; flex-wrap: wrap; gap: 6px; }
 .codex-books button {
-  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px;
-  border: 1px solid var(--border); border-radius: var(--r-pill);
-  background: var(--surface); color: var(--text-2); font-size: var(--fs-sm); cursor: pointer;
+  flex: 1; min-width: 0; height: 26px; padding: 0 var(--gap-1); border: 0; border-radius: var(--r-pill);
+  color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.codex-books button:hover { border-color: var(--accent-line); color: var(--text); }
-.codex-books button.is-active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.codex-books button small {
-  font-size: var(--fs-xs); opacity: .86; padding-left: 5px; line-height: 1.1;
-  border-left: 1px solid currentColor;
+.codex-books button:hover { color: var(--text); }
+.codex-books button.is-active { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+
+.codex-side-block {
+  flex: none; display: flex; flex-direction: column; gap: var(--gap-2);
+  padding-top: var(--gap-3); border-top: 1px solid var(--border);
 }
-.codex-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-3); }
-.codex-filter-row label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-xs); }
-.codex-select { height: 28px; max-width: 220px; font-size: var(--fs-sm); }
-.codex-count { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
-.codex-filter-row .ghost { margin-left: auto; }
+.codex-side-block h3, .codex-side-heading {
+  margin: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--text-2);
+}
+.codex-side-heading {
+  display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0;
+  border: 0; background: transparent; text-align: left;
+}
+.codex-side-heading:hover { color: var(--text); }
+
+/* 分类胶囊：全部 / 画师 / 画风 … 带条目数 */
+.codex-cats { display: flex; flex-wrap: wrap; gap: var(--gap-2); }
+.codex-cat {
+  height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-pill);
+  background: transparent; color: var(--text-2); font-size: var(--fs-xs); white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.codex-cat:hover { border-color: var(--accent-line); color: var(--text); }
+.codex-cat.is-active {
+  border-color: var(--accent); background: var(--accent-softer); color: var(--accent); font-weight: 600;
+}
+
+/* 原始章节目录：可折叠，选中项左侧朱砂竖线 */
+.codex-sections-block { flex: 1; min-height: 0; }
+.codex-sections { min-height: 0; display: flex; flex-direction: column; gap: 2px; overflow: auto; padding-right: 2px; }
+.codex-section {
+  display: flex; align-items: center; gap: var(--gap-2); width: 100%; min-height: 30px;
+  padding: 0 var(--gap-2); border-left: 2px solid transparent; border-radius: var(--r-sm);
+  background: transparent; color: var(--text-2); font-size: var(--fs-xs); text-align: left;
+}
+.codex-section > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.codex-section > svg:first-child { flex: none; color: var(--faint); }
+.codex-section > svg:nth-child(2) { flex: none; color: var(--muted); }
+.codex-section:hover { background: var(--surface-2); color: var(--text); }
+.codex-section.is-active {
+  border-left-color: var(--accent); background: var(--accent-softer); color: var(--accent); font-weight: 600;
+}
+.codex-section.is-active > svg { color: var(--accent); }
+
+/* 说明卡：点开「法典说明与测试环境」弹窗 */
+.codex-intro-card {
+  flex: none; display: flex; align-items: flex-start; gap: var(--gap-2); width: 100%;
+  padding: var(--gap-3); border: 1px solid var(--border); border-radius: var(--r-lg);
+  background: var(--surface-2); color: var(--text); text-align: left;
+}
+.codex-intro-card:hover { border-color: var(--accent-line); }
+.codex-intro-card > svg { flex: none; margin-top: 2px; color: var(--muted); }
+.codex-intro-card b { display: block; font-size: var(--fs-sm); font-weight: 600; }
+.codex-intro-card small { display: block; margin-top: 2px; color: var(--muted); font-size: var(--fs-xs); line-height: 1.4; }
+
+/* 右侧工具条：搜索 + 缓存日期 + 更新 / 原网站 */
+.codex-toolbar { flex: none; display: flex; align-items: center; gap: var(--gap-2); }
+.codex-search {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--gap-2);
+  height: var(--h-md); padding: 0 var(--gap-3); border: 1px solid var(--border);
+  border-radius: var(--r-sm); background: var(--surface); color: var(--faint);
+}
+.codex-search:focus-within { border-color: var(--accent); }
+.codex-toolbar .codex-search .search-input {
+  flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent;
+  box-shadow: none; font-size: var(--fs-sm);
+}
+.codex-toolbar .codex-search .search-input:focus { box-shadow: none; }
+.codex-count {
+  flex: none; padding: 2px var(--gap-2); border-radius: var(--r-sm);
+  background: var(--surface-2); color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums;
+}
+.codex-date { flex: none; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.codex-icon-btn {
+  flex: none; width: var(--h-md); height: var(--h-md); display: grid; place-items: center;
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--text-2);
+}
+.codex-icon-btn:hover { border-color: var(--accent-line); color: var(--text); }
+.codex-icon-btn:disabled { opacity: .5; cursor: default; }
 
 .codex-notice {
   flex: none; padding: 6px 10px; border-radius: var(--r-sm); border: 1px solid var(--border);
@@ -72,35 +115,55 @@
 }
 .codex-notice.is-error { color: var(--accent); border-color: var(--accent-line); background: var(--accent-softer); }
 
-/* 结果卡：章节 + 标题 + 复制；提示词正文；脚注（分类 / 成人标注 / 来源） */
-.codex-list { display: flex; flex-direction: column; gap: 10px; }
+/* 双列卡片网格：#编号 + 章节名 + 分类徽章 + 组合/复制/来源；正文独立暗底 */
+.codex-grid-scroll { flex: 1; min-height: 0; overflow: auto; padding-right: 2px; }
+.codex-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap-3); align-content: start; }
 .codex-entry {
-  border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface);
-  padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+  min-width: 0; display: flex; flex-direction: column; gap: var(--gap-2);
+  padding: var(--gap-3); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface);
 }
 .codex-entry:hover { border-color: var(--accent-line); }
-.codex-entry > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.codex-entry-title { min-width: 0; }
-.codex-entry-title small { display: block; margin-bottom: 2px; color: var(--muted); font-size: var(--fs-xs); }
-.codex-entry-title h3 { margin: 0; font-size: var(--fs-base); font-weight: 600; color: var(--text); word-break: break-word; }
-.codex-entry > header .ghost { flex: none; }
+.codex-entry > header { display: flex; align-items: center; gap: var(--gap-2); min-width: 0; }
+.codex-entry-num {
+  flex: none; padding: 1px 6px; border-radius: var(--r-sm); background: var(--surface-2);
+  color: var(--muted); font: 11px/1.4 var(--font-mono); font-variant-numeric: tabular-nums;
+}
+.codex-entry > header h3 {
+  margin: 0; min-width: 0; flex: 0 1 auto; font-size: var(--fs-sm); font-weight: 600;
+  color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.codex-entry-badge {
+  flex: none; padding: 1px 7px; border-radius: var(--r-pill);
+  background: var(--warn-soft); color: var(--warn); font-size: var(--fs-xs); font-weight: 600;
+}
+.codex-entry-acts { margin-left: auto; flex: none; display: flex; align-items: center; gap: var(--gap-1); }
+.codex-entry-act {
+  display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 var(--gap-2);
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2);
+  color: var(--text-2); font-size: var(--fs-xs); white-space: nowrap;
+}
+.codex-entry-act:hover { border-color: var(--accent-line); color: var(--text); }
+.codex-entry-act.is-icon { padding: 0; width: 24px; justify-content: center; }
 .codex-entry pre {
-  margin: 0; padding: 8px 10px; border-radius: var(--r-sm);
-  border: 1px solid var(--border); background: var(--surface-2);
-  font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.6; color: var(--text-2);
-  white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto;
+  margin: 0; padding: var(--gap-3); border-radius: var(--r-sm);
+  border: 1px solid var(--border); background: var(--bg);
+  font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.65; color: var(--text-2);
+  white-space: pre-wrap; word-break: break-word; max-height: 168px; overflow: auto;
 }
-.codex-entry > footer { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.codex-chip {
-  display: inline-flex; align-items: center; padding: 1px 8px; border-radius: var(--r-pill);
-  border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-xs);
-}
-.codex-chip.is-adult { color: var(--accent); border-color: var(--accent-line); background: var(--accent-softer); }
-.codex-entry > footer .quiet { margin-left: auto; color: var(--muted); }
-.codex-empty { color: var(--muted); font-size: var(--fs-sm); text-align: center; padding: 32px 0; }
+.codex-empty { grid-column: 1 / -1; color: var(--muted); font-size: var(--fs-sm); text-align: center; padding: 32px 0; }
 
-@media (max-width: 720px) {
-  .codex-head { align-items: flex-start; }
-  .codex-actions { margin-left: 0; }
-  .codex-filter-row .ghost { margin-left: 0; }
+/* 法典说明弹窗正文 */
+.codex-intro-body {
+  display: flex; flex-direction: column; gap: var(--gap-3); max-height: 60vh; overflow: auto;
+}
+.codex-intro-body h3 { margin: 0 0 2px; font-size: var(--fs-sm); color: var(--text); }
+.codex-intro-body p { margin: 0; font-size: var(--fs-xs); line-height: 1.65; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
+.codex-intro-body .codex-permission { color: var(--muted); border-top: 1px dashed var(--border); padding-top: 6px; }
+
+@media (max-width: 900px) {
+  .codex-workspace { flex-direction: column; }
+  .codex-side { flex: none; width: 100%; border-right: 0; border-bottom: 1px solid var(--border); }
+  .codex-sections-block { flex: none; }
+  .codex-sections { max-height: 160px; }
+  .codex-grid { grid-template-columns: 1fr; }
 }
