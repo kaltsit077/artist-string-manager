@@ -353,16 +353,15 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     if (index == null) return;
     const picture = activePictures[index];
     if (!picture) return;
-    const next = await sharedApplyCrop(picture, rect);
+    // 图片工具原位裁剪：画布尺寸与画面位置不变，不重置缩放 / 位移；卡片则裁成选区尺寸进固定图框。
+    const next = await sharedApplyCrop(picture, rect, tool === 'image');
     // 保留该图原有的 uid / 覆盖层落点 / 拼接偏移，只换 src、original、crop。
     setActivePictures(prev => prev.map((item, i) => (i === index ? { ...item, ...next, uid: item.uid } : item)));
     setCropTarget(null);
     setSelectedImage(false);
-    if (tool === 'image') resetImageTransform();
   };
   const undoAllCrop = () => {
     setActivePictures(prev => prev.map(item => (isCropped(item) ? { ...undoCrop(item), uid: item.uid } : item)));
-    if (tool === 'image') resetImageTransform();
   };
 
   // ===== 图片工具：放入画面的唯一入口（本地导入 / 生成历史共用） =====
@@ -1562,7 +1561,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
       subtitle={cropTarget == null ? '' : tool === 'comic'
         ? `第 ${cropTarget + 1} 张 · 应用后卡片只保留框内部分，原图会被记住以支持撤销`
         : tool === 'image'
-          ? `${compose === 'overlay' && activePictures.length > 1 ? (cropTarget === 0 ? '底图' : `覆盖层 ${cropTarget}`) : `第 ${cropTarget + 1} 张`} · 应用后${compose === 'overlay' && cropTarget > 0 ? '只覆盖框内部分' : '这张只拼框内部分'}，原图会被记住以支持撤销`
+          ? `${compose === 'overlay' && activePictures.length > 1 ? (cropTarget === 0 ? '底图' : `覆盖层 ${cropTarget}`) : `第 ${cropTarget + 1} 张`} · 画布尺寸与画面位置不变，只保留框内画面、框外清空，原图会被记住以支持撤销`
           : '应用后图框只显示框内画面，原图会被记住以支持撤销'}
       src={cropping ? cropping.original ?? cropping.src : ''} crop={cropping?.crop ?? null}
       onCancel={() => setCropTarget(null)} onApply={rect => void applyCropAt(rect)}/>

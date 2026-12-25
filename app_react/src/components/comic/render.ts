@@ -699,23 +699,33 @@ export type DocTransform = { fit?: 'cover' | 'contain'; scale?: number; x?: numb
  */
 export async function renderImageDoc(
   src: string, crop: { x: number; y: number; w: number; h: number } | null, layers: ComicTextLayer[], multiplier = 1,
-  marks: SceneMark[] = [], transform?: DocTransform, live?: LiveOverlay | null
+  marks: SceneMark[] = [], transform?: DocTransform, live?: LiveOverlay | null, keepOrigin = false
 ): Promise<{ blob: Blob; width: number; height: number }> {
   const im = await loadImage(src);
   if (!im) throw new Error('请先上传图片');
   const view = crop ?? { x: 0, y: 0, w: im.naturalWidth, h: im.naturalHeight };
+  // 原位裁剪（图片工具）：输出与原图同尺寸，只留 crop 框内画面、框外透明。
+  // 画布尺寸、画面位置和比例都不变，文字 / 打码 / 自由拼接的百分比坐标也无需重算。
+  const inPlace = keepOrigin && Boolean(crop);
+  const outW = inPlace ? im.naturalWidth : view.w;
+  const outH = inPlace ? im.naturalHeight : view.h;
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(view.w * multiplier));
-  canvas.height = Math.max(1, Math.round(view.h * multiplier));
+  canvas.width = Math.max(1, Math.round(outW * multiplier));
+  canvas.height = Math.max(1, Math.round(outH * multiplier));
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('无法创建图片画布');
   ctx.scale(multiplier, multiplier);
+  if (inPlace && crop) {
+    ctx.beginPath();
+    ctx.rect(crop.x, crop.y, crop.w, crop.h);
+    ctx.clip();
+  }
   // 传了 transform（图片工具的「裁后缩放/位置」）：画面已是裁好的新图，整张铺进画布走 cover + 缩放 + 位移，
   // 不再按 crop 1:1 平移；不传则保持原来的取景导出，卡片裁剪调用不受影响。
   const scene = createScene({
-    width: view.w,
-    height: view.h,
-    pictures: [{ src, crop: transform ? null : view }],
+    width: outW,
+    height: outH,
+    pictures: [{ src, crop: transform && !inPlace ? null : view }],
     texts: layers.map(layer => ({ ...layer })),
     marks: marks.map(mark => ({ ...(mark.kind ? { kind: mark.kind } : {}), width: mark.width, points: mark.points.map(point => ({ ...point })) })),
     live: live ?? null,
@@ -724,7 +734,7 @@ export async function renderImageDoc(
     x: transform?.x ?? 50,
     y: transform?.y ?? 50
   });
-  await paintScene(ctx, scene, [im]);
+  await paintScene(ctx, scene, [im], inPlace ? { background: 'transparent' } : undefined);
   const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b || new Blob()), 'image/png'));
   return { blob, width: canvas.width, height: canvas.height };
 }

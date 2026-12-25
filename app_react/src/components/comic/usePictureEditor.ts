@@ -14,10 +14,13 @@ import { blobToDataUrl } from './useComicShared';
  * `lib/image-edit.ts`，三处工具共用同一组常量与函数，不再各自内联 1~2.5 与 Math.max(1,…)。
  */
 
-/** 把一张图按矩形裁成新画面，返回可直接放进 ComicPicture 的新对象；原图留在 original 供撤销。 */
-export async function applyCrop(picture: ComicPicture, rect: CropRect): Promise<ComicPicture> {
+/**
+ * 把一张图按矩形裁成新画面，返回可直接放进 ComicPicture 的新对象；原图留在 original 供撤销。
+ * keepOrigin = true（图片工具）：输出与原图同尺寸、原位只留框内画面、框外透明，画布与画面比例不变。
+ */
+export async function applyCrop(picture: ComicPicture, rect: CropRect, keepOrigin = false): Promise<ComicPicture> {
   const base = picture.original ?? picture.src;
-  const { blob } = await renderImageDoc(base, rect, [], 1);
+  const { blob } = await renderImageDoc(base, rect, [], 1, [], undefined, undefined, keepOrigin);
   return { src: await blobToDataUrl(blob), original: base, crop: rect };
 }
 
