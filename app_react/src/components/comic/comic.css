@@ -113,7 +113,11 @@
 .text-card-side{flex:1;min-width:0;padding-top:24px;display:flex;flex-direction:column}
 .text-card-author{display:flex;align-items:center;gap:12px}
 .text-card-author .comic-avatar{width:44px;height:44px}
-.text-card-author b{font-size:16px;font-weight:600;color:#202020}
+.text-card-author .comic-avatar-drop{display:grid;place-items:center;cursor:pointer;border-radius:50%}
+.text-card-author .comic-avatar-drop.is-drag-over{outline:2px dashed var(--accent);outline-offset:2px}
+.text-card-author b{font-size:16px;font-weight:600;color:#202020;cursor:text}
+.text-card-title{display:block;margin:16px 0 0;font-size:18px;font-weight:700;line-height:26px;color:#1d1d1d;cursor:text}
+.text-card-title + .text-card-body{margin-top:8px}
 .text-card-body{margin:16px 0 0;font-size:14px;line-height:24px;color:#333;white-space:pre-wrap;overflow-wrap:anywhere}
 .text-card-like{margin-top:auto;padding-top:16px;display:flex;align-items:center;gap:12px;color:#8f8880}
 .text-card-like-circle{width:36px;height:36px;flex:none;border-radius:50%;background:transparent;color:#9c9c9c;display:grid;place-items:center;box-shadow:inset 0 0 0 2px #9c9c9c}
@@ -123,6 +127,10 @@
 .text-card-like-text{min-width:0;font-size:14px;line-height:22px;color:#444;overflow-wrap:anywhere}
 .text-card-like-text b{color:#19b3ac;font-weight:700}
 .text-card-like-text .text-card-like-suffix{color:#444;font-weight:700;white-space:nowrap}
+/* 横版评论：与漫画动态卡片共用 ComicComments；右栏更窄，去掉竖版的左右外边距与滚动限高。 */
+.text-card-side .comic-comment-float{margin:14px 0 0;padding:0;max-height:none;overflow:visible}
+.text-card-side .comic-comment-links{margin:8px 0 0}
+.text-card-side .comic-comment-inline-edit{min-width:0}
 
 /* 打码：正文/标题/评论用行内马赛克段；图片上的打码是画笔涂抹（canvas 里取样，见 mosaic.paintStrokes）。 */
 /* 图片区：scene 画到一块 canvas 上，预览与导出同一个绘制函数。 */
@@ -153,7 +161,7 @@
 .comic-mark-kinds > button { flex: 1 1 64px; white-space: nowrap; }
 
 /* 预览里就地改标题 / 正文：字号行高与静态文字一致，位置不跳。 */
-.comic-caption strong, .comic-caption p, .text-card-body { cursor: text; }
+.comic-caption strong, .comic-caption p, .text-card-body, .text-card-title { cursor: text; }
 .comic-title-inline {
   display: block; width: 100%; box-sizing: border-box; margin: 0; padding: 1px 6px;
   border: 1px solid var(--accent); border-radius: 6px; background: #fff; color: #1d1d1d;

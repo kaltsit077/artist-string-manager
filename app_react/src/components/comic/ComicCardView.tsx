@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Crop, Download, ImagePlus, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Crop, Download, ImagePlus, RotateCcw, Trash2, X } from 'lucide-react';
 import {
   CARD_WIDTH, FRAME_FADE_H, FRAME_H_MAX, FRAME_H_MIN, TEXT_CARD_IMAGE,
   cardScene, comicAvatarSize, comicFrameHeight, comicGap, likerNames, loadImage,
@@ -8,7 +8,8 @@ import {
 } from './render';
 import { moveItem, RowDragHandle, useRowDrag } from '../ui/useRowDrag';
 import { TextLayerPanel, useTextLayers } from './TextLayers';
-import { CommentInlineEditor } from './CommentEditor';
+import { ComicComments } from './ComicComments';
+import { Avatar } from './ComicAvatar';
 import { BrushMarksPanel, brushWidthOf, useBrushMarks } from './MosaicBrush';
 import { LiveOverlayPanel, useLiveOverlay } from './LiveOverlay';
 import { CanvasStage } from './CanvasStage';
@@ -39,6 +40,7 @@ import './comic.css';
  * 图片创作 = 一个工作台（左素材 · 中模板 · 右属性与导出）。
  * 三套模板（漫画动态卡片 / 图片工具 / 文字卡片）只换中间画板与各自的专属设置；
  * 已上传图片、文字图层、打码、直播、导出文件名与序号共用同一份状态，切换模板不丢。
+ * 漫画动态卡片与文字卡片更是同一份内容（发布者 / 标题 / 正文 / 点赞 / 评论）的两种版式，只存一份 card。
  */
 
 type Tool = 'comic' | 'image' | 'textcard';
@@ -69,13 +71,11 @@ function loadExportNaming(): ExportNaming {
   return { base: DEFAULT_EXPORT_BASE, seq: 1 };
 }
 
-/** 预览里一次只开一个就地编辑：字段决定写回位置，评论相关的带下标。 */
+/** 预览里一次只开一个就地编辑：字段决定写回 card 的位置（评论的就地编辑由 ComicComments 自管）。 */
 type InlineEdit =
   | { field: 'title'; draft: string }
   | { field: 'body'; draft: string }
   | { field: 'publisherName'; draft: string }
-  | { field: 'commentName'; index: number; draft: string }
-  | { field: 'commentText'; index: number; draft: string }
   | null;
 
 type ComicCardState = Omit<ComicCardData, 'images' | 'textLayers' | 'marks'>;
@@ -158,16 +158,11 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const drop = useComicDrop();
   const uploadRef = useRef<HTMLInputElement>(null);
 
-  // ===== 漫画动态卡片：模板专属状态 =====
+  // ===== 卡片内容：漫画动态卡片与文字卡片共用的唯一一份 =====
   const [card, setCard] = useState<ComicCardState>(initialCard);
-  /** 预览区就地编辑：标题 / 正文 / 发布者名 / 评论者名 / 评论文字，同一时间只开一个。 */
+  /** 预览区就地编辑：标题 / 正文 / 发布者名，同一时间只开一个。 */
   const [inlineEdit, setInlineEdit] = useState<InlineEdit>(null);
   const cancelEdit = useRef(false);
-  /** 预览底部直接写新评论：null 表示收起，字符串表示正在输入。 */
-  const [commentDraft, setCommentDraft] = useState<string | null>(null);
-  const cancelComment = useRef(false);
-  /** 卡片评论的就地编辑条：哪一条展开着（null = 收起）。 */
-  const [commentEdit, setCommentEdit] = useState<number | null>(null);
   const [historyTarget, setHistoryTarget] = useState<{ kind: 'main' | 'publisher' | 'comment'; index?: number }>({ kind: 'main' });
   const [batch, setBatch] = useState<string[]>([]);
 
@@ -185,19 +180,10 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   /** 图片工具「添加」状态：默认关——点历史图 / 导入图片都整张替换；按下「添加」后才追加（叠加 / 拼接），历史图再点可移出。 */
   const [addMode, setAddMode] = useState(false);
 
-  // ===== 文字卡片：模板专属状态 =====
-  const [textAvatar, setTextAvatar] = useState('');
-  const [textUsername, setTextUsername] = useState('');
-  const [textBody, setTextBody] = useState('在这里写下文字内容……');
-  /** 点赞者：空 = 未点赞，有名字 = 「甲，乙，丙 点赞了此帖」。 */
-  const [textLikedBy, setTextLikedBy] = useState<string[]>([]);
+  // ===== 文字卡片：只保留横版配图的视图参数，内容全部读 card =====
   const [textFit, setTextFit] = useState<'cover' | 'contain'>('cover');
   const [textScale, setTextScale] = useState(SCALE_DEFAULT);
   const [textPos, setTextPos] = useState({ x: 50, y: 50 });
-  const [textHistoryTarget, setTextHistoryTarget] = useState<'main' | 'publisher'>('main');
-  /** 预览里就地改正文：Enter 换行、Ctrl/⌘+Enter 或失焦存回、Esc 丢弃。 */
-  const [bodyDraft, setBodyDraft] = useState<string | null>(null);
-  const cancelBody = useRef(false);
 
   // ===== 共用派生：三套 Scene 与历史图标 =====
   const comicScene = useMemo(() => cardScene({
@@ -281,8 +267,6 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     image: textImage, pictures: activePictures, freeLayout, fit: textFit, scale: textScale, x: textPos.x, y: textPos.y,
     textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live
   }), [textImage, activePictures, freeLayout, textFit, textScale, textPos.x, textPos.y, textLayers.layers, marksHook.marks, liveHook.live]);
-  const textLikers = likerNames(textLikedBy);
-
   const croppedCount = activePictures.filter(isCropped).length;
   const cropping = cropTarget == null ? null : activePictures[cropTarget] ?? null;
   const exportReady = tool === 'comic' ? activePictures.length > 0 : tool === 'image' ? imageReady && activePictures.length > 0 : Boolean(textImage);
@@ -416,7 +400,6 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     }
     setActivePictures([newPicture(data)]);
     resetTextTransform();
-    marksHook.clear();
     textLayers.setEditingId(null);
     setSelectedImage(false);
   };
@@ -447,21 +430,11 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     if (data) apply(data);
   };
 
-  // ===== 漫画动态卡片：数据与动作 =====
+  // ===== 卡片内容：漫画动态卡片与文字卡片共用的唯一一份 =====
   const patchCard = (next: Partial<ComicCardState>) => setCard(value => ({ ...value, ...next }));
-
-  const applyCommenter = (i: number, person: ComicPerson) => {
-    const name = person.name.trim();
-    if (!name) return;
-    patchComments(list => {
-      const from = (list[i]?.username || '').trim();
-      return list.map((item, n) => {
-        const next = n === i ? { ...item, username: name, avatar: person.avatar } : item;
-        return from && from !== name && next.replyTo === from ? { ...next, replyTo: name } : next;
-      });
-    });
-    upsertPerson(person);
-  };
+  /** 评论统一从这里改：全部走 setCard 的函数式更新，连续操作不会互相覆盖。 */
+  const patchComments = (update: (list: ComicCardData['comments']) => ComicCardData['comments']) =>
+    setCard(value => ({ ...value, comments: update(value.comments) }));
   /** 换头像只有这一条路径：点击头像、拖入图片、从生成历史选都走这里，顺带更新人物预设。 */
   const setPublisherAvatar = (avatar: string) => {
     patchCard({ avatar });
@@ -469,7 +442,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   };
   const setCommentAvatar = (i: number, avatar: string) => {
     const name = (card.comments[i]?.username || '').trim();
-    patchComment(i, { avatar });
+    patchComments(list => list.map((item, n) => (n === i ? { ...item, avatar } : item)));
     if (name) upsertPerson({ name, avatar });
   };
   const openAvatarCrop = (raw: string, commit: (avatar: string) => void, label: string) => {
@@ -477,7 +450,6 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   };
   const cropPublisherAvatar = (raw: string) => openAvatarCrop(raw, setPublisherAvatar, '发布者头像');
   const cropCommentAvatar = (i: number, raw: string) => openAvatarCrop(raw, avatar => setCommentAvatar(i, avatar), '评论者头像');
-  const cropTextAvatar = (raw: string) => openAvatarCrop(raw, setTextAvatar, '发布者头像');
   const applyAvatarCrop = async (rect: CropRect) => {
     if (!avatarCrop) return;
     // 复用图片编辑唯一的裁剪渲染：按 1:1 方形裁成新图，预览与导出各自再按圆形裁切。
@@ -493,7 +465,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     else if (historyTarget.index != null) { cropCommentAvatar(historyTarget.index, data); setHistoryTarget({ kind: 'main' }); }
   };
   const openHistory = (target: typeof historyTarget) => setHistoryTarget(target);
-  const historyTargetLabel = historyTarget.kind === 'main' ? '漫画主图' : historyTarget.kind === 'publisher' ? '发布者头像' : '评论者头像';
+  const historyTargetLabel = historyTarget.kind === 'main' ? '卡片主图' : historyTarget.kind === 'publisher' ? '发布者头像' : '评论者头像';
 
   /** 按内容定高：拼接总高由场景自己算（宽度 × 各图比例 + 间距），不再依赖预览里的 DOM 实测。 */
   const fitFrame = async () => {
@@ -530,63 +502,6 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const buildComicCard = (images: ComicPicture[] = activePictures, factor = multiplier, exclude = exportExclude) => renderComicCard({
     ...card, freeLayout, images, textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live
   }, factor, exclude);
-  /** 评论统一从这里改：全部走 setCard 的函数式更新，连续操作不会互相覆盖。 */
-  const patchComments = (update: (list: ComicCardData['comments']) => ComicCardData['comments']) =>
-    setCard(value => ({ ...value, comments: update(value.comments) }));
-  /** 评论者显示名：没填名字时统一按「读者」处理，回复引用也用同一个名字。 */
-  const commenterName = (comment?: ComicCardData['comments'][number]) => (comment?.username || '').trim() || '读者';
-
-  const addComment = (text?: string) =>
-    patchComments(list => [...list, { avatar: '', username: '', text: (text ?? '').trim() || '评论内容' }]);
-  /** 回复会插在父评论后面、同组回复的末尾；这里先算出落点，插入后直接把编辑条挪到新回复上。 */
-  const replyTarget = (i: number) => {
-    const parent = card.comments[i];
-    if (!parent) return i + 1;
-    const replyTo = commenterName(parent);
-    let at = i + 1;
-    while (at < card.comments.length && card.comments[at].replyTo === replyTo) at++;
-    return at;
-  };
-  /** 回复挂在父评论下面：紧跟上一条同目标的回复，保持层级成组。 */
-  const addReply = (i: number) => patchComments(list => {
-    const parent = list[i];
-    if (!parent) return list;
-    const replyTo = commenterName(parent);
-    let at = i + 1;
-    while (at < list.length && list[at].replyTo === replyTo) at++;
-    const comments = [...list];
-    comments.splice(at, 0, { avatar: '', username: '', text: '回复内容', replyTo });
-    return comments;
-  });
-  /** 删评论连带删掉它下面的回复，避免留下没有对象的「回复 @某某」。 */
-  const removeComment = (i: number) => patchComments(list => {
-    if (!list[i]) return list;
-    const name = commenterName(list[i]);
-    const comments = [...list];
-    comments.splice(i, 1);
-    while (i < comments.length && comments[i].replyTo === name) comments.splice(i, 1);
-    return comments;
-  });
-  const patchComment = (i: number, next: Partial<ComicCardData['comments'][number]>) =>
-    patchComments(list => list.map((item, n) => (n === i ? { ...item, ...next } : item)));
-  /** 展开某条评论的就地编辑条：同一条若正在原位改文字，先收掉，避免两个输入框同时改一个字段。 */
-  const openCommentEdit = (i: number) => {
-    if (inlineEdit && 'index' in inlineEdit && inlineEdit.index === i) setInlineEdit(null);
-    setCommentEdit(i);
-  };
-
-  /** 就地改评论者名字：所有「回复 @旧名」一起改，回复不会指向一个已经不存在的名字。 */
-  const renameCommenter = (index: number, name: string) => {
-    const next = name.trim();
-    const from = commenterName(card.comments[index]);
-    if (!next || next === from) return;
-    patchComments(list => list.map((item, n) => {
-      const patched = n === index ? { ...item, username: next } : item;
-      return patched.replyTo === from ? { ...patched, replyTo: next } : patched;
-    }));
-    upsertPerson({ name: next, avatar: card.comments[index]?.avatar || '' });
-  };
-
   /** 就地编辑收口：回车或失焦存回，Esc 丢弃（先置取消标记，避免卸载时 blur 又存一遍）。 */
   const commitEdit = () => {
     const edit = inlineEdit;
@@ -600,58 +515,43 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
         if (card.username.trim()) renameComicPerson(card.username, name);
         applyPublisher({ name, avatar: card.avatar });
       }
-    } else if (edit.field === 'commentName') {
-      renameCommenter(edit.index, edit.draft);
-    } else if (card.comments[edit.index]?.text !== edit.draft) {
-      patchComment(edit.index, { text: edit.draft });
     }
     setInlineEdit(null);
-  };
-  /** 底部新评论：回车保存，失焦也保存，Esc 丢弃；空白内容不落卡片。 */
-  const commitComment = () => {
-    const text = (commentDraft || '').trim();
-    setCommentDraft(null);
-    if (text) addComment(text);
   };
   const startInline = (next: NonNullable<typeof inlineEdit>) => { cancelEdit.current = false; setInlineEdit(next); };
   const patchText = textLayers.patch;
   const editText = (id: string, text: string) => textLayers.patch(id, { text });
   /** 点赞两态由这个列表决定：空 = 未点赞，有名字 = 「甲，乙，丙 点赞了此帖」。 */
   const likers = likerNames(card.likedBy);
+  /** 评论区唯一实现：漫画动态卡片与文字卡片都渲染这一份，读写同一 card.comments。 */
+  const commentsPanel = <ComicComments
+    comments={card.comments}
+    presets={characters}
+    drop={drop}
+    liveEnabled={liveHook.live.enabled}
+    onPatchComments={patchComments}
+    onUpsertPerson={upsertPerson}
+    onRenamePerson={renameComicPerson}
+    onRemovePerson={removePerson}
+    onCropAvatar={cropCommentAvatar}
+    onDropHistoryAvatar={dropHistoryAvatar}
+    onPickHistory={index => openHistory({ kind: 'comment', index })}
+  />;
 
-  // ===== 文字卡片：数据与动作 =====
+  // ===== 文字卡片：生成历史图片落点（发布者与漫画卡共用同一套头像裁剪） =====
   const chooseTextHistoryImage = async (file: string) => {
     const data = await historyImageDataUrl(file);
     if (!data) return;
-    if (textHistoryTarget === 'main') {
-      if (freeLayout) {
-        setActivePictures(prev => prev.some(p => p.historyFile === file)
-          ? prev.filter(p => p.historyFile !== file) : [...prev, newPicture(data, undefined, file)]);
-        return;
-      }
-      setActivePictures(prev => (prev.length ? [newPicture(data, undefined, file), ...prev.slice(1)] : [newPicture(data, undefined, file)]));
-      resetTextTransform();
-      marksHook.clear();
-      textLayers.setEditingId(null);
-      setSelectedImage(false);
-    } else {
-      cropTextAvatar(data);
-      setTextHistoryTarget('main');
+    if (historyTarget.kind === 'publisher') { cropPublisherAvatar(data); setHistoryTarget({ kind: 'main' }); return; }
+    if (freeLayout) {
+      setActivePictures(prev => prev.some(p => p.historyFile === file)
+        ? prev.filter(p => p.historyFile !== file) : [...prev, newPicture(data, undefined, file)]);
+      return;
     }
-  };
-  const applyTextPerson = (person: ComicPerson) => {
-    setTextUsername(person.name);
-    setTextAvatar(person.avatar);
-    upsertPerson(person);
-  };
-  /** 改名要同时更新卡片上的名字与点赞名单，再用共享规则改人物库。 */
-  const renameTextPerson = (from: string, to: string) => {
-    const oldName = from.trim();
-    const nextName = to.trim();
-    if (!oldName || !nextName || oldName === nextName) return;
-    setTextUsername(name => (name === oldName ? nextName : name));
-    setTextLikedBy(names => names.map(name => (name === oldName ? nextName : name)));
-    renameSavedPerson(oldName, nextName);
+    setActivePictures(prev => (prev.length ? [newPicture(data, undefined, file), ...prev.slice(1)] : [newPicture(data, undefined, file)]));
+    resetTextTransform();
+    textLayers.setEditingId(null);
+    setSelectedImage(false);
   };
 
   // ===== 图片工具：合成与发送 =====
@@ -676,7 +576,6 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
       } else {
         setActivePictures([newPicture(data)]);
         resetTextTransform();
-        marksHook.clear();
         textLayers.setEditingId(null);
         setSelectedImage(false);
         setTool('textcard');
@@ -706,7 +605,8 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
       rendered = await renderTextCard({
         image: textImage, pictures: activePictures, freeLayout, fit: textFit, scale: textScale, x: textPos.x, y: textPos.y,
         textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live,
-        avatar: textAvatar, username: textUsername, body: textBody, likedBy: textLikers
+        avatar: card.avatar, username: card.username, title: card.title, body: card.body, likedBy: likers,
+        comments: liveHook.live.enabled ? [] : card.comments
       }, multiplier, exportExclude);
     }
     setPreview({ src: await blobToDataUrl(rendered.blob), blob: rendered.blob, fileName, width: rendered.width, height: rendered.height });
@@ -744,6 +644,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     setTool(next);
     setCropTarget(null);
     setSelectedImage(false);
+    setInlineEdit(null);
     textLayers.setEditingId(null);
   };
 
@@ -948,7 +849,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     </> },
     { key: 'live', label: '直播', content: livePanel },
     ...(tool !== 'image' ? [{
-      key: 'content', label: '内容', content: tool === 'comic' ? <>
+      key: 'content', label: '内容', content: <>
         <section className="comic-fields">
           <h2>发布者</h2>
           <div className="comic-person-block">
@@ -973,38 +874,14 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             <label>点赞数量<NumberInput min={0} max={9999999} value={card.likeCount ?? 0} onChange={value => patchCard({ likeCount: Math.round(value) })}/></label>
           </div>
           <p className="comic-hint">数量只作记录，不会画到卡片上。</p>
-          <p className="comic-hint">评论在卡片里的评论区直接改：点某条评论右侧的铅笔（或它的头像），会在它下面展开一条紧凑编辑条，选人物、换头像、回复、删除都在这里；双击文字或名字仍是原位修改，底部「＋ 添加评论」写新评论。</p>
+          <p className="comic-hint">标题、正文与发布者名直接在预览卡片上点一下修改；评论在卡片里的评论区直接改：点某条评论右侧的铅笔（或它的头像），会在它下面展开一条紧凑编辑条，选人物、换头像、回复、删除都在这里；双击文字或名字仍是原位修改，底部「＋ 添加评论」写新评论。两种卡片版式共用这一份内容，切换不丢。</p>
         </section>
-        <section className="comic-fields">
+        {tool === 'comic' && <section className="comic-fields">
           <h2>批量合成</h2>
           <label className={`comic-file-dropzone${drop.target === 'batch' ? ' is-drag-over' : ''}`} onDragOver={e => drop.over(e, 'batch')} onDragLeave={e => drop.leave(e, 'batch')} onDrop={e => void drop.drop(e, 'batch', async files => setBatch(await Promise.all(files.map(readImage))))}><span>{batch.length ? `已选择 ${batch.length} 张 · 点击更换或拖入图片` : '点击选择多张图片，或直接拖入多张'}</span><input type="file" accept="image/*" multiple onChange={async e => setBatch(await Promise.all(Array.from(e.target.files || []).map(readImage)))}/></label>
           <p className="comic-hint">{batch.length ? `已选择 ${batch.length} 张。批量导出会逐张下载 PNG。` : '使用同一套文字和评论，为多张漫画分别导出。'}</p>
           <button type="button" className="ghost" disabled={!batch.length} onClick={() => void exportBatch()}><Download size={15}/> 导出全部</button>
-        </section>
-      </> : <>
-        <section className="comic-fields">
-          <h2>发布者</h2>
-          <div className="comic-person-block">
-            <PersonField label="发布者" name={textUsername} avatar={textAvatar} presets={characters}
-              onApply={applyTextPerson} onAvatar={cropTextAvatar}
-              onHistoryFile={file => void dropHistoryAvatar(file, cropTextAvatar)}
-              onRename={renameTextPerson} onRemove={removePerson}
-              onPickHistory={() => setTextHistoryTarget('publisher')} />
-          </div>
-        </section>
-        <section className="comic-fields">
-          <h2>正文</h2>
-          <label>文字内容<textarea rows={7} value={textBody} onChange={e => setTextBody(e.target.value)}/></label>
-          <p className="comic-hint">正文按右栏宽度折行，文字多时卡片会跟着变高；也可直接在右侧预览里双击正文修改（Ctrl/⌘+Enter 保存）。用 ||文字|| 包住的内容会盖上一块马赛克。</p>
-        </section>
-        <section className="comic-fields">
-          <h2>互动</h2>
-          <label>点赞者（可多选）</label>
-          <LikerField value={textLikers} presets={characters} onChange={setTextLikedBy} />
-          <p className="comic-hint">{textLikers.length
-            ? `卡片显示「${textLikers.join('，')} 点赞了此帖」：名字青色在前，末尾「点赞了此帖」加粗。`
-            : '没选人时是灰色描边圆 +「点赞」；选中谁，卡片就写出谁。'}</p>
-        </section>
+        </section>}
       </> }] : [])
   ];
 
@@ -1178,10 +1055,10 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             </>}
             {tool === 'textcard' && <>
               <p className="comic-assets-note">
-                {freeLayout && textHistoryTarget === 'main' ? '点击加入图层，再点移出' : `点击图片用作${textHistoryTarget === 'main' ? '卡片配图' : '发布者头像'}`}
-                {textHistoryTarget === 'publisher' && <button type="button" className="quiet small" onClick={() => setTextHistoryTarget('main')}>改为用于配图</button>}
+                {freeLayout && historyTarget.kind !== 'publisher' ? '点击加入图层，再点移出' : `点击图片用作${historyTarget.kind === 'publisher' ? '发布者头像' : '卡片配图'}`}
+                {historyTarget.kind === 'publisher' && <button type="button" className="quiet small" onClick={() => setHistoryTarget({ kind: 'main' })}>改为用于配图</button>}
               </p>
-              <HistoryList items={shownHistoryImages} draggable active={active} picked={freeLayout && textHistoryTarget === 'main' ? addedHistoryFiles : undefined}
+              <HistoryList items={shownHistoryImages} draggable active={active} picked={freeLayout && historyTarget.kind !== 'publisher' ? addedHistoryFiles : undefined}
                 resetKey={activeHistoryDay} emptyText={historyEmptyText}
                 onPick={file => void chooseTextHistoryImage(file)}
                 onMenu={(event, file) => thumbMenu.open(event, file)}/>
@@ -1332,82 +1209,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
                 ? <span className="comic-like-text"><b>{likers.join('，')}</b>{' '}<b className="comic-like-suffix">点赞了此帖</b></span>
                 : <b>点赞</b>}
             </div>
-            {!liveHook.live.enabled && (card.comments.length > 0 || commentDraft !== null) && <div className={`comic-comment-float${commentEdit != null ? ' is-editing' : ''}`}>
-              {card.comments.map((c, i) => <div className={`comic-comment${c.replyTo ? ' is-reply' : ''}${commentEdit === i ? ' is-editing' : ''}`} key={i}>
-                <div className={`comic-avatar-drop${drop.target === `comment-preview-${i}` ? ' is-drag-over' : ''}`}
-                  title="点击编辑这条评论（换人物 / 换头像）"
-                  onClick={() => openCommentEdit(i)}
-                  onDragOver={e => drop.over(e, `comment-preview-${i}`)} onDragLeave={e => drop.leave(e, `comment-preview-${i}`)}
-                  onDrop={e => void drop.drop(e, `comment-preview-${i}`, async files => cropCommentAvatar(i, await readImage(files[0])), file => void dropHistoryAvatar(file, avatar => cropCommentAvatar(i, avatar)))}>
-                  <Avatar src={c.avatar} name={c.username}/>
-                </div>
-                <div className="comic-comment-body">
-                  {inlineEdit?.field === 'commentName' && inlineEdit.index === i
-                    ? <input className="comic-name-inline" aria-label={`编辑评论者 ${i + 1}`} autoFocus value={inlineEdit.draft}
-                        onChange={event => setInlineEdit({ field: 'commentName', index: i, draft: event.target.value })}
-                        onKeyDown={event => {
-                          if (event.key === 'Enter') { event.preventDefault(); commitEdit(); }
-                          else if (event.key === 'Escape') { event.preventDefault(); cancelEdit.current = true; setInlineEdit(null); }
-                        }}
-                        onBlur={commitEdit} />
-                    : <b title="双击修改评论者名字" onDoubleClick={event => {
-                        event.stopPropagation();
-                        startInline({ field: 'commentName', index: i, draft: c.username });
-                      }}>{c.username || '读者'}</b>}
-                  {inlineEdit?.field === 'commentText' && inlineEdit.index === i
-                    ? <textarea className="comic-comment-inline" rows={2} autoFocus
-                        aria-label={`编辑评论 ${i + 1}`}
-                        value={inlineEdit.draft}
-                        onChange={event => setInlineEdit({ field: 'commentText', index: i, draft: event.target.value })}
-                        onKeyDown={event => {
-                          if (event.key === 'Enter') { event.preventDefault(); commitEdit(); }
-                          else if (event.key === 'Escape') { event.preventDefault(); cancelEdit.current = true; setInlineEdit(null); }
-                        }}
-                        onBlur={commitEdit} />
-                    : commentEdit === i ? null : <span title="双击编辑评论" onDoubleClick={() => startInline({ field: 'commentText', index: i, draft: c.text })}>
-                        {c.replyTo && <em className="comic-reply-to">回复 @{c.replyTo}：</em>}<CensoredText text={c.text} size={12}/>
-                      </span>}
-                  {commentEdit === i && <CommentInlineEditor
-                    index={i}
-                    comment={c}
-                    presets={characters}
-                    onClose={() => setCommentEdit(null)}
-                    onApply={person => applyCommenter(i, person)}
-                    onAvatar={avatar => cropCommentAvatar(i, avatar)}
-                    onHistoryFile={file => void dropHistoryAvatar(file, avatar => cropCommentAvatar(i, avatar))}
-                    onText={text => patchComment(i, { text })}
-                    onRename={renameComicPerson}
-                    onRemovePerson={removePerson}
-                    onPickHistory={() => openHistory({ kind: 'comment', index: i })}
-                    onReply={() => { const at = replyTarget(i); addReply(i); openCommentEdit(at); }}
-                    onCancelReply={() => patchComment(i, { replyTo: undefined })}
-                    onRemove={() => { removeComment(i); setCommentEdit(null); }}
-                  />}
-                </div>
-                <div className="comic-comment-tools">
-                  <button type="button" aria-label={`编辑评论 ${i + 1}`} title="编辑这条评论：换人物 / 换头像 / 回复 / 删除"
-                    onClick={() => openCommentEdit(i)}><Pencil size={12}/></button>
-                </div>
-              </div>)}
-              {commentDraft !== null && <div className="comic-comment is-new">
-                <span className="comic-avatar comic-avatar-fallback">我</span>
-                <input className="comic-comment-inline" autoFocus placeholder="写一条评论，回车发送" aria-label="新评论"
-                  value={commentDraft}
-                  onChange={event => setCommentDraft(event.target.value)}
-                  onKeyDown={event => {
-                    if (event.key === 'Enter') { event.preventDefault(); commitComment(); }
-                    else if (event.key === 'Escape') { event.preventDefault(); cancelComment.current = true; setCommentDraft(null); }
-                  }}
-                  onBlur={() => {
-                    if (cancelComment.current) { cancelComment.current = false; return; }
-                    commitComment();
-                  }} />
-              </div>}
-            </div>}
-            {!liveHook.live.enabled && <div className="comic-comment-links">
-              {card.comments.length > 0 ? <small>查看全部评论</small> : <span />}
-              {commentDraft === null && <button type="button" className="comic-add-comment" onClick={() => setCommentDraft('')}>＋ 添加评论</button>}
-            </div>}
+            {commentsPanel}
           </div>
         </article>}
 
@@ -1517,30 +1319,57 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
                 : <button type="button" onClick={() => uploadRef.current?.click()}><ImagePlus size={20}/><span>选择图片，或拖入图片</span></button>}
             </div>
             <div className="text-card-side">
-              <div className="text-card-author">
-                {textAvatar ? <img className="comic-avatar" src={textAvatar} alt={textUsername || '发布者'}/> : <span className="comic-avatar comic-avatar-fallback">{(textUsername || '•').slice(0, 1)}</span>}
-                <b>{textUsername || '画师名称'}</b>
-              </div>
-              {bodyDraft === null
-                ? <p className="text-card-body" title="双击编辑正文" onDoubleClick={() => { cancelBody.current = false; setBodyDraft(textBody); }}><CensoredText text={textBody} size={14}/></p>
-                : <textarea className="text-card-body text-card-body-inline" aria-label="编辑正文" autoFocus
-                    rows={Math.min(12, Math.max(3, bodyDraft.split('\n').length + 1))}
-                    value={bodyDraft}
-                    onChange={event => setBodyDraft(event.target.value)}
+              {!liveHook.live.enabled && <div className="text-card-author">
+                <div className={`comic-avatar-drop${drop.target === 'text-publisher' ? ' is-drag-over' : ''}`}
+                  title="拖入图片上传或替换头像，也可拖入生成历史图片；按圆形自由裁剪"
+                  onDragOver={event => drop.over(event, 'text-publisher')} onDragLeave={event => drop.leave(event, 'text-publisher')}
+                  onDrop={event => void drop.drop(event, 'text-publisher',
+                    async files => cropPublisherAvatar(await readImage(files[0])),
+                    file => void dropHistoryAvatar(file, cropPublisherAvatar))}>
+                  <Avatar src={card.avatar} name={card.username}/>
+                </div>
+                {inlineEdit?.field === 'publisherName'
+                  ? <input className="comic-name-inline" aria-label="编辑发布者名字" autoFocus value={inlineEdit.draft}
+                      onChange={event => setInlineEdit({ field: 'publisherName', draft: event.target.value })}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter') { event.preventDefault(); commitEdit(); }
+                        else if (event.key === 'Escape') { event.preventDefault(); cancelEdit.current = true; setInlineEdit(null); }
+                      }}
+                      onBlur={commitEdit} />
+                  : <b title="双击修改发布者名字" onDoubleClick={() => startInline({ field: 'publisherName', draft: card.username })}>{card.username || '画师名称'}</b>}
+              </div>}
+              {card.title.trim() && (inlineEdit?.field === 'title'
+                ? <input className="comic-title-inline" aria-label="编辑标题" autoFocus value={inlineEdit.draft}
+                    onChange={event => setInlineEdit({ field: 'title', draft: event.target.value })}
                     onKeyDown={event => {
-                      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); setTextBody(bodyDraft); setBodyDraft(null); }
-                      else if (event.key === 'Escape') { event.preventDefault(); cancelBody.current = true; setBodyDraft(null); }
+                      if (event.key === 'Enter') { event.preventDefault(); commitEdit(); }
+                      else if (event.key === 'Escape') { event.preventDefault(); cancelEdit.current = true; setInlineEdit(null); }
                     }}
-                    onBlur={() => {
-                      if (cancelBody.current) { cancelBody.current = false; setBodyDraft(null); return; }
-                      setTextBody(bodyDraft); setBodyDraft(null);
-                    }}/>}
-              <div className={`text-card-like${textLikers.length ? ' is-liked' : ''}`}>
+                    onBlur={commitEdit}/>
+                : <strong className="text-card-title" title="点击编辑标题" onClick={() => startInline({ field: 'title', draft: card.title })}>
+                    <CensoredText text={card.title} size={16}/>
+                  </strong>)}
+              {inlineEdit?.field === 'body'
+                ? <textarea className="text-card-body text-card-body-inline" aria-label="编辑正文" autoFocus
+                    rows={Math.min(12, Math.max(3, inlineEdit.draft.split('\n').length + 1))}
+                    value={inlineEdit.draft}
+                    onChange={event => setInlineEdit({ field: 'body', draft: event.target.value })}
+                    onKeyDown={event => {
+                      // 正文是多段的：Enter 换行，Ctrl/⌘+Enter 或失焦存回，Esc 丢弃。
+                      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); commitEdit(); }
+                      else if (event.key === 'Escape') { event.preventDefault(); cancelEdit.current = true; setInlineEdit(null); }
+                    }}
+                    onBlur={commitEdit}/>
+                : <p className="text-card-body" title="点击编辑正文" onClick={() => startInline({ field: 'body', draft: card.body })}>
+                    {card.body.trim() ? <CensoredText text={card.body} size={14}/> : <span className="comic-caption-placeholder">点击添加正文</span>}
+                  </p>}
+              <div className={`text-card-like${likers.length ? ' is-liked' : ''}`}>
                 <span className="text-card-like-circle"><LikeGlyph size={36}/></span>
-                {textLikers.length
-                  ? <span className="text-card-like-text"><b>{textLikers.join('，')}</b>{' '}<b className="text-card-like-suffix">点赞了此帖</b></span>
+                {likers.length
+                  ? <span className="text-card-like-text"><b>{likers.join('，')}</b>{' '}<b className="text-card-like-suffix">点赞了此帖</b></span>
                   : <b>点赞</b>}
               </div>
+              {!liveHook.live.enabled && commentsPanel}
             </div>
           </div>
         </article>}
@@ -1579,8 +1408,4 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
       items={[{ key: 'folder', label: '打开所在文件夹' }]}
       onPick={thumbMenu.pick} onClose={thumbMenu.close} />
   </div>;
-}
-
-function Avatar({ src, name }: { src: string; name: string }) {
-  return src ? <img className="comic-avatar" src={src}/> : <span className="comic-avatar comic-avatar-fallback">{name.slice(0, 1) || '•'}</span>;
 }

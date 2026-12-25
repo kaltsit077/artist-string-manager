@@ -359,6 +359,77 @@ export function comicGap(value?: number): number {
   return Math.min(40, Math.round(num));
 }
 
+type MeasuredComment = {
+  lines: WrappedLine[];
+  indent: number;
+  prefix: string;
+  prefixW: number;
+  height: number;
+};
+
+/** 评论量高：竖版漫画卡与横版文字卡共用一份字号、缩进和回复层级口径。 */
+function measureComments(ctx: CanvasRenderingContext2D, comments: ComicCardData['comments'], width: number, liveEnabled?: boolean): MeasuredComment[] {
+  ctx.save();
+  ctx.font = '12px sans-serif';
+  const textWidth = width - COMMENT_PAD * 2 - COMMENT_AVATAR - 8 - 4;
+  const list = liveEnabled ? [] : comments.map(cm => {
+    const indent = cm.replyTo ? REPLY_INDENT : 0;
+    const prefix = cm.replyTo ? `回复 @${cm.replyTo}：` : '';
+    const prefixW = prefix ? ctx.measureText(prefix).width : 0;
+    const lineWidth = textWidth - indent;
+    const lines = wrapLines(ctx, plainText(cm.text || ''), lineWidth, Math.max(80, lineWidth - prefixW));
+    return { lines, indent, prefix, prefixW, height: Math.max(52, 30 + lines.length * COMMENT_LH + 4) };
+  });
+  ctx.restore();
+  return list;
+}
+
+function commentBlockHeight(items: MeasuredComment[]): number {
+  return items.length ? COMMENT_PAD * 2 + items.reduce((sum, item) => sum + item.height, 0) : 0;
+}
+
+/** 评论绘制：一级无底色、二级回复浅蓝底；两份卡片导出与预览同形。 */
+async function paintComments(
+  ctx: CanvasRenderingContext2D,
+  comments: ComicCardData['comments'],
+  items: MeasuredComment[],
+  x: number, y: number, width: number,
+  exclude?: ExportExclude
+) {
+  let cy = y + COMMENT_PAD;
+  for (let n = 0; n < items.length; n++) {
+    const cm = comments[n];
+    const item = items[n];
+    // 回复比父评论整体右移，头像、名字、正文一起缩进。
+    const left = x + COMMENT_PAD + item.indent;
+    if (cm.replyTo) {
+      ctx.fillStyle = COMMENT_REPLY_BG;
+      rounded(ctx, left - 8, cy - 6, width - COMMENT_PAD * 2 - item.indent + 8, item.height - 2, 10);
+      ctx.fill();
+    }
+    const nameX = left + COMMENT_AVATAR + 8;
+    await avatar(ctx, cm.avatar, cm.username, left, cy, COMMENT_AVATAR);
+    ctx.fillStyle = '#222'; ctx.font = '600 12px sans-serif';
+    ctx.fillText(cm.username || '读者', nameX, cy + 12);
+    ctx.font = '12px sans-serif';
+    if (item.prefix) {
+      ctx.fillStyle = '#8a8276';
+      ctx.fillText(item.prefix, nameX, cy + 30);
+    }
+    ctx.fillStyle = '#555';
+    item.lines.forEach((line, i) => {
+      if (!line.text) return;
+      ctx.fillText(line.text, i === 0 && item.prefix ? nameX + item.prefixW : nameX, cy + 30 + i * COMMENT_LH);
+    });
+    // 评论里的打码同样按行量：第一行要让开「回复 @某某：」那段前缀。
+    if (!exclude?.marks) await paperMosaic(ctx, censorRects(ctx, item.lines, censorRanges(cm.text), {
+      font: '12px sans-serif', lineTop: cy + 30, lineHeight: COMMENT_LH, size: 12,
+      lineX: i => nameX + (i === 0 && item.prefix ? item.prefixW : 0)
+    }), paperCell(12));
+    cy += item.height;
+  }
+}
+
 /** 先量后排：图片框 → 标题 → 正文 → 红心 → 点赞行 → 评论，卡片高度跟着内容长。 */
 function layoutComicCard(ctx: CanvasRenderingContext2D, data: ComicCardData): ComicLayout {
   ctx.save();
@@ -384,22 +455,11 @@ function layoutComicCard(ctx: CanvasRenderingContext2D, data: ComicCardData): Co
   const likeExtra = Math.max(0, likeRows.length * LIKE_TEXT_LH - LIKE_SIZE);
   const commentTop = likeY + LIKE_SIZE + likeExtra + 20;
 
-  ctx.font = '13px sans-serif';
-  const textWidth = COMMENT_W - COMMENT_PAD * 2 - COMMENT_AVATAR - 8 - 4;
   // 直播外观开启时评论区由画面上的弹幕取代：卡片不再排评论（高度、导出都跟着收掉）。
-  const comments = data.live?.enabled ? [] : data.comments.map(cm => {
-    const indent = cm.replyTo ? REPLY_INDENT : 0;
-    const prefix = cm.replyTo ? `回复 @${cm.replyTo}：` : '';
-    const prefixW = prefix ? ctx.measureText(prefix).width : 0;
-    const width = textWidth - indent;
-    const lines = wrapLines(ctx, plainText(cm.text || ''), width, Math.max(80, width - prefixW));
-    return { lines, indent, prefix, prefixW, height: Math.max(52, 30 + lines.length * COMMENT_LH + 4) };
-  });
+  const comments = measureComments(ctx, data.comments, COMMENT_W, data.live?.enabled);
   ctx.restore();
 
-  const commentHeight = comments.length
-    ? COMMENT_PAD * 2 + comments.reduce((sum, item) => sum + item.height, 0)
-    : 0;
+  const commentHeight = commentBlockHeight(comments);
   // 有评论时卡片底部还有一行「查看全部评论」，预览与导出都留同样的位置。
   const height = commentTop + commentHeight + (commentHeight ? 12 + 12 : 0) + 22;
 
@@ -515,40 +575,7 @@ export async function renderComicCard(data: ComicCardData, multiplier = 1, exclu
   // 点赞行：未点赞是灰色描边，已点赞换成青色实心并写出所有点赞的人。
   drawLikeRow(ctx, LIKE_X, layout.likeY, LIKE_SIZE, eff.likedBy);
 
-  // 评论区不带底色：一级评论直接落在白卡上；只有二级回复有浅蓝底。
-  let cy = layout.commentTop + COMMENT_PAD;
-  for (let n = 0; n < layout.comments.length; n++) {
-    const cm = eff.comments[n];
-    const item = layout.comments[n];
-    // 回复比父评论整体右移，头像、名字、正文一起缩进。
-    const left = COMMENT_X + COMMENT_PAD + item.indent;
-    if (cm.replyTo) {
-      // 浅蓝块从缩进后的位置开始，右边缘对齐评论区内容区；与预览 .comic-comment.is-reply 同形。
-      ctx.fillStyle = COMMENT_REPLY_BG;
-      rounded(ctx, left - 8, cy - 6, COMMENT_W - COMMENT_PAD * 2 - item.indent + 8, item.height - 2, 10);
-      ctx.fill();
-    }
-    const nameX = left + COMMENT_AVATAR + 8;
-    await avatar(ctx, cm.avatar, cm.username, left, cy, COMMENT_AVATAR);
-    ctx.fillStyle = '#222'; ctx.font = '600 12px sans-serif';
-    ctx.fillText(cm.username || '读者', nameX, cy + 12);
-    ctx.font = '12px sans-serif';
-    if (item.prefix) {
-      ctx.fillStyle = '#8a8276';
-      ctx.fillText(item.prefix, nameX, cy + 30);
-    }
-    ctx.fillStyle = '#555';
-    item.lines.forEach((line, i) => {
-      if (!line.text) return;
-      ctx.fillText(line.text, i === 0 && item.prefix ? nameX + item.prefixW : nameX, cy + 30 + i * COMMENT_LH);
-    });
-    // 评论里的打码同样按行量：第一行要让开「回复 @某某：」那段前缀。
-    if (!exclude?.marks) await paperMosaic(ctx, censorRects(ctx, item.lines, censorRanges(cm.text), {
-      font: '12px sans-serif', lineTop: cy + 30, lineHeight: COMMENT_LH, size: 12,
-      lineX: i => nameX + (i === 0 && item.prefix ? item.prefixW : 0)
-    }), paperCell(12));
-    cy += item.height;
-  }
+  await paintComments(ctx, eff.comments, layout.comments, COMMENT_X, layout.commentTop, COMMENT_W, exclude);
 
   if (layout.commentHeight) {
     ctx.fillStyle = '#9a9289';
@@ -581,12 +608,15 @@ export type TextCardImageData = {
   live?: LiveOverlay | null;
 };
 
+/** 与漫画动态卡片共用同一份内容字段：发布者、标题、正文、点赞、评论只存一份，切换版式不丢。 */
 export type TextCardData = TextCardImageData & {
   avatar: string;
   username: string;
+  title?: string;
   body: string;
   /** 点赞者名字：空数组是「未点赞」，有名字就是「甲，乙，丙 点赞了此帖」。 */
   likedBy?: string[];
+  comments?: ComicCardData['comments'];
 };
 
 /** 文字卡片配图区的场景：预览与导出共用的一份几何（与卡片同一套 Scene / paintScene）。 */
@@ -620,17 +650,29 @@ const TEXT_LIKE_TEXT_MAX = TEXT_W - (TEXT_SIDE_X + TEXT_LIKE_SIZE + 14) - 28;
 
 function layoutTextCard(ctx: CanvasRenderingContext2D, data: TextCardData) {
   ctx.save();
+  const title = plainText(String(data.title || '').trim());
+  ctx.font = `700 ${TITLE_SIZE}px sans-serif`;
+  const titleLines = title ? wrapLines(ctx, title, TEXT_SIDE_W) : [];
   ctx.font = `${TEXT_BODY_SIZE}px sans-serif`;
   const lines = String(data.body || '').trim() ? wrapLines(ctx, plainText(data.body), TEXT_SIDE_W) : [];
-  ctx.restore();
-  const bodyBottom = TEXT_BODY_TOP + Math.max(0, lines.length - 1) * TEXT_BODY_LH + TEXT_BODY_SIZE;
+  const titleTop = TEXT_BODY_TOP;
+  const bodyTop = titleLines.length ? titleTop + (titleLines.length - 1) * TITLE_LH + TITLE_SIZE + 8 : TEXT_BODY_TOP;
+  const bodyBottom = bodyTop + Math.max(0, lines.length - 1) * TEXT_BODY_LH + TEXT_BODY_SIZE;
   // 点赞行按内容长高：名字多时会换行，卡片底部跟着加高。
   const likeRows = layoutLikeText(ctx, TEXT_LIKE_TEXT_SIZE, TEXT_LIKE_TEXT_MAX, likerNames(data.likedBy));
   const likeHeight = Math.max(TEXT_LIKE_SIZE, likeRows.length * LIKE_TEXT_LH);
-  // 底部只留一个和预览一致的 padding，卡片高度才和实时预览对得上。
-  const height = Math.max(TEXT_IMAGE.y + TEXT_IMAGE.h, bodyBottom) + TEXT_PAD + (likeHeight - TEXT_LIKE_SIZE);
-  const likeY = height - 20 - likeHeight;
-  return { height, lines, likeY };
+  const comments = measureComments(ctx, data.comments || [], TEXT_SIDE_W, data.live?.enabled);
+  const commentHeight = commentBlockHeight(comments);
+  ctx.restore();
+  const baseBottom = Math.max(TEXT_IMAGE.y + TEXT_IMAGE.h, bodyBottom);
+  const likeY = Math.max(bodyBottom + 16, baseBottom - 28);
+  const likeBottom = likeY + likeHeight;
+  const commentTop = likeBottom + 14;
+  // 评论接在点赞下方；有评论时底部多留一行「查看全部评论」与预览一致。
+  const height = commentHeight
+    ? commentTop + commentHeight + 24 + TEXT_PAD
+    : Math.max(baseBottom + TEXT_PAD, likeBottom + 20);
+  return { height, titleTop, titleLines, lines, bodyTop, likeY, commentTop, commentHeight, comments };
 }
 
 export async function renderTextCard(data: TextCardData, multiplier = 1, exclude?: ExportExclude): Promise<ComicCardRender> {
@@ -676,15 +718,28 @@ export async function renderTextCard(data: TextCardData, multiplier = 1, exclude
   ctx.font = '600 16px sans-serif';
   ctx.fillText(eff.username || '画师名称', TEXT_SIDE_X + size + 12, 108);
 
+  ctx.fillStyle = '#1d1d1d';
+  ctx.font = `700 ${TITLE_SIZE}px sans-serif`;
+  layout.titleLines.forEach((line, i) => ctx.fillText(line.text, TEXT_SIDE_X, layout.titleTop + i * TITLE_LH));
+  if (!exclude?.marks && layout.titleLines.length) await paperMosaic(ctx, censorRects(ctx, layout.titleLines, censorRanges(eff.title || ''), {
+    font: `700 ${TITLE_SIZE}px sans-serif`, lineTop: layout.titleTop, lineHeight: TITLE_LH, size: TITLE_SIZE, lineX: () => TEXT_SIDE_X
+  }), paperCell(TITLE_SIZE));
+
   ctx.fillStyle = '#333';
   ctx.font = `${TEXT_BODY_SIZE}px sans-serif`;
-  layout.lines.forEach((line, i) => ctx.fillText(line.text, TEXT_SIDE_X, TEXT_BODY_TOP + i * TEXT_BODY_LH));
+  layout.lines.forEach((line, i) => ctx.fillText(line.text, TEXT_SIDE_X, layout.bodyTop + i * TEXT_BODY_LH));
   // 正文里的 ||…|| 打码：白纸上没有像素可采，交给 mosaic 的中性灰块。
   if (!exclude?.marks) await paperMosaic(ctx, censorRects(ctx, layout.lines, censorRanges(eff.body), {
-    font: `${TEXT_BODY_SIZE}px sans-serif`, lineTop: TEXT_BODY_TOP, lineHeight: TEXT_BODY_LH, size: TEXT_BODY_SIZE, lineX: () => TEXT_SIDE_X
+    font: `${TEXT_BODY_SIZE}px sans-serif`, lineTop: layout.bodyTop, lineHeight: TEXT_BODY_LH, size: TEXT_BODY_SIZE, lineX: () => TEXT_SIDE_X
   }), paperCell(TEXT_BODY_SIZE));
 
   drawLikeRow(ctx, TEXT_SIDE_X, layout.likeY, TEXT_LIKE_SIZE, eff.likedBy, TEXT_LIKE_TEXT_SIZE, TEXT_LIKE_TEXT_MAX);
+  if (layout.commentHeight) {
+    await paintComments(ctx, eff.comments || [], layout.comments, TEXT_SIDE_X, layout.commentTop, TEXT_SIDE_W, exclude);
+    ctx.fillStyle = '#9a9289';
+    ctx.font = '12px sans-serif';
+    ctx.fillText('查看全部评论', TEXT_SIDE_X, layout.commentTop + layout.commentHeight + 16);
+  }
   ctx.restore();
   const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b || new Blob()), 'image/png'));
   return { blob, width: canvas.width, height: canvas.height };
