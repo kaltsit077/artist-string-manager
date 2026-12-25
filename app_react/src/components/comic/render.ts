@@ -432,11 +432,27 @@ export function cardScene(data: ComicCardData): Scene {
 
 export type ComicCardRender = { blob: Blob; width: number; height: number };
 
-export async function renderComicCard(data: ComicCardData, multiplier = 1): Promise<ComicCardRender> {
+/**
+ * 导出时可排除的画面层（可多选，只影响本次导出的渲染，不改编辑态）：
+ * `text` 去掉图片上的文字图层；`marks` 去掉涂抹打码与正文 ||…|| 的纸面马赛克（露出原文）。
+ */
+export type ExportExclude = { text?: boolean; marks?: boolean };
+
+function filterExportData<T extends { textLayers?: ComicTextLayer[]; marks?: SceneMark[] }>(data: T, exclude?: ExportExclude): T {
+  if (!exclude?.text && !exclude?.marks) return data;
+  return {
+    ...data,
+    ...(exclude.text ? { textLayers: [] } : {}),
+    ...(exclude.marks ? { marks: [] } : {})
+  };
+}
+
+export async function renderComicCard(data: ComicCardData, multiplier = 1, exclude?: ExportExclude): Promise<ComicCardRender> {
+  const eff = filterExportData(data, exclude);
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d')!;
   // canvas 一改尺寸上下文就会被重置，所以排版必须在 resize 之前量完。
-  const layout = layoutComicCard(ctx, data);
+  const layout = layoutComicCard(ctx, eff);
   canvas.width = CARD_W * multiplier;
   canvas.height = layout.height * multiplier;
   ctx.scale(multiplier, multiplier);
@@ -455,7 +471,7 @@ export async function renderComicCard(data: ComicCardData, multiplier = 1): Prom
   const box = { x: 0, y: FRAME_TOP, w: FRAME_W, h: layout.frameH };
   // 图片区整体交给 scene：预览与导出同一个绘制函数，图片、文字、打码都在里面算一遍。
   // 按倍率画到独立 canvas 再贴回，导出 2× / 4× 时不会被二次重采样糊掉。
-  const scene = cardScene(data);
+  const scene = cardScene(eff);
   const frameCanvas = document.createElement('canvas');
   frameCanvas.width = Math.max(1, Math.round(FRAME_W * multiplier));
   frameCanvas.height = Math.max(1, Math.round(layout.frameH * multiplier));
@@ -469,16 +485,16 @@ export async function renderComicCard(data: ComicCardData, multiplier = 1): Prom
 
   // 发布者：压在图左上，头像不描边，名字用白字 + 阴影从画面里分离出来。
   // 直播外观开启时这块让位给 ● 频道名，不叠加（预览 DOM 与导出同一规则）。
-  if (!data.live?.enabled) {
-    const size = comicAvatarSize(data.avatarSize);
+  if (!eff.live?.enabled) {
+    const size = comicAvatarSize(eff.avatarSize);
     const avatarX = 20, avatarY = FRAME_TOP + 16;
-    await avatar(ctx, data.avatar, data.username, avatarX, avatarY, size);
+    await avatar(ctx, eff.avatar, eff.username, avatarX, avatarY, size);
     ctx.save();
     ctx.fillStyle = '#fff';
     ctx.font = '600 15px sans-serif';
     ctx.shadowColor = 'rgba(0,0,0,.72)'; ctx.shadowBlur = 6; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 1;
     const nameX = avatarX + size + 10;
-    ctx.fillText(data.username || '画师名称', nameX, avatarY + size * 0.64, Math.max(60, CARD_W - nameX - 16));
+    ctx.fillText(eff.username || '画师名称', nameX, avatarY + size * 0.64, Math.max(60, CARD_W - nameX - 16));
     ctx.restore();
   }
 
@@ -489,20 +505,20 @@ export async function renderComicCard(data: ComicCardData, multiplier = 1): Prom
   ctx.fillStyle = '#4a4a4a';
   layout.bodyLines.forEach((line, i) => ctx.fillText(line.text, CAPTION_X, layout.bodyTop + i * BODY_LH));
   // 标题与正文里 ||…|| 夹住的那几段盖马赛克：位置按行量出来，和没打码时的排版一模一样。
-  await paperMosaic(ctx, censorRects(ctx, layout.titleLines, censorRanges(data.title), {
+  if (!exclude?.marks) await paperMosaic(ctx, censorRects(ctx, layout.titleLines, censorRanges(eff.title), {
     font: `700 ${TITLE_SIZE}px sans-serif`, lineTop: layout.titleTop, lineHeight: TITLE_LH, size: TITLE_SIZE, lineX: () => CAPTION_X
   }), paperCell(TITLE_SIZE));
-  await paperMosaic(ctx, censorRects(ctx, layout.bodyLines, censorRanges(data.body), {
+  if (!exclude?.marks) await paperMosaic(ctx, censorRects(ctx, layout.bodyLines, censorRanges(eff.body), {
     font: `${BODY_SIZE}px sans-serif`, lineTop: layout.bodyTop, lineHeight: BODY_LH, size: BODY_SIZE, lineX: () => CAPTION_X
   }), paperCell(BODY_SIZE));
 
   // 点赞行：未点赞是灰色描边，已点赞换成青色实心并写出所有点赞的人。
-  drawLikeRow(ctx, LIKE_X, layout.likeY, LIKE_SIZE, data.likedBy);
+  drawLikeRow(ctx, LIKE_X, layout.likeY, LIKE_SIZE, eff.likedBy);
 
   // 评论区不带底色：一级评论直接落在白卡上；只有二级回复有浅蓝底。
   let cy = layout.commentTop + COMMENT_PAD;
   for (let n = 0; n < layout.comments.length; n++) {
-    const cm = data.comments[n];
+    const cm = eff.comments[n];
     const item = layout.comments[n];
     // 回复比父评论整体右移，头像、名字、正文一起缩进。
     const left = COMMENT_X + COMMENT_PAD + item.indent;
@@ -527,7 +543,7 @@ export async function renderComicCard(data: ComicCardData, multiplier = 1): Prom
       ctx.fillText(line.text, i === 0 && item.prefix ? nameX + item.prefixW : nameX, cy + 30 + i * COMMENT_LH);
     });
     // 评论里的打码同样按行量：第一行要让开「回复 @某某：」那段前缀。
-    await paperMosaic(ctx, censorRects(ctx, item.lines, censorRanges(cm.text), {
+    if (!exclude?.marks) await paperMosaic(ctx, censorRects(ctx, item.lines, censorRanges(cm.text), {
       font: '12px sans-serif', lineTop: cy + 30, lineHeight: COMMENT_LH, size: 12,
       lineX: i => nameX + (i === 0 && item.prefix ? item.prefixW : 0)
     }), paperCell(12));
@@ -617,10 +633,11 @@ function layoutTextCard(ctx: CanvasRenderingContext2D, data: TextCardData) {
   return { height, lines, likeY };
 }
 
-export async function renderTextCard(data: TextCardData, multiplier = 1): Promise<ComicCardRender> {
+export async function renderTextCard(data: TextCardData, multiplier = 1, exclude?: ExportExclude): Promise<ComicCardRender> {
+  const eff = filterExportData(data, exclude);
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d')!;
-  const layout = layoutTextCard(ctx, data);
+  const layout = layoutTextCard(ctx, eff);
   canvas.width = TEXT_W * multiplier;
   canvas.height = layout.height * multiplier;
   ctx.scale(multiplier, multiplier);
@@ -648,26 +665,26 @@ export async function renderTextCard(data: TextCardData, multiplier = 1): Promis
   rounded(ctx, TEXT_IMAGE.x, TEXT_IMAGE.y, TEXT_IMAGE.w, TEXT_IMAGE.h, TEXT_IMAGE.r);
   ctx.clip();
   ctx.translate(TEXT_IMAGE.x, TEXT_IMAGE.y);
-  const scene = textCardScene(data);
+  const scene = textCardScene(eff);
   const images = await Promise.all(scene.pictures.map(picture => loadImage(picture.src)));
   await paintScene(ctx, scene, images);
   ctx.restore();
 
   const size = 44;
-  await avatar(ctx, data.avatar, data.username, TEXT_SIDE_X, 80, size);
+  await avatar(ctx, eff.avatar, eff.username, TEXT_SIDE_X, 80, size);
   ctx.fillStyle = '#202020';
   ctx.font = '600 16px sans-serif';
-  ctx.fillText(data.username || '画师名称', TEXT_SIDE_X + size + 12, 108);
+  ctx.fillText(eff.username || '画师名称', TEXT_SIDE_X + size + 12, 108);
 
   ctx.fillStyle = '#333';
   ctx.font = `${TEXT_BODY_SIZE}px sans-serif`;
   layout.lines.forEach((line, i) => ctx.fillText(line.text, TEXT_SIDE_X, TEXT_BODY_TOP + i * TEXT_BODY_LH));
   // 正文里的 ||…|| 打码：白纸上没有像素可采，交给 mosaic 的中性灰块。
-  await paperMosaic(ctx, censorRects(ctx, layout.lines, censorRanges(data.body), {
+  if (!exclude?.marks) await paperMosaic(ctx, censorRects(ctx, layout.lines, censorRanges(eff.body), {
     font: `${TEXT_BODY_SIZE}px sans-serif`, lineTop: TEXT_BODY_TOP, lineHeight: TEXT_BODY_LH, size: TEXT_BODY_SIZE, lineX: () => TEXT_SIDE_X
   }), paperCell(TEXT_BODY_SIZE));
 
-  drawLikeRow(ctx, TEXT_SIDE_X, layout.likeY, TEXT_LIKE_SIZE, data.likedBy, TEXT_LIKE_TEXT_SIZE, TEXT_LIKE_TEXT_MAX);
+  drawLikeRow(ctx, TEXT_SIDE_X, layout.likeY, TEXT_LIKE_SIZE, eff.likedBy, TEXT_LIKE_TEXT_SIZE, TEXT_LIKE_TEXT_MAX);
   ctx.restore();
   const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b || new Blob()), 'image/png'));
   return { blob, width: canvas.width, height: canvas.height };
@@ -734,9 +751,10 @@ export type ImageSceneData = {
  * 图片工具导出：画布 = 拼好后的画面像素（单张即原图尺寸），图片 / 文字 / 打码 / 直播全交给同一个
  * `paintScene`，与预览的 CanvasStage 同一份 Scene，不存在第二套排版或拼接换算。
  */
-export async function renderImageScene(data: ImageSceneData, multiplier = 1): Promise<ComicCardRender> {
-  const width = Math.max(1, Math.round(data.width));
-  const height = Math.max(1, Math.round(data.height));
+export async function renderImageScene(data: ImageSceneData, multiplier = 1, exclude?: ExportExclude): Promise<ComicCardRender> {
+  const eff = filterExportData(data, exclude);
+  const width = Math.max(1, Math.round(eff.width));
+  const height = Math.max(1, Math.round(eff.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(width * multiplier));
   canvas.height = Math.max(1, Math.round(height * multiplier));
@@ -746,20 +764,20 @@ export async function renderImageScene(data: ImageSceneData, multiplier = 1): Pr
   const scene = createScene({
     width,
     height,
-    freeLayout: data.freeLayout,
-    pictures: (data.pictures || [])
+    freeLayout: eff.freeLayout,
+    pictures: (eff.pictures || [])
       .filter(picture => picture && picture.src)
       .map(picture => ({ src: picture.src, offsetX: picture.offsetX, offsetY: picture.offsetY, overlay: picture.overlay, transform: picture.transform })),
-    texts: (data.textLayers || []).map(layer => ({ ...layer })),
-    marks: (data.marks || []).map(mark => ({ ...(mark.kind ? { kind: mark.kind } : {}), width: mark.width, points: mark.points.map(point => ({ ...point })) })),
-    live: data.live ?? null,
+    texts: (eff.textLayers || []).map(layer => ({ ...layer })),
+    marks: (eff.marks || []).map(mark => ({ ...(mark.kind ? { kind: mark.kind } : {}), width: mark.width, points: mark.points.map(point => ({ ...point })) })),
+    live: eff.live ?? null,
     fit: 'cover',
-    scale: data.scale ?? 1,
-    x: data.x ?? 50,
-    y: data.y ?? 50,
-    gap: comicGap(data.gap),
-    direction: data.direction === 'horizontal' ? 'horizontal' : 'vertical',
-    compose: data.compose === 'overlay' ? 'overlay' : 'stitch'
+    scale: eff.scale ?? 1,
+    x: eff.x ?? 50,
+    y: eff.y ?? 50,
+    gap: comicGap(eff.gap),
+    direction: eff.direction === 'horizontal' ? 'horizontal' : 'vertical',
+    compose: eff.compose === 'overlay' ? 'overlay' : 'stitch'
   });
   const imgs = await Promise.all(scene.pictures.map(picture => loadImage(picture.src)));
   await paintScene(ctx, scene, imgs);

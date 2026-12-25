@@ -4,7 +4,7 @@ import {
   CARD_WIDTH, FRAME_FADE_H, FRAME_H_MAX, FRAME_H_MIN, TEXT_CARD_IMAGE,
   cardScene, comicAvatarSize, comicFrameHeight, comicGap, likerNames, loadImage,
   renderComicCard, renderImageScene, renderTextCard, textCardScene,
-  type ComicCardData, type ComicPicture
+  type ComicCardData, type ComicPicture, type ExportExclude
 } from './render';
 import { moveItem, RowDragHandle, useRowDrag } from '../ui/useRowDrag';
 import { TextLayerPanel, useTextLayers } from './TextLayers';
@@ -115,6 +115,11 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     src: string; label: string; commit: (avatar: string) => void;
   } | null>(null);
   const [multiplier, setMultiplier] = useState<1 | 2 | 4>(2);
+  /** 导出时可多选排除图片上的文字图层与打码；只影响导出渲染，不改动编辑态。 */
+  const [exportExclude, setExportExclude] = useState<ExportExclude>({ text: false, marks: false });
+  const toggleExportExclude = (key: 'text' | 'marks') =>
+    setExportExclude(prev => ({ ...prev, [key]: !prev[key] }));
+  const exportExcludeLabel = [exportExclude.text ? '不带文字' : '', exportExclude.marks ? '不带打码' : ''].filter(Boolean).join('、');
   const [preview, setPreview] = useState<ComicPreview | null>(null);
   const [exportNaming, setExportNaming] = useState<ExportNaming>(loadExportNaming);
   /** 序号输入框正在编辑时保留原始数字串（失焦才补齐三位并写回）。 */
@@ -524,9 +529,9 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const applyPublisher = (person: ComicPerson) => { patchCard({ username: person.name, avatar: person.avatar }); upsertPerson(person); };
 
   /** 导出内容就是卡片本身：圆角外透明，不带预览页的灰底。 */
-  const buildComicCard = (images: ComicPicture[] = activePictures, factor = multiplier) => renderComicCard({
+  const buildComicCard = (images: ComicPicture[] = activePictures, factor = multiplier, exclude = exportExclude) => renderComicCard({
     ...card, freeLayout, images, textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live
-  }, factor);
+  }, factor, exclude);
   /** 评论统一从这里改：全部走 setCard 的函数式更新，连续操作不会互相覆盖。 */
   const patchComments = (update: (list: ComicCardData['comments']) => ComicCardData['comments']) =>
     setCard(value => ({ ...value, comments: update(value.comments) }));
@@ -696,15 +701,15 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     const fileName = exportFileNameOf({ base, seq });
     let rendered: { blob: Blob; width: number; height: number };
     if (tool === 'comic') {
-      rendered = await buildComicCard(activePictures, multiplier);
+      rendered = await buildComicCard(activePictures, multiplier, exportExclude);
     } else if (tool === 'image') {
-      rendered = await renderImageScene(imageSceneData(true), multiplier);
+      rendered = await renderImageScene(imageSceneData(true), multiplier, exportExclude);
     } else {
       rendered = await renderTextCard({
         image: textImage, pictures: activePictures, freeLayout, fit: textFit, scale: textScale, x: textPos.x, y: textPos.y,
         textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live,
         avatar: textAvatar, username: textUsername, body: textBody, likedBy: textLikers
-      }, multiplier);
+      }, multiplier, exportExclude);
     }
     setPreview({ src: await blobToDataUrl(rendered.blob), blob: rendered.blob, fileName, width: rendered.width, height: rendered.height });
   };
@@ -723,7 +728,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     setSeqDraft(null);
     if (base !== exportNaming.base) patchExportNaming({ base });
     for (let i = 0; i < batch.length; i++) {
-      const { blob } = await buildComicCard([{ src: batch[i] }], multiplier);
+      const { blob } = await buildComicCard([{ src: batch[i] }], multiplier, exportExclude);
       const url = URL.createObjectURL(blob);
       downloadUrl(url, exportFileNameOf({ base, seq }));
       setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -1194,6 +1199,18 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             </select>
             {tool === 'image' && <span className="comic-bench-export-size">{imageCanvas ? `${imageCanvas.w * multiplier} × ${imageCanvas.h * multiplier} px` : '尚未载入图片'}</span>}
           </label>
+          <div className="comic-export-exclude" role="group" aria-label="导出时排除的画面内容"
+            title="可多选，只影响本次导出的画面；编辑区里的文字与打码仍保留。勾选「不带打码」时正文 ||…|| 会露出原文">
+            <span className="comic-export-exclude-label">导出排除</span>
+            <label className={`comic-export-check${exportExclude.text ? ' is-on' : ''}`}>
+              <input type="checkbox" checked={exportExclude.text} onChange={() => toggleExportExclude('text')}/>
+              不带文字
+            </label>
+            <label className={`comic-export-check${exportExclude.marks ? ' is-on' : ''}`}>
+              <input type="checkbox" checked={exportExclude.marks} onChange={() => toggleExportExclude('marks')}/>
+              不带打码
+            </label>
+          </div>
           <button type="button" className="primary" disabled={!exportReady} onClick={() => void openPreview()}><Download size={15}/> 导出 PNG</button>
           {tool === 'image' && <div className="comic-bench-footer-row">
             <button type="button" className="ghost" disabled={!imageReady || Boolean(sending)} title="传当前画面（含拼接、裁剪与缩放）；文字图层不烘焙，进卡片后仍可继续编辑"
@@ -1509,9 +1526,9 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     </div>
 
     <Modal open={Boolean(preview)} title="导出预览"
-      subtitle={tool === 'image'
+      subtitle={`${tool === 'image'
         ? `${croppedCount ? '裁剪后成像' : '完整画面'}${activePictures.length > 1 ? (compose === 'overlay' ? ` · ${activePictures.length - 1} 张覆盖叠加` : ` · ${activePictures.length} 张${direction === 'horizontal' ? '横排' : '竖排'}拼接`) : ''} · ${preview?.width ?? 0} × ${preview?.height ?? 0} px${preview?.fileName ? ` · ${preview.fileName}` : ''}`
-        : `只导出卡片本身 · ${preview?.width ?? 0} × ${preview?.height ?? 0} px${preview?.fileName ? ` · ${preview.fileName}` : ''}`}
+        : `只导出卡片本身 · ${preview?.width ?? 0} × ${preview?.height ?? 0} px${preview?.fileName ? ` · ${preview.fileName}` : ''}`}${exportExcludeLabel ? ` · 已排除：${exportExcludeLabel}` : ''}`}
       onClose={() => setPreview(null)} size="md"
       footer={<>
         <button type="button" className="ghost" onClick={() => setPreview(null)}>关闭</button>

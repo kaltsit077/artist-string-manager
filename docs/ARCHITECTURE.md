@@ -273,6 +273,14 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 - **两套独立图层**：`ComicCardView` 里普通模板共用 `pictures`，自由拼接另持 `freePictures`；`activePictures = freeLayout ? freePictures : pictures` 与 `setActivePictures` 是所有读取/写入的唯一路由，`freeIndex`、`freeCanvasSize`、`snapPictures` 也只属于自由拼接。切换「自由拼接」只是切操作哪一份，进入前那套画面原样冻结、退出时原样回来；历史点图、本地导入、拖动、裁剪、导出、发送到卡片只作用于当前这套，不再改写另一套的 `offsetX` / `card.scale` / `addMode` 语义。渲染与交互仍复用原有 `scene.ts` / `paint.ts` / `CanvasStage.tsx` / `PictureLayoutPanel.tsx` / `render.ts`，没有第二套几何或绘制链路；切换开关时清掉 `cropTarget` 避免裁剪落到另一套。
 - **头像拖入 / 上传 / 替换统一走圆形自由裁剪**：`PersonField#avatarButton` 除本地 `Files` 外也接收 `COMIC_HISTORY_MIME`（新增 `onHistoryFile`），预览里的 `.comic-avatar-drop`、评论头像、评论编辑条、两处生成历史选头像都汇到 `ComicCardView#openAvatarCrop`；唯一裁剪弹窗 `ImageCropDialog` 增加 `circular` / `defaultRatio`，圆形模式锁 1:1、`CropStage` 显示圆形取景框（`.image-crop-box.is-circular`），确认时复用 `usePictureEditor#applyCrop({ src }, rect)` 烘焙成方形头像（不新增渲染实现），预览 `border-radius: 50%` 与导出 `render.ts#avatar` 的 `ctx.arc` 再按圆形裁切。
 
+## 导出排除层：不带文字 / 不带打码（2026-12-25）
+
+右栏底部导出区（`.comic-export-exclude`）提供「不带文字」「不带打码」两个可多选复选，三模板统一；只影响本次导出的渲染，编辑区里的文字图层与涂抹打码仍保留可继续编辑。
+
+- **唯一实现在 `render.ts`**：`ExportExclude` + `filterExportData` 把 `textLayers` / `marks` 置空，三个导出函数 `renderComicCard` / `renderTextCard` / `renderImageScene` 都接第三参 `exclude`，因此 `openPreview`（三模板）与漫画卡 `exportBatch` 共用同一过滤口径，预览与下载、批量导出一致；`paintScene` 与 `CanvasStage` 不变，不新增第二套绘制链路。
+- **「不带打码」同时让正文 `||…||` 露出原文**：三个导出函数内共 5 处 `paperMosaic`（漫画卡标题/正文/评论、文字卡正文）以 `if (!exclude?.marks)` 门控；`plainText` 排版本就去掉 `||` 标记、只决定盖码位置，故不盖即显示原文。
+- **覆盖范围**：只排除图片上的文字图层与涂抹打码；漫画卡/文字卡的发布者名、标题、正文、评论、点赞名单与直播外观照常导出。`sendTo`（图片工具传到卡片）属编辑态传递，不走排除参数。
+
 ## 直播外观（图片创作可选覆层）
 
 用户 2026-12-17 要求「图片创作加一个直播模式」并给出渲染模板（见 `prototypes/` 同款样式）：给画面套上一层可选的直播间截图外观，预览与导出同一套，关掉即恢复原样；不接真实直播、不联网、不调 AI、不做动画 / 视频导出。模板里没有「正在生成预览 / 第 N 步」底部进度条（那是生图过程中的截图），**不要加回**。

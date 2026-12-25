@@ -428,6 +428,17 @@
 }
 .comic-bench-export select { width: 100%; }
 .comic-bench-export-size { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+/* 导出排除：两项可任意多选，只影响本次导出渲染，不改编辑态 */
+.comic-export-exclude { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-2); font-size: var(--fs-sm); color: var(--text-2); }
+.comic-export-exclude-label { flex: none; color: var(--muted); font-size: var(--fs-xs); }
+.comic-export-check {
+  display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto;
+  height: var(--h-sm); padding: 0 9px; border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--surface-2); cursor: pointer; white-space: nowrap;
+}
+.comic-export-check:hover { border-color: var(--border-strong); }
+.comic-export-check.is-on { border-color: var(--accent-line); background: var(--accent-softer); color: var(--accent-down); }
+.comic-export-check input { width: 13px; height: 13px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .comic-bench-footer > .primary, .comic-bench-footer > .ghost { width: 100%; }
 .comic-bench-footer-row { display: flex; flex-wrap: wrap; gap: var(--gap-2); }
 .comic-bench-footer-row > button { flex: 1 1 110px; height: var(--h-sm); padding: 0 10px; font-size: var(--fs-sm); }
