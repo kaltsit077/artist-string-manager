@@ -782,3 +782,14 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 **导出文件名共用 + 序号可编辑**：右栏底部导出区对三个模板都显示「文件名」行（`.comic-export-name`）：名称输入 + 短横线 + **可编辑的序号输入**（`input.comic-export-name-number`，`inputMode="numeric"`，宽度按位数由内联 `ch` 给出，`comic.css` 里 `.comic-export-name-field input.comic-export-name-number` 去掉边框/背景使其内嵌在 `.png` 前）+ `.png`。`seqDraft` 是编辑中间态：聚焦填入当前数字、失焦或回车 `commitSeqDraft` 写回 `exportNaming.seq`（最小 1、最多 6 位）；`openPreview` 与 `exportBatch` 取 `seqDraft ?? exportNaming.seq`；实际点「下载 PNG」后 `advanceExportSeq()` 加一；批量导出每下载一张 `seq += 1`。系列漫画可保持同一名称、手动改序号到下一话或依赖自动递增。旧节里「文件名逻辑只服务图片工具」的描述已被本节取代。
 
 **图片工具生成历史：添加开关**（取代前节「只有按添加才入画」）：左栏生成历史区提供「添加」开关按钮（`addMode`，默认 `true`，开启时 `.is-on` 高亮）；开启状态下点击历史图直接 `addOrToggleHistoryImage`——未加入则按当前 `compose` 添加（空画布／`overlay` 作覆盖层、`stitch` 追加末尾、首张作底图；记录 `historyFile` 便于再点移出），已加入则移出；关闭「添加」后点击只 `switchBaseHistoryImage`（替换第一张／底图，其余叠加层保留），实现「关闭添加后只切换底图」。`HistoryList` 用 `picked={addedHistoryFiles}` 标出当前已入画的图（`.is-picked` + 序号徽标）。未新增 IPC、未改历史数据结构与导出链路。
+
+
+### 漫画动态卡片与文字卡片合并为一份内容（2026-12-25）
+
+**形态**：顶部「漫画动态卡片 / 文字卡片」两个入口保留，只作同一份内容的竖版 / 横版切换；确认口径为横版右侧（正文与点赞行下方）显示同一批评论，预览与导出都带评论。
+
+**唯一内容源**： 删除  等第二份内容状态，统一读写 （）；文字卡只留配图视图参数 （与图片工具  同级）。右栏「内容」页签两版式共用发布者与互动，批量合成仅漫画卡显示；发布者头像上传 / 拖入 / 历史图都汇到 ，标题 / 正文 / 发布者名共用  就地编辑； 与  共用  判断头像落点。
+
+**评论区唯一实现**：（头像 fallback 抽到 ），内聚评论草稿、就地编辑条、回复 / 删除 / 换人物 / 换头像 / 历史图落点，只读写 ；两版式渲染同一个 ，切换模板组件卸载收起临时编辑态而评论不丢， 同步清 。
+
+**渲染一条链路**： 抽  供  与  共用（一级无底色、二级回复浅蓝底、评论  打码受  门控）； 补 ， 按标题 → 正文 → 点赞 → 评论量高，直播开启时评论收掉。 给  覆写评论边距、标题与头像拖入样式。未新增 IPC、未改落盘数据契约。
