@@ -8,6 +8,7 @@
 
 /* 人物槽位：发布者 / 评论者共用一套「选人物 + 换头像 + 删预设」控件。 */
 .comic-person-block { padding-top: 6px; border-top: 1px dashed var(--line); margin-top: 14px; }
+.comic-fields > .comic-person-block:first-of-type { padding-top: 0; border-top: 0; margin-top: 0; }
 .comic-person-block h3 { margin: 12px 0 8px; font-size: 13px; }
 .comic-person { display: grid; gap: 10px; }
 .comic-person-row { display: flex; align-items: center; gap: 6px; }
@@ -158,6 +159,7 @@
   border: 1px solid var(--accent); border-radius: 6px; background: #fff; color: #1d1d1d;
   font: inherit; font-size: 18px; font-weight: 700; line-height: 26px;
 }
+.comic-caption-placeholder { color: #b4aca4; font-weight: 400; }
 .comic-body-inline {
   display: block; width: 100%; box-sizing: border-box; margin: 10px 0 0; padding: 5px 7px;
   border: 1px solid var(--accent); border-radius: 8px; background: #fff; color: #4a4a4a;

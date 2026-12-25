@@ -943,17 +943,15 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
       </>
     },
     { key: 'text', label: '文字', content: textPanel },
-    { key: 'marks', label: '打码', content: marksPanel },
+    { key: 'marks', label: '打码', content: <>{marksPanel}
+      <p className="comic-hint">正文里用 ||文字|| 包住的内容会盖上一块马赛克，预览与导出同一套图样；图片上的打码用上面的笔刷直接画。</p>
+    </> },
     { key: 'live', label: '直播', content: livePanel },
     ...(tool !== 'image' ? [{
       key: 'content', label: '内容', content: tool === 'comic' ? <>
         <section className="comic-fields">
-          <h2>动态内容</h2>
-          <label>动态标题<input value={card.title} onChange={e => patchCard({ title: e.target.value })}/></label>
-          <label>正文<textarea rows={3} value={card.body} onChange={e => patchCard({ body: e.target.value })}/></label>
-          <p className="comic-hint">正文里用 ||文字|| 包住的内容会盖上一块马赛克，预览与导出同一套图样；图片上的打码用「打码」页签直接画。</p>
+          <h2>发布者</h2>
           <div className="comic-person-block">
-            <h3>发布者</h3>
             <PersonField label="发布者" name={card.username} avatar={card.avatar} presets={characters}
               avatarSize={comicAvatarSize(card.avatarSize)}
               onApply={applyPublisher} onAvatar={cropPublisherAvatar}
@@ -1299,8 +1297,9 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
                 : <b title="双击修改发布者名字" onDoubleClick={() => startInline({ field: 'publisherName', draft: card.username })}>{card.username || '画师名称'}</b>}
             </div>}
           </div>
-          {(card.title.trim() || card.body.trim()) && <div className="comic-caption">
-            {card.title.trim() && (inlineEdit?.field === 'title'
+          {/* 标题与正文只在卡片上就地编辑：点一下就改，空时也有占位可点，右栏不再另放一份输入框。 */}
+          <div className="comic-caption">
+            {inlineEdit?.field === 'title'
               ? <input className="comic-title-inline" aria-label="编辑标题" autoFocus value={inlineEdit.draft}
                   onChange={event => setInlineEdit({ field: 'title', draft: event.target.value })}
                   onKeyDown={event => {
@@ -1308,8 +1307,10 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
                     else if (event.key === 'Escape') { event.preventDefault(); cancelEdit.current = true; setInlineEdit(null); }
                   }}
                   onBlur={commitEdit}/>
-              : <strong title="双击编辑标题" onDoubleClick={() => startInline({ field: 'title', draft: card.title })}><CensoredText text={card.title} size={18}/></strong>)}
-            {card.body.trim() && (inlineEdit?.field === 'body'
+              : <strong title="点击编辑标题" onClick={() => startInline({ field: 'title', draft: card.title })}>
+                  {card.title.trim() ? <CensoredText text={card.title} size={18}/> : <span className="comic-caption-placeholder">点击添加标题</span>}
+                </strong>}
+            {inlineEdit?.field === 'body'
               ? <textarea className="comic-body-inline" aria-label="编辑正文" autoFocus
                   rows={Math.min(14, Math.max(3, inlineEdit.draft.split('\n').length + 1))}
                   value={inlineEdit.draft}
@@ -1320,8 +1321,10 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
                     else if (event.key === 'Escape') { event.preventDefault(); cancelEdit.current = true; setInlineEdit(null); }
                   }}
                   onBlur={commitEdit}/>
-              : <p title="双击编辑正文" onDoubleClick={() => startInline({ field: 'body', draft: card.body })}><CensoredText text={card.body} size={15}/></p>)}
-          </div>}
+              : <p title="点击编辑正文" onClick={() => startInline({ field: 'body', draft: card.body })}>
+                  {card.body.trim() ? <CensoredText text={card.body} size={15}/> : <span className="comic-caption-placeholder">点击添加正文</span>}
+                </p>}
+          </div>
           <div className="comic-interaction">
             <div className={`comic-like${likers.length ? ' is-liked' : ''}`}>
               <span className="comic-like-circle"><LikeGlyph size={46}/></span>
