@@ -788,8 +788,8 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 
 **形态**：顶部「漫画动态卡片 / 文字卡片」两个入口保留，只作同一份内容的竖版 / 横版切换；确认口径为横版右侧（正文与点赞行下方）显示同一批评论，预览与导出都带评论。
 
-**唯一内容源**： 删除  等第二份内容状态，统一读写 （）；文字卡只留配图视图参数 （与图片工具  同级）。右栏「内容」页签两版式共用发布者与互动，批量合成仅漫画卡显示；发布者头像上传 / 拖入 / 历史图都汇到 ，标题 / 正文 / 发布者名共用  就地编辑； 与  共用  判断头像落点。
+**唯一内容源**：`ComicCardView` 删除 `textAvatar / textUsername / textBody / textLikedBy / textHistoryTarget / bodyDraft` 等第二份内容状态，统一读写 `card`（`ComicCardState`）；文字卡只留配图视图参数 `textFit / textScale / textPos`（与图片工具 `imageScale / imagePos` 同级）。右栏「内容」页签两版式共用发布者与互动，批量合成仅漫画卡显示；发布者头像上传 / 拖入 / 历史图都汇到 `cropPublisherAvatar`，标题 / 正文 / 发布者名共用 `inlineEdit` 就地编辑；`chooseTextHistoryImage` 与 `chooseComicHistoryImage` 共用 `historyTarget` 判断头像落点。
 
-**评论区唯一实现**：（头像 fallback 抽到 ），内聚评论草稿、就地编辑条、回复 / 删除 / 换人物 / 换头像 / 历史图落点，只读写 ；两版式渲染同一个 ，切换模板组件卸载收起临时编辑态而评论不丢， 同步清 。
+**评论区唯一实现**：`components/comic/ComicComments.tsx`（头像 fallback 抽到 `ComicAvatar.tsx`），内聚评论草稿、就地编辑条、回复 / 删除 / 换人物 / 换头像 / 历史图落点，只读写 `card.comments`；两版式渲染同一个 `commentsPanel`，切换模板组件卸载收起临时编辑态而评论不丢，`switchTool` 同步清 `inlineEdit`。
 
-**渲染一条链路**： 抽  供  与  共用（一级无底色、二级回复浅蓝底、评论  打码受  门控）； 补 ， 按标题 → 正文 → 点赞 → 评论量高，直播开启时评论收掉。 给  覆写评论边距、标题与头像拖入样式。未新增 IPC、未改落盘数据契约。
+**渲染一条链路**：`render.ts` 抽 `measureComments / commentBlockHeight / paintComments` 供 `renderComicCard` 与 `renderTextCard` 共用（一级无底色、二级回复浅蓝底、评论 `||…||` 打码受 `ExportExclude.marks` 门控）；`TextCardData` 补 `title? / comments?`，`layoutTextCard` 按标题 → 正文 → 点赞 → 评论量高，直播开启时评论收掉。`comic.css` 给 `.text-card-side` 覆写评论边距、标题与头像拖入样式。未新增 IPC、未改落盘数据契约。
