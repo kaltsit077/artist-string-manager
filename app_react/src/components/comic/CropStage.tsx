@@ -34,13 +34,15 @@ export function useNaturalSize(src: string, known?: StageSize): StageSize {
   return size;
 }
 
-export function CropStage({ src, natural, crop, ratio = null, onChange, className }: {
+export function CropStage({ src, natural, crop, ratio = null, circular = false, onChange, className }: {
   src: string;
   /** 原图尺寸；不传就自己解码量一次。 */
   natural?: StageSize;
   crop: CropRect | null;
   /** 锁定的宽高比；null = 自由。 */
   ratio?: number | null;
+  /** 圆形头像裁切：方框按圆形显示取景，锁 1:1 后预览与导出都是圆形头像。 */
+  circular?: boolean;
   onChange: (rect: CropRect) => void;
   className?: string;
 }) {
@@ -86,7 +88,7 @@ export function CropStage({ src, natural, crop, ratio = null, onChange, classNam
   return <div ref={wrapRef} className={`crop-stage${className ? ` ${className}` : ''}`}>
     {src && <img className="crop-stage-img" src={src} alt="待裁剪图片" draggable={false}/>}
     {src && !fit && <span className="crop-stage-loading">正在读取图片…</span>}
-    {fit > 0 && crop && <div className="image-crop-box" style={{
+    {fit > 0 && crop && <div className={`image-crop-box${circular ? ' is-circular' : ''}`} style={{
       left: `${shown.x + crop.x * fit}px`,
       top: `${shown.y + crop.y * fit}px`,
       width: `${crop.w * fit}px`,

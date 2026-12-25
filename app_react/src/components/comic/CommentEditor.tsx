@@ -17,6 +17,7 @@ export function CommentInlineEditor(props: {
   onClose: () => void;
   onApply: (person: ComicPerson) => void;
   onAvatar: (avatar: string) => void;
+  onHistoryFile?: (file: string) => void;
   onText: (text: string) => void;
   onRename: (from: string, to: string) => void;
   onRemovePerson: (name: string) => void;
@@ -25,7 +26,7 @@ export function CommentInlineEditor(props: {
   onRemove: () => void;
   onCancelReply: () => void;
 }) {
-  const { index, comment, presets, onClose, onApply, onAvatar, onText, onRename, onRemovePerson, onPickHistory, onReply, onRemove, onCancelReply } = props;
+  const { index, comment, presets, onClose, onApply, onAvatar, onHistoryFile, onText, onRename, onRemovePerson, onPickHistory, onReply, onRemove, onCancelReply } = props;
   return <div className="comic-comment-inline-edit" role="group" aria-label={`编辑评论 ${index + 1}`}>
     {comment.replyTo && <div className="comic-comment-inline-reply">
       <span className="comic-reply-chip">回复 @{comment.replyTo}
@@ -33,7 +34,7 @@ export function CommentInlineEditor(props: {
       </span>
     </div>}
     <PersonField compact label={`评论者 ${index + 1}`} name={comment.username} avatar={comment.avatar} presets={presets}
-      onApply={onApply} onAvatar={onAvatar}
+      onApply={onApply} onAvatar={onAvatar} onHistoryFile={onHistoryFile}
       onRename={onRename} onRemove={onRemovePerson}
       onPickHistory={onPickHistory}
       trailing={<>

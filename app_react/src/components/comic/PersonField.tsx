@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { History, ImagePlus, Pencil, Trash2, UserPlus } from 'lucide-react';
 import { FormDialog } from '../ui/Modal';
 import { confirmAction } from '../ui/Confirm';
+import { COMIC_HISTORY_MIME } from './useComicShared';
 
 export type ComicPerson = { name: string; avatar: string };
 
@@ -49,13 +50,15 @@ export function PersonField(props: {
   trailing?: React.ReactNode;
   onApply: (person: ComicPerson) => void;
   onAvatar: (avatar: string) => void;
+  /** 生成历史缩略图直接拖到头像上时交给调用方读图（与点头像、拖本地文件同一条写入）。 */
+  onHistoryFile?: (file: string) => void;
   onAvatarSize?: (size: number) => void;
   onRename: (from: string, to: string) => void;
   onRemove: (name: string) => void;
   onPickHistory: () => void;
   children?: React.ReactNode;
 }) {
-  const { label, name, avatar, presets, avatarSize, compact, trailing, onApply, onAvatar, onAvatarSize, onRename, onRemove, onPickHistory, children } = props;
+  const { label, name, avatar, presets, avatarSize, compact, trailing, onApply, onAvatar, onHistoryFile, onAvatarSize, onRename, onRemove, onPickHistory, children } = props;
   const [dialog, setDialog] = useState<'create' | 'rename' | null>(null);
   const [draft, setDraft] = useState('');
   const file = useRef<HTMLInputElement>(null);
@@ -112,11 +115,16 @@ export function PersonField(props: {
     </div>
   );
   const avatarButton = (
-    <button type="button" className={`comic-person-avatar${compact ? ' is-compact' : ''}`} aria-label={`更换${label}头像`} title="点击更换头像"
+    <button type="button" className={`comic-person-avatar${compact ? ' is-compact' : ''}`} aria-label={`更换${label}头像`} title="点击上传、或拖入图片 / 生成历史缩略图更换头像（圆形自由裁剪）"
       onClick={() => file.current?.click()}
-      onDragOver={event => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); event.currentTarget.classList.add('is-drag-over'); } }}
+      onDragOver={event => { if (event.dataTransfer.types.includes('Files') || event.dataTransfer.types.includes(COMIC_HISTORY_MIME)) { event.preventDefault(); event.currentTarget.classList.add('is-drag-over'); } }}
       onDragLeave={event => event.currentTarget.classList.remove('is-drag-over')}
-      onDrop={event => { event.preventDefault(); event.currentTarget.classList.remove('is-drag-over'); readFile(event.dataTransfer.files); }}>
+      onDrop={event => {
+        event.preventDefault(); event.currentTarget.classList.remove('is-drag-over');
+        const historyFile = event.dataTransfer.getData(COMIC_HISTORY_MIME);
+        if (historyFile) { onHistoryFile?.(historyFile); return; }
+        readFile(event.dataTransfer.files);
+      }}>
       {avatar ? <img src={avatar} alt="" /> : <span>{name.slice(0, 1) || <ImagePlus size={16} />}</span>}
     </button>
   );

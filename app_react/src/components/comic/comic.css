@@ -455,6 +455,8 @@
   outline: 1px solid rgba(24, 20, 16, .45);
   box-shadow: 0 0 0 9999px rgba(20, 17, 13, .55);
 }
+.image-crop-box.is-circular { border-radius: 50%; }
+.image-crop-box.is-circular .image-crop-line { display: none; }
 .image-crop-line { position: absolute; background: rgba(255, 255, 255, .42); pointer-events: none; }
 .image-crop-line.is-v { top: 0; bottom: 0; width: 1px; }
 .image-crop-line.is-h { left: 0; right: 0; height: 1px; }
