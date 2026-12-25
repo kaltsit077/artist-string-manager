@@ -431,6 +431,10 @@ function createWindow() {
   win = new BrowserWindow({ width: 1500, height: 920, minWidth: 1120, minHeight: 650, title: '画师串管理器', backgroundColor: '#0b1117', autoHideMenuBar: true, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   win.webContents.on('did-fail-load', (_event: any, code: any, description: any, url: any) => { const error = new Error(`Renderer load failed (${code}): ${description}; ${url}`); logError(error); dialog.showErrorBox('画师串管理器启动失败', error.message); });
   win.webContents.on('console-message', (_event: any, details: any) => { if (details.level >= 2) logError(new Error(`Renderer: ${details.message} (${details.sourceId}:${details.lineNumber})`)); });
+  // 窗口关闭后清掉引用：否则单实例 second-instance 会拿已销毁的 win 调 isMinimized()，
+  // 抛「Object has been destroyed」并被 uncaughtException 误报成「启动失败」。
+  const current = win;
+  current.on('closed', () => { if (win === current) win = null; });
   // 开发模式可指向 Vite dev server；生产仍加载打包产物，与旧版加载 index.html 等价。
   const devUrl = process.env.VITE_DEV_URL;
   if (devUrl) void win.loadURL(devUrl); else win.loadFile(RENDERER_INDEX);
@@ -500,7 +504,13 @@ if (!singleInstance) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+    if (win && !win.isDestroyed()) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    } else {
+      createWindow();
+    }
   });
   app.whenReady().then(() => {
     // 开发版和项目内打包版共用项目根目录的 data 文件夹，避免每个 release 目录各自生成数据库。

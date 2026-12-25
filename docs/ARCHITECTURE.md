@@ -468,6 +468,8 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 - **置顶按发起窗口算**：`window:topmost` 用 `BrowserWindow.fromWebContents(event.sender)`，主窗与小窗各设各的；不再有 `window:quick-topmost`。
 - **入口只有一个**：生图页模块坞里的「词库」项。顶栏原来的「小窗」按钮、词库页里原来的「打开小窗」按钮都已删除（点开的就是同一个东西，再放第二个入口等于重复）。
 
+- **窗口销毁后不可再碰旧引用**：`main.ts#createWindow` 在 `closed` 时把 `win` 置空（闭包 `if (win === current)` 防止误清新窗）；`app.on('second-instance')` 先判 `win && !win.isDestroyed()`，否则 `createWindow()`。旧的 `if (win) win.isMinimized()` 会在关窗后再启动时抛 `TypeError: Object has been destroyed`，被 `uncaughtException` 弹成「画师串管理器启动失败」（2026-12-25 修复，日志 `artist-manager-startup.log` 中两次同一堆栈）。
+
 ## 角色提示词：右侧抽拉抽屉（2026-12）
 
 角色提示词不再占提示词栏的版面：入口是**提示词窗口标题栏上的小三角**（`GenView#charToggle`，`CanvasWorkbench#titleActions` 渲染在折叠/最小化之前；图生图工作台放在栏头）。三角朝右=抽屉关、朝下=抽屉开，模型上限超了在角上点一个朱砂点；提示词正文滚到哪儿都点得到，不必先滚回最上面。
