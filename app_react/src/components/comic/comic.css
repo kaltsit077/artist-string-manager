@@ -294,11 +294,21 @@
   display: grid; grid-template-columns: 48px minmax(0, 1fr);
   gap: 6px 8px; align-items: center; padding: 8px;
 }
-.comic-bench-assets .comic-image-item img { width: 48px; height: 40px; grid-row: 1; }
+.comic-bench-assets .comic-image-item img { width: 48px; height: 40px; }
 .comic-bench-assets .comic-image-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .comic-bench-assets .comic-image-actions { grid-column: 1 / -1; margin-left: 0; gap: 4px; justify-content: flex-end; }
 .comic-bench-assets .comic-image-actions button { height: 26px; min-width: 26px; padding: 0 5px; }
 .comic-bench-assets .comic-image-offset { grid-column: 1 / -1; flex: none; }
+/* 自由拼接图层并入左栏：点缩略图选中，选中态高亮，第二行五个数值调中心/宽高/旋转 */
+.comic-bench-assets .comic-image-item.is-selected { border-color: var(--accent-line); background: var(--accent-softer); }
+.comic-bench-assets .comic-image-thumb { grid-row: 1; padding: 0; border: 0; background: transparent; cursor: pointer; line-height: 0; }
+.comic-bench-assets .comic-image-thumb img { display: block; }
+.comic-bench-assets .comic-image-transform {
+  grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--gap-1) var(--gap-2); margin-top: 2px;
+}
+.comic-bench-assets .comic-image-transform label { display: grid; gap: 3px; font-size: 10px; color: var(--muted); }
+.comic-bench-assets .comic-image-transform input { width: 100%; padding: 4px 5px; font-size: 11px; }
 /* 生成历史：左栏占满剩余高度的单列长列表，自己滚动；每项是缩略图 + 名称（名称不压图）。 */
 .comic-bench-assets .comic-history-list {
   display: flex; flex-direction: column; gap: var(--gap-2);

@@ -33,7 +33,6 @@ import {
 import type { ComicPreview } from './useComicShared';
 import { ComicLayoutEditor } from './ComicLayoutEditor';
 import { transformFromBox, type PictureTransform } from './picture-transform';
-import { PictureLayoutPanel } from './PictureLayoutPanel';
 import './comic.css';
 
 /**
@@ -810,6 +809,9 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const livePanel = <LiveOverlayPanel live={liveHook.live} onPatch={liveHook.patch}/>;
 
   const activeScene = tool === 'comic' ? comicScene : tool === 'textcard' ? textScene : imageScene;
+  // 自由拼接的变换初值从同一份几何算，左栏数值与画布拖动共用一套换算。
+  const freeBoxes = useMemo(() => freeLayout && activeScene
+    ? pictureRects(activeScene, sizes) : [], [freeLayout, activeScene, sizes]);
   const transformPicture = (index: number, transform: PictureTransform) => {
     setActivePictures(prev => prev.map((p, i) => i === index ? { ...p, transform } : p));
   };
@@ -818,22 +820,6 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     onSelectPictureIndex: setFreeIndex
   } : {};
   const tabs: WorkbenchTab[] = [
-    ...(freeLayout && activeScene ? [{
-      key: 'free-layout', label: '自由拼接', content: <>
-      {tool === 'comic' && <label>图片框高度 {comicFrameHeight(card.frameH)} px
-        <input type="range" min={FRAME_H_MIN} max={FRAME_H_MAX} step="10" value={comicFrameHeight(card.frameH)}
-          onChange={e => patchCard({ frameH: Number(e.target.value) })}/></label>}
-      {tool === 'image' && imageCanvas && <div className="comic-inline">
-        {(['w', 'h'] as const).map(key => <label key={key}>{key === 'w' ? '画布宽' : '画布高'}
-          <NumberInput min={64} max={8192} value={imageCanvas[key]}
-            onChange={value => changeFreeCanvas({ ...imageCanvas, [key]: Math.round(value) })}/></label>)}
-        <button type="button" className="ghost small" onClick={() => changeFreeCanvas(null)}>恢复原图尺寸</button>
-      </div>}
-      <PictureLayoutPanel
-        scene={activeScene} sizes={sizes} index={Math.min(freeIndex, Math.max(0, activePictures.length - 1))}
-        onSelect={i => { setFreeIndex(i); selectImage(true); }}
-        onTransform={transformPicture} onMove={movePicture} onCrop={setCropTarget} onRemove={removePicture}/></>
-    }] : []),
     {
       key: 'picture', label: '画面', content: tool === 'comic' ? <>
         <section className="comic-fields">
@@ -881,6 +867,12 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
         </section>
         <section className="comic-fields">
           <div className="comic-section-title"><h2>图片调整</h2></div>
+          {freeLayout && imageCanvas && <div className="comic-inline">
+            {(['w', 'h'] as const).map(key => <label key={key}>{key === 'w' ? '画布宽' : '画布高'}
+              <NumberInput min={64} max={8192} value={imageCanvas[key]}
+                onChange={value => changeFreeCanvas({ ...imageCanvas, [key]: Math.round(value) })}/></label>)}
+            <button type="button" className="ghost small" onClick={() => changeFreeCanvas(null)}>恢复原图尺寸</button>
+          </div>}
           {activePictures.length > 1 && <div className="comic-inline">
             <label>合成方式
               <select value={compose} onChange={e => {
@@ -1067,10 +1059,38 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             <ImagePlus size={20}/>
             <span><b>{uploadMain}</b><small>{uploadHint}</small></span>
           </label>
-          {tool !== 'textcard' && activePictures.length > 0 && !freeLayout && <div className="comic-assets-section">
+          {(freeLayout || tool !== 'textcard') && (freeLayout ? activePictures.length > 0 : activePictures.length > 1) && <div className="comic-assets-section">
             <div className="comic-assets-head"><span>已选图片</span><small>{activePictures.length} 张</small></div>
             <div className="comic-image-list" ref={imageDrag.listRef}>
-              {tool === 'comic' ? activePictures.map((picture, i) => <div className="comic-image-item" {...imageDrag.rowProps(i)} key={picture.uid}>
+              {freeLayout ? activePictures.map((picture, i) => {
+                const transform = picture.transform || (freeBoxes[i] && activeScene
+                  ? transformFromBox(freeBoxes[i], activeScene.width, activeScene.height)
+                  : null);
+                return <div className={`comic-image-item${freeIndex === i ? ' is-selected' : ''}`} {...imageDrag.rowProps(i)} key={picture.uid}>
+                  <button type="button" className="comic-image-thumb" title={`选中第 ${i + 1} 层`}
+                    onClick={() => { setFreeIndex(i); selectImage(true); }}>
+                    <img src={picture.src} alt={`第 ${i + 1} 层`}/>
+                  </button>
+                  <span>第 {i + 1} 层{picture.original && <small className="comic-image-tag">已裁剪</small>}</span>
+                  <div className="comic-image-actions">
+                    <RowDragHandle drag={imageDrag} index={i} label={`拖动第 ${i + 1} 层调整顺序`} />
+                    <button type="button" className="ghost small" aria-label={`裁剪第 ${i + 1} 层`} title="裁剪这一层画面"
+                      onClick={() => { setFreeIndex(i); setCropTarget(i); }}><Crop size={13}/></button>
+                    <button type="button" className="ghost small" aria-label={`上移第 ${i + 1} 层`} title="上移顺序" disabled={i === 0}
+                      onClick={() => movePicture(i, -1)}><ArrowUp size={13}/></button>
+                    <button type="button" className="ghost small" aria-label={`下移第 ${i + 1} 层`} title="下移顺序" disabled={i === activePictures.length - 1}
+                      onClick={() => movePicture(i, 1)}><ArrowDown size={13}/></button>
+                    <button type="button" className="ghost small" aria-label={`移除第 ${i + 1} 层`} title="移除"
+                      onClick={() => removePicture(i)}><Trash2 size={13}/></button>
+                  </div>
+                  {transform && <div className="comic-image-transform">
+                    {([['x', '中心 X'], ['y', '中心 Y'], ['w', '宽度'], ['h', '高度'], ['rotate', '旋转 °']] as const).map(([key, label]) =>
+                      <label key={key}>{label}<NumberInput step="0.1" min={key === 'w' || key === 'h' ? 0.5 : undefined}
+                        value={Math.round(transform[key] * 10) / 10}
+                        onChange={value => transformPicture(i, { ...transform, [key]: value })}/></label>)}
+                  </div>}
+                </div>;
+              }) : tool === 'comic' ? activePictures.map((picture, i) => <div className="comic-image-item" {...imageDrag.rowProps(i)} key={picture.uid}>
                 <img src={picture.src} alt={`第 ${i + 1} 张`}/>
                 <span>第 {i + 1} 张{picture.original && <small className="comic-image-tag">已裁剪</small>}</span>
                 <div className="comic-image-actions">

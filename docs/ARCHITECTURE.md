@@ -270,7 +270,9 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 
 ## 自由拼接与普通模式解耦、圆形头像裁剪（2026-12-25）
 
-- **两套独立图层**：`ComicCardView` 里普通模板共用 `pictures`，自由拼接另持 `freePictures`；`activePictures = freeLayout ? freePictures : pictures` 与 `setActivePictures` 是所有读取/写入的唯一路由，`freeIndex`、`freeCanvasSize`、`snapPictures` 也只属于自由拼接。切换「自由拼接」只是切操作哪一份，进入前那套画面原样冻结、退出时原样回来；历史点图、本地导入、拖动、裁剪、导出、发送到卡片只作用于当前这套，不再改写另一套的 `offsetX` / `card.scale` / `addMode` 语义。渲染与交互仍复用原有 `scene.ts` / `paint.ts` / `CanvasStage.tsx` / `PictureLayoutPanel.tsx` / `render.ts`，没有第二套几何或绘制链路；切换开关时清掉 `cropTarget` 避免裁剪落到另一套。
+- **两套独立图层**：`ComicCardView` 里普通模板共用 `pictures`，自由拼接另持 `freePictures`；`activePictures = freeLayout ? freePictures : pictures` 与 `setActivePictures` 是所有读取/写入的唯一路由，`freeIndex`、`freeCanvasSize`、`snapPictures` 也只属于自由拼接。切换「自由拼接」只是切操作哪一份，进入前那套画面原样冻结、退出时原样回来；历史点图、本地导入、拖动、裁剪、导出、发送到卡片只作用于当前这套，不再改写另一套的 `offsetX` / `card.scale` / `addMode` 语义。渲染与交互仍复用原有 `scene.ts` / `paint.ts` / `CanvasStage.tsx` / `render.ts`，没有第二套几何或绘制链路；切换开关时清掉 `cropTarget` 避免裁剪落到另一套。
+- **图层列表统一放左栏，普通多图才显示（2026-12-25 去重）**：`PictureLayoutPanel.tsx` 与右栏 `free-layout` 页签已删除，不再有左右两套图片列表。左栏「已选图片」在自由拼接开启时三模板通用，显示每层缩略图、拖动 / 上下移顺序、裁剪、移除与「中心 X / 中心 Y / 宽度 / 高度 / 旋转 °」五个 `NumberInput`；变换初值来自 `pictureRects(activeScene, sizes)` + `transformFromBox`，写回 `transformPicture`，与画布拖动同一份几何，选中态 `freeIndex` 与 `CanvasStage#selectedPictureIndex` 双向同步。普通模式下左栏仅在多图（≥2 张，漫画卡 / 图片工具）时出现，单张收起（单张裁剪走右栏「画面」）。原右栏自由拼接页签里的图片工具「画布宽 / 画布高 / 恢复原图尺寸」迁入「画面」页签「图片调整」；漫画卡框高沿用「图片显示高度」滑杆，不另加一份。
+
 - **头像拖入 / 上传 / 替换统一走圆形自由裁剪**：`PersonField#avatarButton` 除本地 `Files` 外也接收 `COMIC_HISTORY_MIME`（新增 `onHistoryFile`），预览里的 `.comic-avatar-drop`、评论头像、评论编辑条、两处生成历史选头像都汇到 `ComicCardView#openAvatarCrop`；唯一裁剪弹窗 `ImageCropDialog` 增加 `circular` / `defaultRatio`，圆形模式锁 1:1、`CropStage` 显示圆形取景框（`.image-crop-box.is-circular`），确认时复用 `usePictureEditor#applyCrop({ src }, rect)` 烘焙成方形头像（不新增渲染实现），预览 `border-radius: 50%` 与导出 `render.ts#avatar` 的 `ctx.arc` 再按圆形裁切。
 
 ## 导出排除层：不带文字 / 不带打码（2026-12-25）
