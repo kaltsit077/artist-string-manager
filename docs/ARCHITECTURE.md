@@ -793,3 +793,17 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 **评论区唯一实现**：`components/comic/ComicComments.tsx`（头像 fallback 抽到 `ComicAvatar.tsx`），内聚评论草稿、就地编辑条、回复 / 删除 / 换人物 / 换头像 / 历史图落点，只读写 `card.comments`；两版式渲染同一个 `commentsPanel`，切换模板组件卸载收起临时编辑态而评论不丢，`switchTool` 同步清 `inlineEdit`。
 
 **渲染一条链路**：`render.ts` 抽 `measureComments / commentBlockHeight / paintComments` 供 `renderComicCard` 与 `renderTextCard` 共用（一级无底色、二级回复浅蓝底、评论 `||…||` 打码受 `ExportExclude.marks` 门控）；`TextCardData` 补 `title? / comments?`，`layoutTextCard` 按标题 → 正文 → 点赞 → 评论量高，直播开启时评论收掉。`comic.css` 给 `.text-card-side` 覆写评论边距、标题与头像拖入样式。未新增 IPC、未改落盘数据契约。
+
+### 图片工具改为自由摆放画布 + 非破坏裁剪（2026-12-27）
+
+**目标与形态**：用户要求从头梳理裁剪与画布，并明确「默认动作是切换图片（整张替换当前画面），叠加是主动打开的显式模式；自由拼接只属于图片工具，漫画动态卡片与文字卡片固定版式；裁剪只需要裁取一部分，原图保留可撤销」。`freeLayout` 不再是一个可变开关，直接由模板决定（`tool === 'image'`）；卡片不再有「自由拼接」开关，也没有覆盖叠加 / 并排拼接的切换 UI。
+
+**非破坏取景**：`ComicPicture` 去掉 `original`，保留 `src`（始终是原图）+ `crop?: CropRect`（原图像素取景框）+ `transform?`。`usePictureEditor.ts` 只保留 `cropImage(src, rect)`（头像烘焙：`renderImageDoc` → `paintScene`）、`isCropped`、`undoCrop`。`scene.ts#pictureSourceSize` 按取景框宽高给出有效尺寸，`pictureRects` 的 cover / contain / 拼接 / 自由摆放全部用有效尺寸排版；`paint.ts#paintScene` 用 `drawImage(im, crop.x, crop.y, crop.w, crop.h, box.x, box.y, box.w, box.h)` 按源矩形出图。`renderImageDoc` 精简为「单张按矩形烘焙」（头像用）；`cardScene` / `textCardScene` 都将 `crop` 透传进 Scene。
+
+**画布与摆放（仅图片工具）**：`canvasSize` 是显式状态（首图 / 切换图片 / 自动排列 / 手动改宽高才变；裁剪、排序、删层不改）。进入图片工具时用 `freeDefaultBox` + `transformFromBox` 把每层缺失的 `transform` 固化成显式摆放框（中心 x / y、宽高百分比、旋转），之后排序不跳。`changeCanvasSize` 按 `pictureRects` 的像素框换算百分比（改画布不缩放图层）；`resetCanvasToBase` 把画布设为首图当前取景尺寸；`arrangePictures('vertical' | 'horizontal')` 按左栏顺序、各层当前取景尺寸与间距拼成一列 / 一行并重定画布。右栏「画面」页签改为「画布 / 裁剪 / 自动排列」；左栏图层列表用 5 个 `NumberInput` 直接调 `transform`（x / y / w / h / rotate）。
+
+**裁剪**：`applyCropAt(rect)` 只写 `crop`：图片工具按「旧取景 → 旧摆放框」同一比例把摆放框收紧到新取景块（`transformFromBox`，不拉伸、画布不动）；卡片只换/清取景框，由各自固定版式按新取景比例重排。`undoAllCrop` 卡片只清 `crop`，图片工具按同一比例把摆放框扩回整张原图。裁剪弹窗源图直接给 `src`（原图），初始框给 `crop`。
+
+**导入 / 历史 / 发送**：图片工具默认导入或点生成历史 = 整张切换当前画面（`replaceImagePicture`：只留这一张，并把画布设为该图原始尺寸）；左栏「叠加图片」开关（`addMode`，默认 `false`）打开后才把新图 / 历史图追加为图层（`appendImagePictures` 立即写入显式 `transform`；叠加模式下再点已在画面的历史图 = 移出）。「用作漫画主图 / 用作文字卡片配图」把当前画布这一帧按干净画面（不含文字图层）烘成一张新图，把目标模板的图片列表替换为这一张（漫画卡重置 `scale / x / y`），不再把合成结果追加到原图层后造成重复。
+
+**不变边界**：渲染仍是 `scene.ts#pictureRects` → `paint.ts#paintScene` → `render.ts` 单链路；`CanvasStage` 自由摆放分支（拖动 / 四角缩放 / 旋转 / 滚轮缩放、吸附）复用 `onTransformPicture`，图片工具不再传旧的 `onScaleImage` / `onMoveImage`；`Scene.compose` / `overlay` 分支仅保留兼容旧数据；未改 IPC、落盘字段契约与导出命名；只跑 `typecheck` + `build` 验收。

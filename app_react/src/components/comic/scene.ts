@@ -11,7 +11,7 @@
  * 于是同一份场景既能 1:1 画进预览 canvas，也能乘 2 / 4 画进导出 canvas，不需要第二套换算。
  */
 import type { CropRect } from '../../lib/image-edit';
-import type { PictureTransform } from './picture-transform';
+import { freeDefaultBox, type PictureTransform } from './picture-transform';
 
 /** 漫画气泡样式。none = 纯文字，其余六种共用同一套 canvas 绘制（paint.ts#drawBubble）。 */
 export type BubbleStyle = 'none' | 'speech' | 'thought' | 'shout' | 'narration' | 'duo' | 'sms' | 'oval' | 'box' | 'whisper' | 'electric';
@@ -56,9 +56,8 @@ export type ScenePicture = {
   src: string;
   transform?: PictureTransform;
   /**
-   * 取景窗口（原图像素）。**只有「画布就是取景窗口」时才传**（图片工具）：
-   * 此时 src 是原图，画布 1:1 映射后再平移 -crop.x / -crop.y。
-   * 卡片画面在裁剪确认时已经裁成新 src，只能传 src——带上 crop 会把画面整体推偏。
+   * 取景框（原图像素）：只显示 src 里的这一块，缺省 = 整张。
+   * 裁剪是非破坏的，src 始终是原图；几何里按取景框宽高算比例，绘制时按源矩形出图。
    */
   crop?: CropRect | null;
   /**
@@ -136,6 +135,12 @@ export type Size = { w: number; h: number };
 export type Box = { x: number; y: number; w: number; h: number };
 export type Point = { x: number; y: number };
 
+/** 图层的有效尺寸：有取景框用框内像素尺寸，否则用原图自然尺寸。排版与比例全认这一份。 */
+export function pictureSourceSize(size: Size | undefined, crop?: CropRect | null): Size {
+  if (crop && crop.w > 0 && crop.h > 0) return { w: crop.w, h: crop.h };
+  return { w: size?.w ?? 0, h: size?.h ?? 0 };
+}
+
 /** 一段文字在画布上的完整几何（含旋转）：绘制、命中、把手全拿这一份，不再另算。 */
 export type TextFrame = {
   id: string;
@@ -163,14 +168,9 @@ const clampPercent = (value: number) => Math.max(0, Math.min(100, Number.isFinit
  * - 多张：按顺序竖向拼接，统一宽度 = 画布宽 × scale；每张另有自己的左右偏移（`offsetX`），
  *   y% 决定从哪一段看起。
  */
-/** 单张图（或覆盖叠加的底图）在画布里的落点：取景窗口 / cover-contain + scale + 位移。 */
+/** 单张图（或覆盖叠加的底图）在画布里的落点：cover / contain + scale + 位移。 */
 function basePictureRect(scene: Scene, size: Size | undefined): Box {
   const { width, height } = scene;
-  const crop = scene.pictures[0]?.crop;
-  if (crop && crop.w > 0 && crop.h > 0) {
-    // 取景：画布就是 crop 的尺寸，1:1 映射（多乘出来的部分由 canvas 裁掉）。
-    return { x: -crop.x, y: -crop.y, w: (size?.w || crop.w), h: (size?.h || crop.h) };
-  }
   if (!size || !size.w || !size.h) return { x: 0, y: 0, w: width, h: height };
   const base = scene.fit === 'cover'
     ? Math.max(width / size.w, height / size.h)
@@ -196,30 +196,32 @@ export const DEFAULT_OVERLAY: PictureOverlay = { x: 50, y: 50, w: 50 };
 
 /**
  * 每张图在画布里的落点。四种情形共用这一处：
- * - 有 crop：取景窗口 1:1 铺满画布（图片工具）；
- * - 单张无 crop：cover / contain + scale + 位移（漫画卡主图）；
+ * - 自由摆放（freeLayout）：每层的摆放框直接来自 transform；没有 transform 用统一出厂落点；
+ * - 单张：cover / contain + scale + 位移；
  * - 覆盖叠加（compose='overlay'，多张）：第 1 张按底图铺满，其余按各自的 overlay（中心百分比 + 宽度百分比）盖在上面；
  * - 多张拼接：按顺序竖向 / 横向拼接，统一宽 / 高 = 画布 × scale；每张另有自己的偏移（offsetX / offsetY）。
+ * 尺寸一律取「有效尺寸」（有取景框取 crop 宽高，否则取原图自然尺寸），裁剪后的图因此按取景比例排版。
  */
 export function pictureRects(scene: Scene, sizes: Size[]): Box[] {
   const { width, height } = scene;
   const pics = scene.pictures;
   if (!pics.length) return [];
+  const eff = pics.map((picture, index) => pictureSourceSize(sizes[index], picture.crop));
   if (scene.freeLayout) return pics.map((picture, index) => {
-    const size = sizes[index];
-    const ratio = size?.w && size.h ? size.w / size.h : 1;
-    const w = Math.min(width, height * ratio) * (index ? .65 : 1);
-    const h = w / ratio;
     const t = picture.transform;
-    return t ? { x: width * (t.x - t.w / 2) / 100, y: height * (t.y - t.h / 2) / 100,
-      w: width * t.w / 100, h: height * t.h / 100 }
-      : { x: (width - w) / 2 + Math.min(index * 12, width / 5), y: (height - h) / 2 + Math.min(index * 12, height / 5), w, h };
+    if (t) {
+      return {
+        x: width * (t.x - t.w / 2) / 100, y: height * (t.y - t.h / 2) / 100,
+        w: width * t.w / 100, h: height * t.h / 100
+      };
+    }
+    return freeDefaultBox(eff[index], { w: width, h: height }, index);
   });
   if (scene.compose === 'overlay' && pics.length > 1) {
     return pics.map((picture, index) => {
-      if (index === 0) return basePictureRect(scene, sizes[0]);
+      if (index === 0) return basePictureRect(scene, eff[0]);
       const overlay = picture.overlay ?? DEFAULT_OVERLAY;
-      const size = sizes[index];
+      const size = eff[index];
       const ow = width * clampOverlayWidth(overlay.w) / 100;
       const oh = size && size.w > 0 ? ow * size.h / size.w : ow * 0.75;
       return {
@@ -230,14 +232,14 @@ export function pictureRects(scene: Scene, sizes: Size[]): Box[] {
       };
     });
   }
-  if (pics.length === 1) return [basePictureRect(scene, sizes[0])];
+  if (pics.length === 1) return [basePictureRect(scene, eff[0])];
   const scale = Math.max(0.01, Number.isFinite(scene.scale) ? scene.scale : 1);
   const gap = Math.max(0, scene.gap || 0);
   // 横排：统一高度 = 画布高 × scale，按比例累加宽度并留间距；主方向位置走 scene.x，
   // 每张的上下偏移走自己的 offsetY（竖排对称：主方向走 scene.y，左右偏移走 offsetX）。
   if (scene.direction === 'horizontal') {
     const heightUsed = height * scale;
-    const widths = sizes.map(size => size && size.h > 0
+    const widths = eff.map(size => size && size.h > 0
       ? heightUsed * size.w / size.h
       : heightUsed * 4 / 3);
     const total = widths.reduce((sum, value) => sum + value, 0) + gap * (pics.length - 1);
@@ -251,7 +253,7 @@ export function pictureRects(scene: Scene, sizes: Size[]): Box[] {
     });
   }
   const widthUsed = width * scale;
-  const heights = sizes.map((size, index) => size && size.w > 0
+  const heights = eff.map(size => size && size.w > 0
     ? widthUsed * size.h / size.w
     : widthUsed * 0.75);
   const total = heights.reduce((sum, value) => sum + value, 0) + gap * (pics.length - 1);

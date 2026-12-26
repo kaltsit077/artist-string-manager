@@ -18,12 +18,12 @@ import { PositionSliders, ScaleSlider, ScaleStepper } from './PictureControls';
 import { StageZoomControls, useStageView } from './StageView';
 import { ComicWorkbench, type WorkbenchTab } from './Workbench';
 import { HistoryList } from './HistoryList';
-import { SCALE_DEFAULT, clampPosition, clampScale, type CropRect } from '../../lib/image-edit';
-import { createScene, pictureRects, clampOverlayWidth, DEFAULT_OVERLAY, type ImagePanPatch, type PictureOverlay } from './scene';
+import { SCALE_DEFAULT, fullCrop, type CropRect } from '../../lib/image-edit';
+import { createScene, pictureRects, pictureSourceSize, type ImagePanPatch } from './scene';
 import { CensoredText } from './CensoredText';
 import { LikeGlyph } from './LikeGlyph';
 import { LikerField, PersonField, type ComicPerson } from './PersonField';
-import { applyCrop as sharedApplyCrop, undoCrop, isCropped } from './usePictureEditor';
+import { cropImage, isCropped } from './usePictureEditor';
 import { ContextMenu, Modal } from '../ui/Modal';
 import { SearchSelect } from '../ui/SearchSelect';
 import { NumberInput } from '../ui/NumberInput';
@@ -33,7 +33,7 @@ import {
 } from './useComicShared';
 import type { ComicPreview } from './useComicShared';
 import { ComicLayoutEditor } from './ComicLayoutEditor';
-import { transformFromBox, type PictureTransform } from './picture-transform';
+import { freeDefaultBox, transformBox, transformFromBox, type PictureTransform } from './picture-transform';
 import './comic.css';
 
 /**
@@ -45,9 +45,8 @@ import './comic.css';
 
 type Tool = 'comic' | 'image' | 'textcard';
 type StitchedPicture = ComicPicture & { uid: string; historyFile?: string };
-const newPicture = (src: string, overlay?: PictureOverlay, historyFile?: string): StitchedPicture => ({
+const newPicture = (src: string, historyFile?: string): StitchedPicture => ({
   src, uid: crypto.randomUUID(),
-  ...(overlay ? { overlay } : {}),
   ...(historyFile ? { historyFile } : {})
 });
 
@@ -94,12 +93,14 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   // ===== 共用状态（三模板同一份） =====
   const [tool, setTool] = useState<Tool>('comic');
   const [layoutEditor, setLayoutEditor] = useState(false);
-  /** 基础排版与自由拼接共用同一份图片：开关只换排版与交互方式，不再另开一套图层。 */
+  /** 图片、文字、打码与卡片内容三套模板共用同一份数据；只有图片工具是自由摆放画布。 */
   const [pictures, setPictures] = useState<StitchedPicture[]>([]);
-  const [freeLayout, setFreeLayout] = useState(true);
+  /** 自由摆放只属于图片工具；漫画卡 / 文字卡固定按各自图框版式排版。 */
+  const freeLayout = tool === 'image';
   const [snapPictures, setSnapPictures] = useState(true);
   const [freeIndex, setFreeIndex] = useState(0);
-  const [freeCanvasSize, setFreeCanvasSize] = useState<{ w: number; h: number } | null>(null);
+  /** 图片工具画布尺寸：显式状态，首图 / 替换时定一次；裁剪、排序、删层都不改它。 */
+  const [canvasSize, setCanvasSize] = useState<{ w: number; h: number } | null>(null);
   const textLayers = useTextLayers();
   const marksHook = useBrushMarks();
   const liveHook = useLiveOverlay();
@@ -163,18 +164,14 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const [historyTarget, setHistoryTarget] = useState<{ kind: 'main' | 'publisher' | 'comment'; index?: number }>({ kind: 'main' });
   const [batch, setBatch] = useState<string[]>([]);
 
-  // ===== 图片工具：模板专属状态 =====
-  const [imageScale, setImageScale] = useState(SCALE_DEFAULT);
-  const [imagePos, setImagePos] = useState({ x: 50, y: 50 });
-  const [direction, setDirection] = useState<'vertical' | 'horizontal'>('vertical');
-  /** 多图合成方式：默认覆盖叠加（第 1 张铺底，其余截取一部分盖上去）；可切回并排拼接（竖排 / 横排）。 */
-  const [compose, setCompose] = useState<'overlay' | 'stitch'>('overlay');
+  // ===== 图片工具：自由画布 =====
+  /** 自动排列的间距（点「自动竖排 / 自动横排」时用）。 */
   const [imageGap, setImageGap] = useState(0);
-  /** 每张图当前的像素尺寸（按 srcKey 重量的），用来算拼好后的画布大小。 */
+  /** 每张原图的自然尺寸（按 srcKey 重量的）；裁剪只改取景框，不改这里的原图尺寸。 */
   const [sizes, setSizes] = useState<Array<{ w: number; h: number }>>([]);
   /** 发送到卡片要现成成像，大图解码需要几百毫秒：按钮上给出进度，避免连点与「没反应」。 */
   const [sending, setSending] = useState<'comic' | 'textcard' | ''>('');
-  /** 图片工具「添加」状态：默认关——点历史图 / 导入图片都整张替换；按下「添加」后才追加（叠加 / 拼接），历史图再点可移出。 */
+  /** 「叠加图片」显式模式：默认关——点历史图 / 导入图片都整张切换当前画面；主动打开后才把新图叠成图层，历史图再点可移出。 */
   const [addMode, setAddMode] = useState(false);
 
   // ===== 文字卡片：只保留横版配图的视图参数，内容全部读 card =====
@@ -184,8 +181,8 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
 
   // ===== 共用派生：三套 Scene 与历史图标 =====
   const comicScene = useMemo(() => cardScene({
-    ...card, freeLayout, images: pictures, textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live
-  }), [card, pictures, freeLayout, textLayers.layers, marksHook.marks, liveHook.live]);
+    ...card, images: pictures, textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live
+  }), [card, pictures, textLayers.layers, marksHook.marks, liveHook.live]);
 
   /** 图片 src 可能很长：按长度 + 尾部做短签名，偏移滑杆拖动时不触发重新解码。 */
   const srcKey = pictures.map(picture => `${picture.src.length}:${picture.src.slice(-40)}`).join('|');
@@ -200,59 +197,110 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [srcKey]);
 
-  /** 图片工具画布尺寸：单张或覆盖叠加 = 底图像素；并排拼接时竖排统一宽、横排统一高，再累加间距。 */
+  /** 图片工具画布：显式尺寸，首图 / 替换时定下，之后不跟图层顺序变。 */
   const imageCanvas = useMemo(() => {
-    if (!pictures.length || sizes.length !== pictures.length) return null;
-    if (sizes.some(size => !size.w || !size.h)) return null;
-    if (freeLayout) return freeCanvasSize || { w: sizes[0].w, h: sizes[0].h };
-    if (pictures.length === 1 || compose === 'overlay') return { w: sizes[0].w, h: sizes[0].h };
-    const g = comicGap(imageGap);
-    if (direction === 'horizontal') {
-      const height = Math.max(...sizes.map(size => size.h));
-      const widths = sizes.map(size => height * size.w / size.h);
-      const total = widths.reduce((sum, value) => sum + value, 0) + g * (sizes.length - 1);
-      return { w: Math.max(1, Math.round(total)), h: height };
-    }
-    const width = Math.max(...sizes.map(size => size.w));
-    const heights = sizes.map(size => width * size.h / size.w);
-    const total = heights.reduce((sum, value) => sum + value, 0) + g * (sizes.length - 1);
-    return { w: width, h: Math.max(1, Math.round(total)) };
-  }, [pictures.length, sizes, direction, imageGap, compose, freeLayout, freeCanvasSize]);
+    if (tool !== 'image' || !pictures.length) return null;
+    if (canvasSize) return canvasSize;
+    if (sizes.length === pictures.length && sizes[0]?.w && sizes[0]?.h) return { w: sizes[0].w, h: sizes[0].h };
+    return null;
+  }, [tool, pictures.length, canvasSize, sizes]);
   const imageReady = Boolean(imageCanvas);
 
   const imageScene = useMemo(() => imageCanvas ? createScene({
     width: imageCanvas.w,
     height: imageCanvas.h,
-    freeLayout,
-    pictures: pictures.map(picture => ({ src: picture.src, offsetX: picture.offsetX, offsetY: picture.offsetY, overlay: picture.overlay, transform: picture.transform })),
+    freeLayout: true,
+    pictures: pictures.map(picture => ({ src: picture.src, crop: picture.crop, transform: picture.transform })),
     texts: textLayers.layers,
     marks: marksHook.marks,
-    live: liveHook.live,
-    fit: 'cover', scale: imageScale, x: imagePos.x, y: imagePos.y,
-    gap: comicGap(imageGap), direction, compose
-  }) : null, [imageCanvas, pictures, freeLayout, textLayers.layers, marksHook.marks, liveHook.live, imageScale, imagePos.x, imagePos.y, imageGap, direction, compose]);
+    live: liveHook.live
+  }) : null, [imageCanvas, pictures, textLayers.layers, marksHook.marks, liveHook.live]);
 
-  /** 改画布尺寸时只改取景范围：先把各图层当前像素框按新画布重算百分比，图片不跟着缩放或拉伸。 */
-  const changeFreeCanvas = (next: { w: number; h: number } | null) => {
-    if (!imageCanvas || !imageScene || !sizes[0]) return;
-    const target = next ?? { w: sizes[0].w, h: sizes[0].h };
+  /** 进入图片工具（或从卡片切过来）时：定画布、把每层缺失的摆放框固化成显式 transform，之后排序不跳。 */
+  useEffect(() => {
+    if (tool !== 'image') return;
+    if (!pictures.length) {
+      if (canvasSize) setCanvasSize(null);
+      return;
+    }
+    if (sizes.length !== pictures.length || sizes.some(size => !size.w || !size.h)) return;
+    const canvas = canvasSize ?? { w: sizes[0].w, h: sizes[0].h };
+    if (!canvasSize) setCanvasSize(canvas);
+    if (pictures.some(picture => !picture.transform)) {
+      setPictures(prev => prev.map((picture, index) => {
+        if (picture.transform || !sizes[index]?.w || !sizes[index]?.h) return picture;
+        const box = freeDefaultBox(pictureSourceSize(sizes[index], picture.crop), canvas, index);
+        return { ...picture, transform: transformFromBox(box, canvas.w, canvas.h) };
+      }));
+    }
+  }, [tool, pictures, sizes, canvasSize]);
+
+  /** 改画布尺寸只换取景范围：把各层当前像素框按新画布重算百分比，图片不跟着缩放或拉伸。 */
+  const changeCanvasSize = (next: { w: number; h: number } | null) => {
+    if (!imageCanvas || !imageScene || sizes.length !== pictures.length) {
+      setCanvasSize(next);
+      return;
+    }
+    const target = next ?? (sizes[0] ? { w: sizes[0].w, h: sizes[0].h } : imageCanvas);
     if (target.w === imageCanvas.w && target.h === imageCanvas.h) {
-      setFreeCanvasSize(next);
+      setCanvasSize(next);
       return;
     }
     const boxes = pictureRects(imageScene, sizes);
     setPictures(prev => prev.map((picture, index) => boxes[index]
       ? { ...picture, transform: transformFromBox(boxes[index], target.w, target.h, picture.transform?.rotate ?? 0) }
       : picture));
-    setFreeCanvasSize(next);
+    setCanvasSize(target);
+  };
+  /** 「画布 = 首图」：用首图当前的取景尺寸重置画布，各层像素位置不变。 */
+  const resetCanvasToBase = () => {
+    if (!sizes[0] || !pictures[0]) return;
+    const base = pictureSourceSize(sizes[0], pictures[0].crop);
+    if (base.w > 0 && base.h > 0) changeCanvasSize({ w: base.w, h: base.h });
   };
 
+  /** 自动排列：把当前图层按顺序拼成一列或一行，并把画布设成拼好的像素尺寸；之后仍可逐层自由微调。 */
+  const arrangePictures = (mode: 'vertical' | 'horizontal') => {
+    if (tool !== 'image' || !pictures.length || sizes.length !== pictures.length) return;
+    const effs = pictures.map((picture, index) => pictureSourceSize(sizes[index], picture.crop));
+    if (effs.some(size => !size.w || !size.h)) return;
+    const gap = comicGap(imageGap);
+    if (mode === 'vertical') {
+      const width = Math.max(...effs.map(size => size.w));
+      const heights = effs.map(size => width * size.h / size.w);
+      const total = Math.max(1, Math.round(heights.reduce((sum, value) => sum + value, 0) + gap * (pictures.length - 1)));
+      const canvas = { w: Math.max(1, Math.round(width)), h: total };
+      let cursor = 0;
+      const transforms = heights.map(h => {
+        const next = transformFromBox({ x: 0, y: cursor, w: canvas.w, h }, canvas.w, canvas.h);
+        cursor += h + gap;
+        return next;
+      });
+      setPictures(prev => prev.map((picture, index) => transforms[index] ? { ...picture, transform: transforms[index] } : picture));
+      setCanvasSize(canvas);
+      setFreeIndex(0);
+      return;
+    }
+    const height = Math.max(...effs.map(size => size.h));
+    const widths = effs.map(size => height * size.w / size.h);
+    const total = Math.max(1, Math.round(widths.reduce((sum, value) => sum + value, 0) + gap * (pictures.length - 1)));
+    const canvas = { w: total, h: Math.max(1, Math.round(height)) };
+    let cursor = 0;
+    const transforms = widths.map(w => {
+      const next = transformFromBox({ x: cursor, y: 0, w, h: canvas.h }, canvas.w, canvas.h);
+      cursor += w + gap;
+      return next;
+    });
+    setPictures(prev => prev.map((picture, index) => transforms[index] ? { ...picture, transform: transforms[index] } : picture));
+    setCanvasSize(canvas);
+    setFreeIndex(0);
+  };
+
+  /** 图片工具导出 / 发送文档：画布尺寸 + 各层原图与取景框 / 摆放框。 */
   const imageSceneData = (withLayers: boolean) => ({
     width: imageCanvas?.w ?? 0,
     height: imageCanvas?.h ?? 0,
-    freeLayout,
-    pictures: pictures.map(picture => ({ src: picture.src, offsetX: picture.offsetX, offsetY: picture.offsetY, overlay: picture.overlay, transform: picture.transform })),
-    scale: imageScale, x: imagePos.x, y: imagePos.y, gap: imageGap, direction, compose,
+    pictures,
     textLayers: withLayers ? textLayers.layers : [],
     marks: withLayers ? marksHook.marks : [],
     live: withLayers ? liveHook.live : null
@@ -261,9 +309,9 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const textPicture = pictures[0];
   const textImage = textPicture?.src ?? '';
   const textScene = useMemo(() => textCardScene({
-    image: textImage, pictures, freeLayout, fit: textFit, scale: textScale, x: textPos.x, y: textPos.y,
+    image: textImage, pictures, fit: textFit, scale: textScale, x: textPos.x, y: textPos.y,
     textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live
-  }), [textImage, pictures, freeLayout, textFit, textScale, textPos.x, textPos.y, textLayers.layers, marksHook.marks, liveHook.live]);
+  }), [textImage, pictures, textFit, textScale, textPos.x, textPos.y, textLayers.layers, marksHook.marks, liveHook.live]);
   const croppedCount = pictures.filter(isCropped).length;
   const cropping = cropTarget == null ? null : pictures[cropTarget] ?? null;
   const exportReady = tool === 'comic' ? pictures.length > 0 : tool === 'image' ? imageReady && pictures.length > 0 : Boolean(textImage);
@@ -286,21 +334,6 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     if (value) textLayers.select(null);
   };
 
-  const resetImageTransform = () => {
-    setImageScale(SCALE_DEFAULT);
-    setImagePos({ x: 50, y: 50 });
-  };
-  const setImageScaleValue = (value: number) => setImageScale(clampScale(value));
-  const setImagePosition = (patch: Partial<{ x: number; y: number }>) => {
-    setImagePos(value => ({
-      x: clampPosition(patch.x ?? value.x),
-      y: clampPosition(patch.y ?? value.y)
-    }));
-  };
-  const resetImageView = () => {
-    resetImageTransform();
-    setPictures(prev => prev.map(item => ({ ...item, offsetX: 50, offsetY: 50 })));
-  };
   const resetTextTransform = () => {
     setTextFit('cover');
     setTextScale(SCALE_DEFAULT);
@@ -308,76 +341,156 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   };
 
   const movePicture = (index: number, delta: -1 | 1) => {
-    if (freeLayout) setFreeIndex(Math.max(0, Math.min(pictures.length - 1, index + delta)));
+    if (tool === 'image') setFreeIndex(Math.max(0, Math.min(pictures.length - 1, index + delta)));
     setPictures(prev => {
       const to = index + delta;
       if (to < 0 || to >= prev.length) return prev;
       return moveItem(prev, index, to);
     });
-    if (tool === 'image') resetImageTransform();
   };
   const removePicture = (index: number) => {
-    if (freeLayout) setFreeIndex(current => current === index ? Math.max(0, index - 1) : current > index ? current - 1 : current);
-    setPictures(prev => prev.filter((_, i) => i !== index));
     if (tool === 'image') {
-      resetImageTransform();
+      setFreeIndex(current => current === index ? Math.max(0, index - 1) : current > index ? current - 1 : current);
       setSelectedImage(false);
     }
+    setPictures(prev => prev.filter((_, i) => i !== index));
   };
   const imageDrag = useRowDrag((from, to) => {
+    if (tool === 'image') setFreeIndex(current => (current === from ? to : current === to ? from : current));
     setPictures(prev => moveItem(prev, from, to));
-    if (tool === 'image') resetImageTransform();
   });
 
+  /**
+   * 裁剪只记这一层的取景框（原图像素），src 始终是原图：
+   * - 图片工具：同时把摆放框收紧到新取景块上（按旧取景 → 旧摆放框的同一比例换算，图片等比、不拉伸），
+   *   画布尺寸不动；
+   * - 卡片：只换 crop，图框与拼接排版按新取景比例重算。
+   */
   const applyCropAt = async (rect: CropRect) => {
     const index = cropTarget;
     if (index == null) return;
     const picture = pictures[index];
     if (!picture) return;
-    // 图片工具原位裁剪：画布尺寸与画面位置不变，不重置缩放 / 位移；卡片则裁成选区尺寸进固定图框。
-    const next = await sharedApplyCrop(picture, rect, tool === 'image');
-    // 保留该图原有的 uid / 覆盖层落点 / 拼接偏移，只换 src、original、crop。
-    setPictures(prev => prev.map((item, i) => (i === index ? { ...item, ...next, uid: item.uid } : item)));
+    let natural = sizes[index]?.w && sizes[index]?.h ? sizes[index] : null;
+    if (!natural) {
+      const im = await loadImage(picture.src);
+      if (im) natural = { w: im.naturalWidth, h: im.naturalHeight };
+    }
+    setPictures(prev => {
+      const current = prev[index];
+      if (!current) return prev;
+      if (tool === 'image' && imageCanvas && imageScene) {
+        const oldRect = current.crop && current.crop.w > 0 && current.crop.h > 0
+          ? current.crop
+          : natural ? fullCrop(natural.w, natural.h) : null;
+        if (!oldRect) return prev.map((item, i) => (i === index ? { ...item, crop: rect } : item));
+        const box = current.transform
+          ? transformBox(current.transform, imageCanvas.w, imageCanvas.h)
+          : pictureRects(imageScene, sizes)[index] ?? freeDefaultBox({ w: oldRect.w, h: oldRect.h }, imageCanvas, index);
+        const sx = box.w / oldRect.w;
+        const sy = box.h / oldRect.h;
+        const nextBox = {
+          x: box.x + (rect.x - oldRect.x) * sx,
+          y: box.y + (rect.y - oldRect.y) * sy,
+          w: rect.w * sx,
+          h: rect.h * sy
+        };
+        const rotate = current.transform?.rotate ?? 0;
+        return prev.map((item, i) => (i === index
+          ? { ...item, crop: rect, transform: transformFromBox(nextBox, imageCanvas.w, imageCanvas.h, rotate) }
+          : item));
+      }
+      return prev.map((item, i) => (i === index ? { ...item, crop: rect } : item));
+    });
     setCropTarget(null);
     setSelectedImage(false);
   };
-  const undoAllCrop = () => {
-    setPictures(prev => prev.map(item => (isCropped(item) ? { ...undoCrop(item), uid: item.uid } : item)));
+
+  /** 恢复整张：图片工具把摆放框按同一比例扩回整张原图，卡片只清取景框。 */
+  const undoAllCrop = async () => {
+    if (tool !== 'image' || !imageCanvas || !imageScene) {
+      setPictures(prev => prev.map(item => (item.crop ? { ...item, crop: undefined } : item)));
+      return;
+    }
+    const canvas = imageCanvas;
+    const list = pictures;
+    const naturals: Array<{ w: number; h: number } | null> = await Promise.all(list.map(async (picture, index) => {
+      if (!picture.crop) return null;
+      if (sizes[index]?.w && sizes[index]?.h) return sizes[index];
+      const im = await loadImage(picture.src);
+      return im ? { w: im.naturalWidth, h: im.naturalHeight } : null;
+    }));
+    const baseBoxes = pictureRects(imageScene, sizes);
+    setPictures(prev => prev.map((item, index) => {
+      const oldRect = item.crop;
+      const natural = naturals[index];
+      if (!oldRect || !natural) return item;
+      const box = item.transform
+        ? transformBox(item.transform, canvas.w, canvas.h)
+        : baseBoxes[index] ?? freeDefaultBox({ w: oldRect.w, h: oldRect.h }, canvas, index);
+      const sx = box.w / oldRect.w;
+      const sy = box.h / oldRect.h;
+      const fullBox = {
+        x: box.x - oldRect.x * sx,
+        y: box.y - oldRect.y * sy,
+        w: natural.w * sx,
+        h: natural.h * sy
+      };
+      return { ...item, crop: undefined, transform: transformFromBox(fullBox, canvas.w, canvas.h, item.transform?.rotate ?? 0) };
+    }));
   };
 
   // ===== 图片工具：放入画面的唯一入口（本地导入 / 生成历史共用） =====
-  /** 整张替换：只留这一张，合成方式归位到覆盖叠加。默认行为。 */
-  const replaceImagePicture = (data: string, historyFile?: string) => {
-    setPictures([newPicture(data, undefined, historyFile)]);
-    setCompose('overlay');
+  /** 默认动作：整张切换当前画面（只留这一张），画布回到这张图的原始尺寸。 */
+  const replaceImagePicture = async (data: string, historyFile?: string) => {
+    const im = await loadImage(data);
+    if (!im) return;
+    setPictures([{ ...newPicture(data, historyFile), transform: { x: 50, y: 50, w: 100, h: 100, rotate: 0 } }]);
+    setCanvasSize({ w: im.naturalWidth, h: im.naturalHeight });
+    setFreeIndex(0);
     setCropTarget(null);
     setSelectedImage(false);
-    resetImageTransform();
   };
-  /** 追加到画面：按当前合成方式叠加或拼接；已在画面里的历史图不重复加。 */
-  const appendImagePicture = (data: string, historyFile?: string) => {
+  /** 显式「叠加图片」模式：把新图作为图层叠到当前画面，立即写入自己的摆放框（之后排序不跳）。 */
+  const appendImagePictures = async (items: Array<{ data: string; historyFile?: string }>) => {
+    const decoded = (await Promise.all(items.map(async item => {
+      const im = await loadImage(item.data);
+      return im && im.naturalWidth && im.naturalHeight ? { ...item, w: im.naturalWidth, h: im.naturalHeight } : null;
+    }))).filter((item): item is { data: string; historyFile?: string; w: number; h: number } => Boolean(item));
+    if (!decoded.length) return;
+    const basePictures = pictures;
+    let canvas = canvasSize;
+    if (!canvas && !basePictures.length) canvas = { w: decoded[0].w, h: decoded[0].h };
+    if (!canvas && sizes[0]?.w && sizes[0]?.h) canvas = { w: sizes[0].w, h: sizes[0].h };
+    if (!canvas) return;
+    const added: StitchedPicture[] = [];
+    for (const item of decoded) {
+      if (item.historyFile && [...basePictures, ...added].some(picture => picture.historyFile === item.historyFile)) continue;
+      const index = basePictures.length + added.length;
+      const box = freeDefaultBox({ w: item.w, h: item.h }, canvas, index);
+      added.push({ ...newPicture(item.data, item.historyFile), transform: transformFromBox(box, canvas.w, canvas.h) });
+    }
+    if (!added.length) return;
     setPictures(prev => {
-      if (!prev.length) return [newPicture(data, undefined, historyFile)];
-      if (historyFile && prev.some(picture => picture.historyFile === historyFile)) return prev;
-      if (compose === 'stitch') return [...prev, newPicture(data, undefined, historyFile)];
-      const step = Math.min(prev.length * 4, 24);
-      return [...prev, newPicture(data, { x: 50 + step, y: 50 + step, w: DEFAULT_OVERLAY.w }, historyFile)];
+      const existing = new Set(prev.map(picture => picture.historyFile).filter(Boolean));
+      const fresh = added.filter(picture => !picture.historyFile || !existing.has(picture.historyFile));
+      return fresh.length ? [...prev, ...fresh] : prev;
     });
+    if (canvas !== canvasSize) setCanvasSize(canvas);
     setSelectedImage(false);
-    resetImageTransform();
-  };
-  /** 按「添加」开关决定替换还是追加；本地导入与生成历史两个入口都走这里，行为一致。 */
-  const placeImagePicture = (data: string, historyFile?: string) => {
-    if (addMode) appendImagePicture(data, historyFile);
-    else replaceImagePicture(data, historyFile);
   };
 
   // ===== 共用：导入 / 拖入（按当前模板走各自语义） =====
   const uploadFiles = async (files: File[]) => {
     if (!files.length) return;
-    if (freeLayout) {
-      const list = (await Promise.all(files.map(readImage))).filter(Boolean);
-      setPictures(prev => [...prev, ...list.map(src => newPicture(src))]);
+    if (tool === 'image') {
+      if (addMode) {
+        const list = (await Promise.all(files.map(readImage))).filter((data): data is string => Boolean(data));
+        await appendImagePictures(list.map(data => ({ data })));
+      } else {
+        const data = await readImage(files[0]);
+        if (data) await replaceImagePicture(data);
+      }
       return;
     }
     if (tool === 'comic') {
@@ -391,35 +504,24 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     }
     const data = await readImage(files[0]);
     if (!data) return;
-    if (tool === 'image') {
-      placeImagePicture(data);
-      return;
-    }
     setPictures([newPicture(data)]);
     resetTextTransform();
     textLayers.setEditingId(null);
     setSelectedImage(false);
   };
 
-  // ===== 图片工具：生成历史点击（与本地导入共用 placeImagePicture） =====
+  // ===== 图片工具：生成历史点击（与本地导入同一条路径） =====
   const pickImageHistory = (file: string) => {
-    if (freeLayout) {
-      if (pictures.some(p => p.historyFile === file)) {
-        setPictures(prev => prev.filter(p => p.historyFile !== file));
-      } else {
-        void historyImageDataUrl(file).then(data => { if (data) setPictures(prev => [...prev, newPicture(data, undefined, file)]); });
-      }
+    if (tool !== 'image') return;
+    if (addMode) {
+      // 叠加模式：再点已在画面里的历史图 = 移出该层；否则叠成新层。
+      const existing = pictures.findIndex(picture => picture.historyFile === file);
+      if (existing >= 0) { removePicture(existing); return; }
+      void historyImageDataUrl(file).then(data => { if (data) void appendImagePictures([{ data, historyFile: file }]); });
       return;
     }
-    // 添加开启时，再点已在画面里的历史图 = 移出；未开启时点图一律整张替换，不做移出。
-    if (addMode && pictures.some(picture => picture.historyFile === file)) {
-      setPictures(prev => prev.filter(picture => picture.historyFile !== file));
-      return;
-    }
-    void (async () => {
-      const data = await historyImageDataUrl(file);
-      if (data) placeImagePicture(data, file);
-    })();
+    // 默认动作：整张切换当前画面。
+    void historyImageDataUrl(file).then(data => { if (data) void replaceImagePicture(data, file); });
   };
 
   const dropHistoryAvatar = async (file: string, apply: (avatar: string) => void) => {
@@ -450,14 +552,14 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const applyAvatarCrop = async (rect: CropRect) => {
     if (!avatarCrop) return;
     // 复用图片编辑唯一的裁剪渲染：按 1:1 方形裁成新图，预览与导出各自再按圆形裁切。
-    const cropped = await sharedApplyCrop({ src: avatarCrop.src }, rect);
-    avatarCrop.commit(cropped.src);
+    const cropped = await cropImage(avatarCrop.src, rect);
+    avatarCrop.commit(cropped);
     setAvatarCrop(null);
   };
   const chooseComicHistoryImage = async (file: string) => {
     const data = await historyImageDataUrl(file);
     if (!data) return;
-    if (historyTarget.kind === 'main') setPictures(prev => [...prev, newPicture(data, undefined, file)]);
+    if (historyTarget.kind === 'main') setPictures(prev => [...prev, newPicture(data, file)]);
     else if (historyTarget.kind === 'publisher') { cropPublisherAvatar(data); setHistoryTarget({ kind: 'main' }); }
     else if (historyTarget.index != null) { cropCommentAvatar(historyTarget.index, data); setHistoryTarget({ kind: 'main' }); }
   };
@@ -497,7 +599,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
 
   /** 导出内容就是卡片本身：圆角外透明，不带预览页的灰底。 */
   const buildComicCard = (images: ComicPicture[] = pictures, factor = multiplier, exclude = exportExclude) => renderComicCard({
-    ...card, freeLayout, images, textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live
+    ...card, images, textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live
   }, factor, exclude);
   /** 就地编辑收口：回车或失焦存回，Esc 丢弃（先置取消标记，避免卸载时 blur 又存一遍）。 */
   const commitEdit = () => {
@@ -540,12 +642,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     const data = await historyImageDataUrl(file);
     if (!data) return;
     if (historyTarget.kind === 'publisher') { cropPublisherAvatar(data); setHistoryTarget({ kind: 'main' }); return; }
-    if (freeLayout) {
-      setPictures(prev => prev.some(p => p.historyFile === file)
-        ? prev.filter(p => p.historyFile !== file) : [...prev, newPicture(data, undefined, file)]);
-      return;
-    }
-    setPictures(prev => (prev.length ? [newPicture(data, undefined, file), ...prev.slice(1)] : [newPicture(data, undefined, file)]));
+    setPictures(prev => (prev.length ? [newPicture(data, file), ...prev.slice(1)] : [newPicture(data, file)]));
     resetTextTransform();
     textLayers.setEditingId(null);
     setSelectedImage(false);
@@ -554,37 +651,27 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   // ===== 图片工具：合成与发送 =====
   const sendTo = async (target: 'comic' | 'textcard') => {
     if (!imageCanvas || !pictures.length || sending) return;
-    if (freeLayout) {
-      setTool(target);
-      setCropTarget(null);
-      setSelectedImage(false);
-      return;
-    }
     setSending(target);
     try {
-      // 只发当前画面：图层留在这边，进卡片后由同一套编辑器再加，避免文字被烤成像素。
+      // 把当前画布这一帧按干净画面（不含文字图层）烘成一张新图，作为目标模板的唯一主图 / 配图。
       const { blob } = await renderImageScene(imageSceneData(false), 1);
       const data = await blobToDataUrl(blob);
+      setPictures([newPicture(data)]);
+      setFreeIndex(0);
       if (target === 'comic') {
-        const before = pictures.length;
-        setPictures(prev => [...prev, newPicture(data)]);
-        if (before <= 1) setCard(value => ({ ...value, scale: 1 }));
+        patchCard({ scale: SCALE_DEFAULT, x: 50, y: 50 });
         setTool('comic');
       } else {
-        setPictures([newPicture(data)]);
         resetTextTransform();
         textLayers.setEditingId(null);
-        setSelectedImage(false);
         setTool('textcard');
       }
       setCropTarget(null);
+      setSelectedImage(false);
     } finally {
       setSending('');
     }
   };
-  const axisLabel = direction === 'horizontal' ? '上下' : '左右';
-  const axisValue = (picture: StitchedPicture) => Math.round((direction === 'horizontal' ? picture.offsetY : picture.offsetX) ?? 50);
-
   // ===== 共用：导出预览与下载（三个模板同一套命名与序号） =====
   const openPreview = async () => {
     if (!exportReady) return;
@@ -600,7 +687,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
       rendered = await renderImageScene(imageSceneData(true), multiplier, exportExclude);
     } else {
       rendered = await renderTextCard({
-        image: textImage, pictures, freeLayout, fit: textFit, scale: textScale, x: textPos.x, y: textPos.y,
+        image: textImage, pictures, fit: textFit, scale: textScale, x: textPos.x, y: textPos.y,
         textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live,
         avatar: card.avatar, username: card.username, title: card.title, body: card.body, likedBy: likers,
         comments: liveHook.live.enabled ? [] : card.comments
@@ -646,20 +733,20 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   };
 
   const uploadDropId = tool === 'comic' ? 'main' : 'upload';
-  const uploadTitle = freeLayout ? '导入图片图层，可多选追加' : tool === 'comic'
+  const uploadTitle = tool === 'comic'
     ? '上传漫画图片，可多选追加'
     : tool === 'image'
-      ? (addMode ? '导入一张图片，追加到当前画面（叠加 / 拼接）' : '导入一张图片，整张替换当前画面')
+      ? (addMode ? '叠加图片：导入一张追加为图层，可多选' : '切换画面：导入一张整张替换当前画面')
       : '上传 / 更换文字卡片配图';
-  const uploadMain = freeLayout ? '添加图片图层' : tool === 'comic'
+  const uploadMain = tool === 'comic'
     ? (pictures.length ? `已选 ${pictures.length} 张 · 点击追加` : '上传漫画图片')
     : tool === 'image'
-      ? '导入图片'
+      ? (addMode ? '叠加图片' : (pictures.length ? '切换图片' : '导入图片'))
       : (textImage ? '更换图片' : '上传图片');
-  const uploadHint = freeLayout ? '可多选，也可拖入画布；每张图片独立调整' : tool === 'comic'
+  const uploadHint = tool === 'comic'
     ? '可多选，按顺序拼接；也可直接拖入预览'
     : tool === 'image'
-      ? (addMode ? '追加到当前画面（叠加 / 拼接）' : (pictures.length ? '整张替换当前画面' : '选一张图，或直接拖入画布'))
+      ? (addMode ? '新图叠成图层；已有画面保留' : (pictures.length ? '选一张图替换整张画面；要叠层请打开「叠加图片」' : '选一张图开始；也可直接拖入画布'))
       : '左图右文，图片按封面裁切；可拖入';
 
   const textPanel = <TextLayerPanel
@@ -727,7 +814,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
           </div>
           <p className="comic-hint">{pictures.length > 1
             ? '多图拼接时每张图在左栏「已选图片」里单独裁剪；「撤销裁剪」会把所有裁过的图恢复成原图。'
-            : '裁剪在弹窗里选范围；确认后卡片只保留框内画面，原图留住可随时撤销。'}</p>
+            : '裁剪只记取景框（非破坏）：确认后卡片显示框内画面，原图保留可随时撤销或重裁。'}</p>
         </section>
         <section className="comic-fields">
           <div className="comic-section-title"><h2>图片调整</h2></div>
@@ -753,73 +840,48 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
         </section>
       </> : tool === 'image' ? <>
         <section className="comic-fields">
+          <div className="comic-section-title"><h2>画布</h2></div>
+          {imageCanvas ? <>
+            <div className="comic-inline">
+              {(['w', 'h'] as const).map(key => <label key={key}>{key === 'w' ? '画布宽' : '画布高'}
+                <NumberInput min={64} max={8192} value={imageCanvas[key]}
+                  onChange={value => changeCanvasSize({ ...imageCanvas, [key]: Math.round(value) })}/></label>)}
+              <button type="button" className="ghost small" onClick={resetCanvasToBase}>适应首图尺寸</button>
+            </div>
+            <p className="comic-hint">画布就是导出范围；改宽高只换取景范围，各图层保持原来的像素位置与大小，不跟着拉伸。首图 / 切换图片或「自动排列」会重定画布尺寸。</p>
+          </> : <p className="comic-hint">导入图片后这里显示画布尺寸。</p>}
+        </section>
+        <section className="comic-fields">
           <div className="comic-section-title">
             <h2>裁剪</h2>
             {pictures.length === 1 && <button type="button" className="primary" disabled={!imageReady} onClick={() => setCropTarget(0)}><Crop size={15}/> 裁剪画面</button>}
-            {croppedCount > 0 && <button type="button" className="ghost" onClick={undoAllCrop}><RotateCcw size={14}/> 撤销裁剪</button>}
+            {croppedCount > 0 && <button type="button" className="ghost" onClick={() => void undoAllCrop()}><RotateCcw size={14}/> 撤销裁剪</button>}
           </div>
           <p className="comic-hint">{pictures.length > 1
-            ? '覆盖叠加时每张在左栏「已选图片」里单独裁剪：覆盖层只显示框内部分盖在底图上，原图留住可随时重裁或撤销；「撤销裁剪」会把所有裁过的图恢复成原图。'
-            : '裁剪在弹窗里选范围（自由比例或预设比例）；确认后画布变为框内画面，原图始终留住可随时撤销，已有的文字 / 打码按画面比例跟着裁。'}</p>
+            ? '多图层时每层在左栏「已选图片」里单独裁剪：只改取景框，原图保留可随时重裁或撤销；摆放框按比例收紧，不拉伸。'
+            : '裁剪只记取景框（非破坏）：画布尺寸不动，画面按取景比例收紧到取景块上，原图保留可随时撤销或重裁。'}</p>
         </section>
         <section className="comic-fields">
-          <div className="comic-section-title"><h2>图片调整</h2></div>
-          {freeLayout && imageCanvas && <div className="comic-inline">
-            {(['w', 'h'] as const).map(key => <label key={key}>{key === 'w' ? '画布宽' : '画布高'}
-              <NumberInput min={64} max={8192} value={imageCanvas[key]}
-                onChange={value => changeFreeCanvas({ ...imageCanvas, [key]: Math.round(value) })}/></label>)}
-            <button type="button" className="ghost small" onClick={() => changeFreeCanvas(null)}>恢复原图尺寸</button>
-          </div>}
-          {pictures.length > 1 && <div className="comic-inline">
-            <label>合成方式
-              <select value={compose} onChange={e => {
-                setCompose(e.target.value === 'stitch' ? 'stitch' : 'overlay');
-                resetImageTransform();
-              }}>
-                <option value="overlay">覆盖叠加（一张盖在另一张上）</option>
-                <option value="stitch">并排拼接（竖排 / 横排）</option>
-              </select>
-            </label>
-          </div>}
-          {pictures.length > 1 && compose === 'stitch' && <div className="comic-inline">
-            <label>拼接方向
-              <select value={direction} onChange={e => {
-                setDirection(e.target.value === 'horizontal' ? 'horizontal' : 'vertical');
-                resetImageTransform();
-              }}>
-                <option value="vertical">竖排（自上而下）</option>
-                <option value="horizontal">横排（自左向右）</option>
-              </select>
-            </label>
-            <label>拼接间距 {comicGap(imageGap)} px
+          <div className="comic-section-title"><h2>自动排列</h2></div>
+          <div className="comic-inline">
+            <button type="button" className="ghost small" disabled={!imageReady || pictures.length < 1} onClick={() => arrangePictures('vertical')}>自动竖排</button>
+            <button type="button" className="ghost small" disabled={!imageReady || pictures.length < 1} onClick={() => arrangePictures('horizontal')}>自动横排</button>
+            <label>间距 {comicGap(imageGap)} px
               <input type="range" min="0" max="24" step="1" value={comicGap(imageGap)} onChange={e => setImageGap(Number(e.target.value))}/>
             </label>
-          </div>}
-          <div className="comic-inline">
-            <ScaleSlider value={imageScale} onChange={setImageScaleValue} disabled={!imageReady}/>
-          </div>
-          <div className="comic-inline">
-            {pictures.length <= 1 || compose === 'overlay'
-              ? <PositionSliders x={imagePos.x} y={imagePos.y}
-                  onChangeX={x => setImagePosition({ x })} onChangeY={y => setImagePosition({ y })} disabled={!imageReady}/>
-              : direction === 'vertical'
-                ? <label>垂直位置 {Math.round(imagePos.y)}%<input type="range" min="0" max="100" step="0.1" value={imagePos.y} onChange={e => setImagePosition({ y: Number(e.target.value) })}/></label>
-                : <label>水平位置 {Math.round(imagePos.x)}%<input type="range" min="0" max="100" step="0.1" value={imagePos.x} onChange={e => setImagePosition({ x: Number(e.target.value) })}/></label>}
           </div>
           <p className="comic-hint">{pictures.length > 1
-            ? (compose === 'overlay'
-                ? `第 1 张是底图铺满画布，其余 ${pictures.length - 1} 张作为「覆盖层」叠在上面：每张可在左栏单独裁剪（只截取框内部分覆盖上来）、调「大小」滑杆，在画布上直接拖覆盖层改位置；缩放与位置滑杆作用于底图；导出与预览同一份。${addMode ? '「添加」已开：导入图片 / 点历史图会追加到画面' : '导入图片 / 点历史图会整张替换，只留一张'}。`
-                : `第 1 → 第 ${pictures.length} 张按顺序${direction === 'horizontal' ? '自左向右' : '自上而下'}拼接：画布随拼接结果自动变大；每张可在左栏单独裁剪、排序、删除与调${axisLabel}位置（也可直接在画布上拖那一张）；缩放与${direction === 'horizontal' ? '水平' : '垂直'}位置作用于整张拼接结果，导出与预览用同一份。${addMode ? '「添加」已开：导入图片 / 点历史图会追加到画面' : '导入图片 / 点历史图会整张替换，只留一张'}。`)
-            : '缩放不锁档位（0.2×–8×）：滑杆、滚轮或拖画面四角连续缩放；拖动图片调整位置；导出与预览用同一份缩放和位置。默认只编辑这一张；导入图片 / 点左栏「生成历史」里的图片会整张替换当前画面，要叠加 / 拼接请打开「添加」。'}</p>
+            ? `按左栏顺序把 ${pictures.length} 层拼成一列 / 一行，画布自动改成拼好的总尺寸；之后仍可在画布或左栏逐层微调位置、大小、旋转与裁剪。`
+            : '自动排列按当前取景尺寸把各层无缝拼成一列 / 一行并重定画布；平时直接在画布上拖动 / 缩放 / 旋转每一层。'}</p>
         </section>
       </> : <>
         <section className="comic-fields">
           <div className="comic-section-title"><h2>裁剪</h2></div>
           <div className="image-crop-actions">
             <button type="button" className="primary" disabled={!textImage} onClick={() => setCropTarget(0)}><Crop size={15}/> 裁剪配图</button>
-            {textPicture?.original && <button type="button" className="ghost" onClick={undoAllCrop}><RotateCcw size={14}/> 撤销裁剪</button>}
+            {isCropped(textPicture) && <button type="button" className="ghost" onClick={() => void undoAllCrop()}><RotateCcw size={14}/> 撤销裁剪</button>}
           </div>
-          <p className="comic-hint">裁剪在弹窗里选范围；应用后图框只显示框内画面，原图会被记住以支持撤销。</p>
+          <p className="comic-hint">裁剪只记取景框（非破坏）：图框只显示框内画面，原图保留可随时撤销或重裁。</p>
         </section>
         <section className="comic-fields">
           <div className="comic-section-title"><h2>图片调整</h2></div>
@@ -834,9 +896,9 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
               onChangeX={x => setTextPos(value => ({ ...value, x }))}
               onChangeY={y => setTextPos(value => ({ ...value, y }))} disabled={!textImage}/>
           </div>
-          <p className="comic-hint">{textPicture?.original
-            ? '已裁剪：图框只显示裁剪后的画面，适配 / 缩放 / 位置作用在裁剪后的画面上；撤销裁剪回到整张原图。'
-            : '图框固定 556×372：可裁剪、自由缩放（0.2×–8×）与拖动定位；裁剪在弹窗里选范围，原图始终留住可撤销。'}</p>
+          <p className="comic-hint">{isCropped(textPicture)
+            ? '已裁剪：图框只显示框内取景，适配 / 缩放 / 位置作用在取景画面上；撤销裁剪回到整张原图。'
+            : '图框固定 556×372：可裁剪、自由缩放（0.2×–8×）与拖动定位；裁剪只记取景框，原图始终保留。'}</p>
         </section>
       </>
     },
@@ -882,7 +944,6 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
       </> }] : [])
   ];
 
-  const visibleTabs = tabs.filter(tab => !freeLayout || tab.key !== 'picture');
   const templateToolbar = tool === 'comic' ? <>
     <ScaleStepper value={card.scale} disabled={!pictures.length}
       onChange={next => patchCard({ scale: next })}
@@ -893,7 +954,8 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     <span className="comic-bench-spacer"/>
     <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!pictures.length}/>
   </> : tool === 'image' ? <>
-    <ScaleStepper value={imageScale} disabled={!imageReady} onChange={setImageScaleValue} onReset={resetImageView}/>
+    <label className="comic-snap-toggle"><input type="checkbox" checked={snapPictures}
+      onChange={e => setSnapPictures(e.target.checked)}/> 吸附</label>
     <span className="comic-bench-spacer"/>
     <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!imageReady}/>
   </> : <>
@@ -901,15 +963,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     <span className="comic-bench-spacer"/>
     <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!textImage}/>
   </>;
-  const toolbar = <>
-    <button type="button" className={freeLayout ? 'primary small' : 'ghost small'}
-      aria-pressed={freeLayout} onClick={() => { setFreeLayout(v => !v); setSelectedImage(false); setCropTarget(null); }}>自由拼接</button>
-    {freeLayout && <label className="comic-snap-toggle"><input type="checkbox" checked={snapPictures}
-      onChange={e => setSnapPictures(e.target.checked)}/> 吸附</label>}
-    {freeLayout
-      ? <><span className="comic-bench-spacer"/><StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!pictures.length}/></>
-      : templateToolbar}
-  </>;
+  const toolbar = templateToolbar;
 
   return <div className="comic-studio" style={active ? undefined : { display: 'none' }}>
     <nav className="comic-subnav" aria-label="图片创作模板">
@@ -925,12 +979,12 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
           <label className={`comic-upload${drop.target === uploadDropId ? ' is-drag-over' : ''}`} title={uploadTitle}
             onDragOver={e => drop.over(e, uploadDropId)} onDragLeave={e => drop.leave(e, uploadDropId)}
             onDrop={e => void drop.drop(e, uploadDropId, files => void uploadFiles(files))}>
-            <input ref={uploadRef} type="file" accept="image/*" multiple={freeLayout || tool === 'comic'}
+            <input ref={uploadRef} type="file" accept="image/*" multiple={tool === 'comic' || (tool === 'image' && addMode)}
               onChange={e => { const files = Array.from(e.target.files || []); e.target.value = ''; void uploadFiles(files); }}/>
             <ImagePlus size={20}/>
             <span><b>{uploadMain}</b><small>{uploadHint}</small></span>
           </label>
-          {(freeLayout || tool !== 'textcard') && (freeLayout ? pictures.length > 0 : pictures.length > 1) && <div className="comic-assets-section">
+          {tool !== 'textcard' && (tool === 'image' ? pictures.length > 0 : pictures.length > 1) && <div className="comic-assets-section">
             <div className="comic-assets-head"><span>已选图片</span><small>{pictures.length} 张</small></div>
             <div className="comic-image-list" ref={imageDrag.listRef}>
               {freeLayout ? pictures.map((picture, i) => {
@@ -942,7 +996,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
                     onClick={() => { setFreeIndex(i); selectImage(true); }}>
                     <img src={picture.src} alt={`第 ${i + 1} 层`}/>
                   </button>
-                  <span>第 {i + 1} 层{picture.original && <small className="comic-image-tag">已裁剪</small>}</span>
+                  <span>第 {i + 1} 层{isCropped(picture) && <small className="comic-image-tag">已裁剪</small>}</span>
                   <div className="comic-image-actions">
                     <RowDragHandle drag={imageDrag} index={i} label={`拖动第 ${i + 1} 层调整顺序`} />
                     <button type="button" className="ghost small" aria-label={`裁剪第 ${i + 1} 层`} title="裁剪这一层画面"
@@ -963,7 +1017,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
                 </div>;
               }) : tool === 'comic' ? pictures.map((picture, i) => <div className="comic-image-item" {...imageDrag.rowProps(i)} key={picture.uid}>
                 <img src={picture.src} alt={`第 ${i + 1} 张`}/>
-                <span>第 {i + 1} 张{picture.original && <small className="comic-image-tag">已裁剪</small>}</span>
+                <span>第 {i + 1} 张{isCropped(picture) && <small className="comic-image-tag">已裁剪</small>}</span>
                 <div className="comic-image-actions">
                   <RowDragHandle drag={imageDrag} index={i} label={`拖动第 ${i + 1} 张调整顺序`} />
                   <button type="button" className="ghost small" aria-label={`裁剪第 ${i + 1} 张`} title="裁剪这张画面" onClick={() => setCropTarget(i)}><Crop size={13}/></button>
@@ -979,41 +1033,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
                       setPictures(prev => prev.map((item, n) => (n === i ? { ...item, offsetX: value } : item)));
                     }}/>
                 </label>}
-              </div>) : pictures.map((picture, i) => {
-                const overlayMode = compose === 'overlay' && pictures.length > 1;
-                const roleLabel = overlayMode ? (i === 0 ? '底图' : `覆盖层 ${i}`) : `第 ${i + 1} 张`;
-                return <div className="comic-image-item" {...imageDrag.rowProps(i)} key={picture.uid}>
-                  <img src={picture.src} alt={roleLabel}/>
-                  <span>{roleLabel}{picture.original && <small className="comic-image-tag">已裁剪</small>}</span>
-                  <div className="comic-image-actions">
-                    <RowDragHandle drag={imageDrag} index={i} label={`拖动${roleLabel}调整顺序`} />
-                    <button type="button" className="ghost small" aria-label={`裁剪${roleLabel}`} title={overlayMode && i > 0 ? '截取这张的一部分，只覆盖框内部分' : '裁剪这张，只拼裁出的部分'} onClick={() => setCropTarget(i)}><Crop size={13}/></button>
-                    <button type="button" className="ghost small" aria-label={`上移${roleLabel}`} title="上移" disabled={i === 0} onClick={() => movePicture(i, -1)}><ArrowUp size={13}/></button>
-                    <button type="button" className="ghost small" aria-label={`下移${roleLabel}`} title="下移" disabled={i === pictures.length - 1} onClick={() => movePicture(i, 1)}><ArrowDown size={13}/></button>
-                    <button type="button" className="ghost small" aria-label={`删除${roleLabel}`} title="删除" onClick={() => removePicture(i)}><Trash2 size={13}/></button>
-                  </div>
-                  {/* 覆盖层：调宽度百分比（高度按图片比例自动算），位置直接在画布上拖。 */}
-                  {overlayMode && i > 0 && <label className="comic-image-offset">大小 {Math.round(picture.overlay?.w ?? DEFAULT_OVERLAY.w)}%
-                    <input type="range" min="5" max="200" step="1" value={clampOverlayWidth(picture.overlay?.w ?? DEFAULT_OVERLAY.w)}
-                      onChange={e => {
-                        const w = clampOverlayWidth(Number(e.target.value));
-                        setPictures(prev => prev.map((item, n) => (n === i
-                          ? { ...item, overlay: { ...(item.overlay ?? DEFAULT_OVERLAY), w } }
-                          : item)));
-                      }}/>
-                  </label>}
-                  {/* 拼接时每张图各自沿另一方向挪：竖排调左右、横排调上下，只改这一张，不影响别的图。 */}
-                  {pictures.length > 1 && compose === 'stitch' && <label className="comic-image-offset">{axisLabel} {axisValue(picture)}%
-                    <input type="range" min="0" max="100" step="1" value={axisValue(picture)}
-                      onChange={e => {
-                        const value = Number(e.target.value);
-                        setPictures(prev => prev.map((item, n) => (n === i
-                          ? (direction === 'horizontal' ? { ...item, offsetY: value } : { ...item, offsetX: value })
-                          : item)));
-                      }}/>
-                  </label>}
-                </div>;
-              })}
+              </div>) : null}
             </div>
           </div>}
           <div className="comic-assets-section is-history">
@@ -1038,12 +1058,10 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             </>}
             {tool === 'image' && <>
               <p className="comic-assets-note">
-                {freeLayout ? '点击加入图层，再点移出' : addMode
-                  ? '点击图片加入画面 / 再点移出（按当前合成方式叠加或拼接）'
-                  : '点击图片整张替换当前画面'}
-                {!freeLayout && <button type="button" className={`ghost xs${addMode ? ' is-on' : ''}`} aria-pressed={addMode}
-                  title={addMode ? '添加已开：点击图片叠加 / 拼接，再点移出；点此关闭，恢复整张替换' : '默认整张替换：点此打开添加，点击图片才叠加 / 拼接'}
-                  onClick={() => setAddMode(value => !value)}>添加</button>}
+                {addMode ? '点击图片叠成图层 / 再点移出' : '点击图片整张切换当前画面'}
+                <button type="button" className={`ghost xs${addMode ? ' is-on' : ''}`} aria-pressed={addMode}
+                  title={addMode ? '叠加已开：点击图片叠成图层，再点移出；点此关闭，恢复整张切换' : '默认整张切换画面：点此打开叠加，点击图片才追加为图层'}
+                  onClick={() => setAddMode(value => !value)}>叠加图片</button>
               </p>
               <HistoryList items={shownHistoryImages} active={active} picked={addedHistoryFiles}
                 resetKey={activeHistoryDay} emptyText={historyEmptyText}
@@ -1052,10 +1070,10 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             </>}
             {tool === 'textcard' && <>
               <p className="comic-assets-note">
-                {freeLayout && historyTarget.kind !== 'publisher' ? '点击加入图层，再点移出' : `点击图片用作${historyTarget.kind === 'publisher' ? '发布者头像' : '卡片配图'}`}
+                点击图片用作{historyTarget.kind === 'publisher' ? '发布者头像' : '卡片配图'}
                 {historyTarget.kind === 'publisher' && <button type="button" className="quiet small" onClick={() => setHistoryTarget({ kind: 'main' })}>改为用于配图</button>}
               </p>
-              <HistoryList items={shownHistoryImages} draggable active={active} picked={freeLayout && historyTarget.kind !== 'publisher' ? addedHistoryFiles : undefined}
+              <HistoryList items={shownHistoryImages} draggable active={active}
                 resetKey={activeHistoryDay} emptyText={historyEmptyText}
                 onPick={file => void chooseTextHistoryImage(file)}
                 onMenu={(event, file) => thumbMenu.open(event, file)}/>
@@ -1063,7 +1081,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
           </div>
         </>}
         toolbar={toolbar}
-        tabs={visibleTabs}
+        tabs={tabs}
         footer={<>
           {/* 导出前先看到完整文件名；名称与序号都可改，序号每次实际下载后加一。 */}
           <div className="comic-export-name">
@@ -1104,9 +1122,9 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
           </div>
           <button type="button" className="primary" disabled={!exportReady} onClick={() => void openPreview()}><Download size={15}/> 导出 PNG</button>
           {tool === 'image' && <div className="comic-bench-footer-row">
-            <button type="button" className="ghost" disabled={!imageReady || Boolean(sending)} title="传当前画面（含拼接、裁剪与缩放）；文字图层不烘焙，进卡片后仍可继续编辑"
+            <button type="button" className="ghost" disabled={!imageReady || Boolean(sending)} title="按当前画布把这一帧烘成一张新图，替换为卡片主图（各层取景与摆放都保留在合成结果里）"
               onClick={() => void sendTo('comic')}>{sending === 'comic' ? '正在生成…' : '用作漫画主图'}</button>
-            <button type="button" className="ghost" disabled={!imageReady || Boolean(sending)} title="传当前画面（含拼接、裁剪与缩放）；文字图层不烘焙，进卡片后仍可继续编辑"
+            <button type="button" className="ghost" disabled={!imageReady || Boolean(sending)} title="按当前画布把这一帧烘成一张新图，替换为文字卡片配图（各层取景与摆放都保留在合成结果里）"
               onClick={() => void sendTo('textcard')}>{sending === 'textcard' ? '正在生成…' : '用作文字卡片配图'}</button>
           </div>}
         </>}
@@ -1239,38 +1257,6 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
               onMoveText={(id, x, y) => textLayers.patch(id, { x, y })}
               onResizeText={(id, fontSize, vertical) => textLayers.patch(id, { fontSize, vertical })}
               onRotateText={(id, rotate) => textLayers.patch(id, { rotate })}
-              onScaleImage={next => setImageScaleValue(next)}
-              onMoveImage={(patch: ImagePanPatch) => {
-                // 覆盖叠加：拖的是覆盖层，只改该张 overlay 的中心 x / y。
-                if (patch.offsetIndex != null && (patch.overlayX != null || patch.overlayY != null)) {
-                  setPictures(prev => prev.map((item, i) => (i === patch.offsetIndex
-                    ? {
-                      ...item,
-                      overlay: {
-                        ...(item.overlay ?? DEFAULT_OVERLAY),
-                        ...(patch.overlayX != null ? { x: patch.overlayX } : {}),
-                        ...(patch.overlayY != null ? { y: patch.overlayY } : {})
-                      }
-                    }
-                    : item)));
-                  return;
-                }
-                // 多图拼接：拖哪张挪哪张，只改该张另一方向的偏移；单图（及覆盖叠加的底图）改场景 x / y。
-                if (patch.offsetIndex != null && (patch.offsetX != null || patch.offsetY != null)) {
-                  setPictures(prev => prev.map((item, i) => (i === patch.offsetIndex
-                    ? {
-                      ...item,
-                      ...(patch.offsetX != null ? { offsetX: patch.offsetX } : {}),
-                      ...(patch.offsetY != null ? { offsetY: patch.offsetY } : {})
-                    }
-                    : item)));
-                  return;
-                }
-                setImagePosition({
-                  ...(patch.x !== undefined ? { x: patch.x } : {}),
-                  ...(patch.y !== undefined ? { y: patch.y } : {})
-                });
-              }}
               editingId={textLayers.editingId}
               onEditText={id => { selectText(id); textLayers.setEditingId(id); }}
               onTextChange={(id, text) => textLayers.patch(id, { text })}
@@ -1375,7 +1361,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
 
     <Modal open={Boolean(preview)} title="导出预览"
       subtitle={`${tool === 'image'
-        ? `${croppedCount ? '裁剪后成像' : '完整画面'}${pictures.length > 1 ? (compose === 'overlay' ? ` · ${pictures.length - 1} 张覆盖叠加` : ` · ${pictures.length} 张${direction === 'horizontal' ? '横排' : '竖排'}拼接`) : ''} · ${preview?.width ?? 0} × ${preview?.height ?? 0} px${preview?.fileName ? ` · ${preview.fileName}` : ''}`
+        ? `${croppedCount ? '含裁剪取景' : '完整画面'}${pictures.length > 1 ? ` · ${pictures.length} 张图层` : ''} · ${preview?.width ?? 0} × ${preview?.height ?? 0} px${preview?.fileName ? ` · ${preview.fileName}` : ''}`
         : `只导出卡片本身 · ${preview?.width ?? 0} × ${preview?.height ?? 0} px${preview?.fileName ? ` · ${preview.fileName}` : ''}`}${exportExcludeLabel ? ` · 已排除：${exportExcludeLabel}` : ''}`}
       onClose={() => setPreview(null)} size="md"
       footer={<>
@@ -1388,11 +1374,11 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     <ImageCropDialog open={cropTarget != null}
       title={tool === 'textcard' ? '裁剪配图' : '裁剪画面'}
       subtitle={cropTarget == null ? '' : tool === 'comic'
-        ? `第 ${cropTarget + 1} 张 · 应用后卡片只保留框内部分，原图会被记住以支持撤销`
+        ? `第 ${cropTarget + 1} 张 · 只显示框内画面，原图保留可随时撤销`
         : tool === 'image'
-          ? `${compose === 'overlay' && pictures.length > 1 ? (cropTarget === 0 ? '底图' : `覆盖层 ${cropTarget}`) : `第 ${cropTarget + 1} 张`} · 画布尺寸与画面位置不变，只保留框内画面、框外清空，原图会被记住以支持撤销`
-          : '应用后图框只显示框内画面，原图会被记住以支持撤销'}
-      src={cropping ? cropping.original ?? cropping.src : ''} crop={cropping?.crop ?? null}
+          ? `${pictures.length > 1 ? `第 ${cropTarget + 1} 层` : '当前画面'} · 只改取景框：原图保留可撤销，画布不动、摆放框按比例收紧不拉伸`
+          : '只显示框内取景，原图保留可随时撤销'}
+      src={cropping ? cropping.src : ''} crop={cropping?.crop ?? null}
       onCancel={() => setCropTarget(null)} onApply={rect => void applyCropAt(rect)}/>
 
     <ImageCropDialog open={Boolean(avatarCrop)} circular

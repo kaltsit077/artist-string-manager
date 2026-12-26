@@ -6,18 +6,19 @@ import { createScene, type LiveOverlay, type PictureOverlay, type Scene, type Sc
 
 /** 文字图层与 Scene 的文字同一份结构（含 rotate）；不在渲染层另立一份字段。 */
 export type ComicTextLayer = SceneText;
-/** 卡片里的一张图：`src` 就是画到卡片上的那张画面。
-    裁剪过的图额外记住原图与裁剪矩形——重置能回到整张，再裁一次也还在原来的框上继续调。
-    `offsetX` 是多图拼接时这一张自己的左右偏移（50 = 居中），每张独立，不跟着整块走；
-    `overlay` 是覆盖叠加时这张图（第 2 张起）的落点（中心 x / y + 宽度，画布百分比）。 */
+/** 卡片 / 画布里的一张图。
+    `src` 始终是原图；裁剪是非破坏取景：只把 `crop`（原图像素矩形）记在这一层上，渲染时按取景框出图，随时可重调或恢复整张。
+    `transform` 是自由摆放时的位置 / 大小 / 旋转（画布百分比）；`offsetX / offsetY` 是卡片拼接时的单张偏移；
+    `overlay` 保留给旧数据。 */
 export type ComicPicture = {
-  src: string; original?: string; crop?: CropRect;
+  src: string;
+  /** 取景框（原图像素）：只显示这一块；缺省 = 整张。 */
+  crop?: CropRect;
   transform?: PictureTransform;
   offsetX?: number; offsetY?: number; overlay?: PictureOverlay | null;
 };
 
 export type ComicCardData = {
-  freeLayout?: boolean;
   /** 卡片主图，按数组顺序自上而下拼接；单张时沿用原来的适配 / 缩放 / 位移逻辑。 */
   images: ComicPicture[];
   avatar: string;
@@ -470,15 +471,12 @@ function layoutComicCard(ctx: CanvasRenderingContext2D, data: ComicCardData): Co
     导出（renderComicCard）与预览（CanvasStage）都拿它去画，不存在两份换算。 */
 export function cardScene(data: ComicCardData): Scene {
   return createScene({
-    freeLayout: data.freeLayout,
     width: FRAME_W,
     height: comicFrameHeight(data.frameH),
-    // 只传 src：卡片画面在确认裁剪时已经裁成新画面存进 src，`original` / `crop` 只是
-    // 「撤销裁剪 / 再打开弹窗」用的出身信息。把 crop 带进 Scene 会被当成「画布 = 原图取景窗口」
-    // 走 1:1 平移，裁过的卡片就会整块错位（图片工具才是该传 crop 的地方）。
+    // 裁剪是非破坏取景：src 是原图，crop 是取景框，Scene 按取景尺寸排版、按源矩形绘制。
     pictures: (data.images || [])
       .filter(picture => picture && picture.src)
-      .map(picture => ({ src: picture.src, offsetX: picture.offsetX, transform: picture.transform })),
+      .map(picture => ({ src: picture.src, crop: picture.crop, offsetX: picture.offsetX, transform: picture.transform })),
     texts: (data.textLayers || []).map(layer => ({ ...layer })),
     marks: (data.marks || []).map(mark => ({ ...(mark.kind ? { kind: mark.kind } : {}), width: mark.width, points: mark.points.map(point => ({ ...point })) })),
     live: data.live ?? null,
@@ -597,7 +595,6 @@ export const TEXT_CARD_IMAGE = { w: 556, h: 372 } as const;
 export type TextCardImageData = {
   image: string;
   pictures?: ComicPicture[];
-  freeLayout?: boolean;
   fit?: 'cover' | 'contain';
   scale?: number;
   x?: number;
@@ -621,11 +618,12 @@ export type TextCardData = TextCardImageData & {
 
 /** 文字卡片配图区的场景：预览与导出共用的一份几何（与卡片同一套 Scene / paintScene）。 */
 export function textCardScene(data: TextCardImageData): Scene {
+  // 文字卡片固定版式：只显示第一张配图；裁剪同样按取景框非破坏出图。
+  const first = data.pictures && data.pictures.length ? data.pictures[0] : data.image ? { src: data.image } : null;
   return createScene({
     width: TEXT_CARD_IMAGE.w,
     height: TEXT_CARD_IMAGE.h,
-    freeLayout: data.freeLayout,
-    pictures: data.freeLayout && data.pictures ? data.pictures : data.image ? [{ src: data.image }] : [],
+    pictures: first && first.src ? [{ src: first.src, crop: first.crop }] : [],
     texts: (data.textLayers || []).map(layer => ({ ...layer })),
     marks: (data.marks || []).map(mark => ({ ...(mark.kind ? { kind: mark.kind } : {}), width: mark.width, points: mark.points.map(point => ({ ...point })) })),
     live: data.live ?? null,
@@ -745,42 +743,27 @@ export async function renderTextCard(data: TextCardData, multiplier = 1, exclude
   return { blob, width: canvas.width, height: canvas.height };
 }
 
-/** 可选视图变换：图片工具裁成新图后缩放/位置也作用其上，预览与导出必须传同一份。 */
-export type DocTransform = { fit?: 'cover' | 'contain'; scale?: number; x?: number; y?: number };
-
-/**
- * 图片工具导出：画布 = 当前画面的像素。传 transform（裁后缩放/位置）时整张走 cover + 缩放 + 位移；
- * 不传则按 crop 取景 1:1 铺满（卡片裁剪调用）。与预览调用同一个 `paintScene`，字形、描边、打码两边一致。
- */
+/** 单张图按矩形烘焙成新 PNG（头像用）：与原图独立的一张图，不参与画布的取景框逻辑。
+ * 走同一个 paintScene，保证裁出的图像素与预览一致。 */
 export async function renderImageDoc(
-  src: string, crop: { x: number; y: number; w: number; h: number } | null, layers: ComicTextLayer[], multiplier = 1,
-  marks: SceneMark[] = [], transform?: DocTransform, live?: LiveOverlay | null, keepOrigin = false
+  src: string, crop: { x: number; y: number; w: number; h: number } | null, layers: ComicTextLayer[] = [], multiplier = 1,
+  marks: SceneMark[] = [], transform?: { fit?: 'cover' | 'contain'; scale?: number; x?: number; y?: number }, live?: LiveOverlay | null
 ): Promise<{ blob: Blob; width: number; height: number }> {
   const im = await loadImage(src);
   if (!im) throw new Error('请先上传图片');
   const view = crop ?? { x: 0, y: 0, w: im.naturalWidth, h: im.naturalHeight };
-  // 原位裁剪（图片工具）：输出与原图同尺寸，只留 crop 框内画面、框外透明。
-  // 画布尺寸、画面位置和比例都不变，文字 / 打码 / 自由拼接的百分比坐标也无需重算。
-  const inPlace = keepOrigin && Boolean(crop);
-  const outW = inPlace ? im.naturalWidth : view.w;
-  const outH = inPlace ? im.naturalHeight : view.h;
+  const outW = Math.max(1, view.w);
+  const outH = Math.max(1, view.h);
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(outW * multiplier));
   canvas.height = Math.max(1, Math.round(outH * multiplier));
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('无法创建图片画布');
   ctx.scale(multiplier, multiplier);
-  if (inPlace && crop) {
-    ctx.beginPath();
-    ctx.rect(crop.x, crop.y, crop.w, crop.h);
-    ctx.clip();
-  }
-  // 传了 transform（图片工具的「裁后缩放/位置」）：画面已是裁好的新图，整张铺进画布走 cover + 缩放 + 位移，
-  // 不再按 crop 1:1 平移；不传则保持原来的取景导出，卡片裁剪调用不受影响。
   const scene = createScene({
     width: outW,
     height: outH,
-    pictures: [{ src, crop: transform && !inPlace ? null : view }],
+    pictures: [{ src, crop: view }],
     texts: layers.map(layer => ({ ...layer })),
     marks: marks.map(mark => ({ ...(mark.kind ? { kind: mark.kind } : {}), width: mark.width, points: mark.points.map(point => ({ ...point })) })),
     live: live ?? null,
@@ -789,33 +772,21 @@ export async function renderImageDoc(
     x: transform?.x ?? 50,
     y: transform?.y ?? 50
   });
-  await paintScene(ctx, scene, [im], inPlace ? { background: 'transparent' } : undefined);
+  await paintScene(ctx, scene, [im]);
   const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b || new Blob()), 'image/png'));
   return { blob, width: canvas.width, height: canvas.height };
 }
 
-/** 图片工具的多图文档：画布尺寸（拼好后的像素）+ 按顺序拼接的图片 + 变换 / 文字 / 打码 / 直播。 */
+/** 图片工具的画布文档：画布尺寸 + 自由摆放的图层（transform / crop）+ 文字 / 打码 / 直播。 */
 export type ImageSceneData = {
-  freeLayout?: boolean;
   width: number;
   height: number;
   pictures: ComicPicture[];
-  scale?: number;
-  x?: number;
-  y?: number;
-  gap?: number;
-  direction?: 'vertical' | 'horizontal';
-  /** 多图合成方式：覆盖叠加（第 1 张铺底，其余盖上去）或并排拼接（缺省）。 */
-  compose?: 'stitch' | 'overlay';
-  textLayers?: ComicTextLayer[];
+  textLayers?: ComicCardData['textLayers'];
   marks?: SceneMark[];
   live?: LiveOverlay | null;
 };
 
-/**
- * 图片工具导出：画布 = 拼好后的画面像素（单张即原图尺寸），图片 / 文字 / 打码 / 直播全交给同一个
- * `paintScene`，与预览的 CanvasStage 同一份 Scene，不存在第二套排版或拼接换算。
- */
 export async function renderImageScene(data: ImageSceneData, multiplier = 1, exclude?: ExportExclude): Promise<ComicCardRender> {
   const eff = filterExportData(data, exclude);
   const width = Math.max(1, Math.round(eff.width));
@@ -829,20 +800,13 @@ export async function renderImageScene(data: ImageSceneData, multiplier = 1, exc
   const scene = createScene({
     width,
     height,
-    freeLayout: eff.freeLayout,
+    freeLayout: true,
     pictures: (eff.pictures || [])
       .filter(picture => picture && picture.src)
-      .map(picture => ({ src: picture.src, offsetX: picture.offsetX, offsetY: picture.offsetY, overlay: picture.overlay, transform: picture.transform })),
+      .map(picture => ({ src: picture.src, crop: picture.crop, transform: picture.transform })),
     texts: (eff.textLayers || []).map(layer => ({ ...layer })),
     marks: (eff.marks || []).map(mark => ({ ...(mark.kind ? { kind: mark.kind } : {}), width: mark.width, points: mark.points.map(point => ({ ...point })) })),
-    live: eff.live ?? null,
-    fit: 'cover',
-    scale: eff.scale ?? 1,
-    x: eff.x ?? 50,
-    y: eff.y ?? 50,
-    gap: comicGap(eff.gap),
-    direction: eff.direction === 'horizontal' ? 'horizontal' : 'vertical',
-    compose: eff.compose === 'overlay' ? 'overlay' : 'stitch'
+    live: eff.live ?? null
   });
   const imgs = await Promise.all(scene.pictures.map(picture => loadImage(picture.src)));
   await paintScene(ctx, scene, imgs);

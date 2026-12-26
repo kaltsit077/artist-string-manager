@@ -2,6 +2,19 @@ import type { Box, Point } from './scene';
 
 /** 中心、宽高按画布百分比保存，旋转为角度。 */
 export type PictureTransform = { x: number; y: number; w: number; h: number; rotate: number };
+
+/** 自由摆放里没有显式变换时的出厂落点：首张铺满，其余 65% 宽、依次右下错开。
+ *  同一公式既用于写入 transform，也用于兜底，所以写回后再排序不会跳。 */
+export function freeDefaultBox(size: { w: number; h: number }, canvas: { w: number; h: number }, index: number): Box {
+  const ratio = size.w && size.h ? size.w / size.h : 1;
+  const w = Math.min(canvas.w, canvas.h * ratio) * (index ? .65 : 1);
+  const h = w / ratio;
+  return {
+    x: (canvas.w - w) / 2 + Math.min(index * 12, canvas.w / 5),
+    y: (canvas.h - h) / 2 + Math.min(index * 12, canvas.h / 5),
+    w, h
+  };
+}
 export function transformBox(t: PictureTransform, width: number, height: number): Box {
   const w = width * t.w / 100, h = height * t.h / 100;
   return { x: width * t.x / 100 - w / 2, y: height * t.y / 100 - h / 2, w, h };

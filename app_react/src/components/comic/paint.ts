@@ -73,7 +73,13 @@ export async function paintScene(
       ctx.rotate(angle * Math.PI / 180);
       ctx.translate(-cx, -cy);
     }
-    ctx.drawImage(im, box.x, box.y, box.w, box.h);
+    const crop = scene.pictures[index]?.crop;
+    if (crop && crop.w > 0 && crop.h > 0) {
+      // 非破坏取景：只把原图上的取景框画进摆放框；取景比例与摆放框一致时不会拉伸。
+      ctx.drawImage(im, crop.x, crop.y, crop.w, crop.h, box.x, box.y, box.w, box.h);
+    } else {
+      ctx.drawImage(im, box.x, box.y, box.w, box.h);
+    }
     ctx.restore();
   });
 
