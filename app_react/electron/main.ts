@@ -6,6 +6,7 @@
 import { app, BrowserWindow, ipcMain, dialog, clipboard, shell, net, safeStorage, Menu, nativeImage } from 'electron';
 import { PNG } from 'pngjs';
 import { pathToFileURL } from 'node:url';
+import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
@@ -782,6 +783,25 @@ ipcMain.handle('images:list', (_e, rel) => {
   return fs.readdirSync(folder).filter(f => IMAGE_EXTS.has(path.extname(f).toLowerCase())).sort()
     .map(f => ({ file: f, url: pathToFileURL(path.join(folder, f)).href }));
 });
+// 打开文件夹 / 在文件夹中选中文件的唯一入口。
+// Windows 上不用 Electron shell：它会在 COM 线程池里等 ShellExecuteEx / SHOpenFolderAndSelectItems
+// 返回，第三方资源管理器扩展一慢，每次点击都要卡几秒。改为分离进程异步拉起 explorer.exe，
+// 调用立即返回；windowsVerbatimArguments 保证含空格与中文的路径被 /select,"..." 正确解析。
+function revealInExplorer(target: string, select = false) {
+  if (process.platform === 'win32') {
+    const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe');
+    const arg = select ? `/select,"${target}"` : `"${target}"`;
+    const child = spawn(exe, [arg], {
+      detached: true, stdio: 'ignore', windowsHide: false, windowsVerbatimArguments: true
+    });
+    child.on('error', () => { /* 拉起失败不阻塞 IPC */ });
+    child.unref();
+    return true;
+  }
+  if (select) shell.showItemInFolder(target);
+  else void shell.openPath(target);
+  return true;
+}
 // 在资源管理器中打开词条图片目录并选中指定文件（不传文件名则只打开目录）。
 ipcMain.handle('images:show-in-folder', (_e, rel, fileName) => {
   if (!rel) return false;
@@ -791,8 +811,7 @@ ipcMain.handle('images:show-in-folder', (_e, rel, fileName) => {
     ? path.join(folder, fileName)
     : folder;
   if (!fs.existsSync(target)) return false;
-  shell.showItemInFolder(target);
-  return true;
+  return revealInExplorer(target, Boolean(fileName));
 });
 ipcMain.handle('images:set-preview', (_e, rel, fileName) => {
   if (!rel || typeof fileName !== 'string' || path.basename(fileName) !== fileName || !IMAGE_EXTS.has(path.extname(fileName).toLowerCase())) return false;
@@ -877,7 +896,7 @@ ipcMain.handle('dialog:import', async () => {
   save(); return { addedGroups, addedTags, snapshot: snapshot() };
 });
 ipcMain.handle('dialog:export', async () => { const r = await dialog.showSaveDialog(win!, { defaultPath: 'artist_group_tags.json', filters: [{ name: 'JSON 数据', extensions: ['json'] }] }); if (r.canceled) return false; fs.writeFileSync(r.filePath, JSON.stringify(groups, null, 2), 'utf8'); return true; });
-ipcMain.handle('dialog:open-folder', async (_e, rel) => { if (!rel) return false; const p = path.resolve(rootDir, rel); if (!p.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(p)) return false; return (await shell.openPath(p)) === ''; });
+ipcMain.handle('dialog:open-folder', (_e, rel) => { if (!rel) return false; const p = path.resolve(rootDir, rel); if (!p.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(p)) return false; return revealInExplorer(p); });
 ipcMain.handle('dialog:open-link', (_e, url) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); });
 ipcMain.handle('clipboard:write', (_e, text) => clipboard.writeText(text));
 ipcMain.handle('clipboard:read', () => clipboard.readText());
@@ -1387,15 +1406,14 @@ ipcMain.handle('gen:open-folder', () => {
       .sort();
     if (days.length) target = path.join(genImages(), days[days.length - 1]);
   } catch { /* 读不了目录就打开根目录 */ }
-  shell.openPath(target);
+  revealInExplorer(target);
 });
 // 在资源管理器中打开单张生成图所在的目录并选中它；只认 generate/ 下的相对路径。
 ipcMain.handle('gen:show-in-folder', (_e, rel) => {
   if (typeof rel !== 'string' || !rel) return false;
   const target = path.resolve(rootDir, rel);
   if (!target.startsWith(`${genRoot()}${path.sep}`) || !fs.existsSync(target)) return false;
-  shell.showItemInFolder(target);
-  return true;
+  return revealInExplorer(target, true);
 });
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const safeFilePart = (value: any) => String(value || '').replace(/[\\/:*?"<>|\r\n]/g, '_').trim().slice(0, 60);
