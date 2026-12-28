@@ -1435,14 +1435,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   // 目标分组只有一种选法：可写分组清单（GroupSelect）。目录只做路径前缀，
   // 不再拆「目标目录 + 目标文件夹」两段下拉——那两段既不是真正的多级路径，也选不到没有下级的分组。
   const saveTargets = groupTargets(groups, sections);
-  const writableGroup = (key?: string) => Boolean(key) && saveTargets.some(item => item.key === key);
-  const defaultSaveGroup = (own?: string | null) => {
-    const ownKey = String(own || '');
-    if (writableGroup(ownKey)) return ownKey;
-    const currentKey = String(lib.current || '');
-    if (writableGroup(currentKey)) return currentKey;
-    return saveTargets[0]?.key || '';
-  };
+  // 不预选目标分组：合并后分组已精简，由用户明确选择存到「词条 / 画师 / 组件」，避免误存。
   const saveGroupField = {
     name: 'group', label: '目标分组', type: 'group' as const, required: true,
     placeholder: '搜索或选择分组…'
@@ -2107,7 +2100,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
           ] },
           { name: 'name', label: '名称（可留空）', placeholder: '只作显示名，方便以后检索' }
         ]}
-        initial={{ group: defaultSaveGroup(saveSource?.group), way: 'auto', name: saveSource?.name || '' }}
+        initial={{ group: '', way: 'auto', name: saveSource?.name || '' }}
         onCancel={() => setSaveSeg(null)}
         onSubmit={values => { void saveSegmentToLibrary(values); }} />
 
@@ -2125,7 +2118,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
           { name: 'name', label: '名称（可留空）', placeholder: '只作显示名，方便以后检索' }
         ]}
         initial={{
-          group: defaultSaveGroup(),
+          group: '',
           type: 'one',
           positive: saveSelection ? (saveSelection.field === 'text' ? saveSelection.text : prompt) : '',
           negative: saveSelection ? (saveSelection.field === 'negative' ? saveSelection.text : negativePrompt) : '',

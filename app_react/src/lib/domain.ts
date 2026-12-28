@@ -15,7 +15,7 @@ const SORT_ALIAS: Record<string, SortMode> = {
 };
 
 const CAT_CLASS: Record<string, string> = {
-  '画师': 'artist', '画师/2D': 'artist', '画师/油画': 'artist',
+  '画师': 'artist', '画师/2D': 'artist', '画师/油画': 'artist', '词条': 'other',
   '画质': 'quality', '画风': 'style', '肌肤与材质': 'material', '光影': 'light', '色彩': 'color',
   '人物与角色': 'character', '动作与姿势': 'action', '服装': 'clothing', '表情': 'expression',
   '背景': 'background', '构图与镜头': 'composition', '其他': 'other', '整合串': 'merge'

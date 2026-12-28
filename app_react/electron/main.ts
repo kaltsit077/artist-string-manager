@@ -86,7 +86,7 @@ function ensureCategory(key: string) {
     if (def && !groups[key].layout) groups[key].layout = def.layout;
     return groups[key];
   }
-  groups[key] = { prefix: '', suffix: '', sort_mode: 'asc', dir: safeName(key.replaceAll('/', '_')), tags: [], category: true, layout: def ? def.layout : 'compact' };
+  groups[key] = { prefix: '', suffix: '', sort_mode: 'asc', dir: safeName(key.replaceAll('/', '_')), tags: [], category: true, layout: def ? def.layout : 'compact', ...(def?.sectionGroup ? { section: def.sectionGroup } : {}) };
   if (parent) groups[key].parent = parent;
   migrated = true;
   return groups[key];
@@ -296,14 +296,22 @@ function loadSections() {
 }
 function saveSections() { writeJsonFile(sectionsPath(), sections); }
 
+// 统一大组：除「画师」「组件」外的所有普通词条只归这一组，靠检索找词。
+const TAG_GROUP = '词条';
+const TAG_GROUP_MARKER = '.tags-group-v1';
+const KEEP_SECTIONS = ['画师', '组件', TAG_GROUP];
+const LEGACY_SECTION_KEYS = new Set(['画面与风格', '主体与场景', '角色', '其他与留档']);
+// 漫画布局预设是功能组件（渲染层缺少时会自动重建），保留并归到「组件」目录。
+const KEEP_LEGACY_GROUPS = new Set(['漫画预设']);
+
 // 首次给没有 section 的顶级分组补归属（沿用旧 FOLDER_OF 名字映射），老数据外观不变。
 // 未知名字的顶级分组保持无 section —— 它们会作为独立顶级分组显示，不再塞进「其他」。
 function migrateGroupSections() {
   const legacy: Record<string, string> = {
-    '画师': '画师',
-    '画质': '画面与风格', '画风': '画面与风格', '肌肤与材质': '画面与风格', '光影': '画面与风格', '色彩': '画面与风格',
-    '人物与角色': '主体与场景', '动作与姿势': '主体与场景', '服装': '主体与场景', '表情': '主体与场景', '背景': '主体与场景', '构图与镜头': '主体与场景',
-    '其他': '其他与留档', '整合串': '其他与留档'
+    '画师': '画师', '词条': TAG_GROUP, '画面质量': '组件', '画师串': '组件',
+    '画质': TAG_GROUP, '画风': TAG_GROUP, '肌肤与材质': TAG_GROUP, '光影': TAG_GROUP, '色彩': TAG_GROUP,
+    '人物与角色': TAG_GROUP, '动作与姿势': TAG_GROUP, '服装': TAG_GROUP, '表情': TAG_GROUP, '背景': TAG_GROUP, '构图与镜头': TAG_GROUP,
+    '其他': TAG_GROUP, '整合串': TAG_GROUP
   };
   const keys = new Set(sections.map(s => s.key));
   for (const [name, group] of Object.entries(groups) as [string, any][]) {
@@ -315,6 +323,88 @@ function migrateGroupSections() {
     // 清掉指向已删除目录的归属，让它变回独立顶级分组。
     if (group.section && !keys.has(group.section)) { delete group.section; migrated = true; }
   }
+}
+
+// 一次性收敛：把「画师」「组件」之外的所有目录与细分组并进「词条」大组。
+// 重复词条按规范 key 去重，并保留收藏、显示名、译名、权重、使用次数、图片目录、标签与变体引用。
+function mergeLegacyTag(prev: any, tag: any) {
+  if (tag.favorite) prev.favorite = true;
+  for (const key of ['display_name', 'note', 'link', 'folder']) {
+    if (!prev[key] && tag[key]) prev[key] = tag[key];
+  }
+  const prevUses = Number(prev.uses) || 0, tagUses = Number(tag.uses) || 0;
+  if (tagUses > prevUses) prev.uses = tagUses;
+  const prevWeight = Number(prev.weight), tagWeight = Number(tag.weight);
+  if (Number.isFinite(tagWeight) && (!Number.isFinite(prevWeight) || prevWeight === 1) && tagWeight !== 1) prev.weight = tagWeight;
+  const prevLabels = Array.isArray(prev.labels) ? prev.labels : [];
+  const tagLabels = Array.isArray(tag.labels) ? tag.labels : [];
+  if (tagLabels.length) prev.labels = normalizeLabels([...prevLabels, ...tagLabels]);
+  if (Array.isArray(tag.variants) && tag.variants.length) {
+    const existing = Array.isArray(prev.variants) ? prev.variants : [];
+    const seen = new Set(existing.map((v: any) => `${v?.group || ''}\u0000${v?.name || ''}`));
+    prev.variants = [...existing, ...tag.variants.filter((v: any) => !seen.has(`${v?.group || ''}\u0000${v?.name || ''}`))];
+  }
+}
+function migrateToSingleTagGroup() {
+  const marker = path.join(rootDir, TAG_GROUP_MARKER);
+  if (fs.existsSync(marker)) return;
+  const sectionName = (key: string) => sections.find(s => s.key === key)?.label || key;
+  const legacy = new Set<string>();
+  for (const [name, g] of Object.entries(groups) as [string, any][]) {
+    if (!g || KEEP_LEGACY_GROUPS.has(name)) continue;
+    const section = String(g.section || '');
+    if (LEGACY_SECTION_KEYS.has(section) || LEGACY_SECTION_KEYS.has(sectionName(section))) legacy.add(name);
+  }
+  // 连带这些分组的子分组一并并入，避免留下空壳。
+  for (const [name, g] of Object.entries(groups) as [string, any][]) {
+    if (g?.parent && legacy.has(String(g.parent))) legacy.add(name);
+  }
+  const alreadyClean = !legacy.size && sections.every(s => KEEP_SECTIONS.includes(s.key) || KEEP_SECTIONS.includes(s.label));
+  if (alreadyClean) {
+    try { fs.writeFileSync(marker, new Date().toISOString(), 'utf8'); } catch {}
+    return;
+  }
+  try { backupFile(sectionsPath(), 'before-tags-group'); } catch {}
+  if (!groups[TAG_GROUP]) {
+    groups[TAG_GROUP] = { prefix: '', suffix: '', sort_mode: 'asc', dir: safeName(TAG_GROUP), tags: [], category: true, layout: 'compact', section: TAG_GROUP };
+  }
+  const target = groups[TAG_GROUP];
+  target.tags = Array.isArray(target.tags) ? target.tags : [];
+  target.section = TAG_GROUP;
+  target.layout = 'compact';
+  delete target.parent;
+  delete target.label;
+  const seen = new Map<string, any>();
+  for (const tag of target.tags) {
+    const key = parser.normalizeTextKey(tag?.text);
+    if (key && !seen.has(key)) seen.set(key, tag);
+  }
+  for (const name of [...legacy].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'))) {
+    const g = groups[name];
+    if (!g || name === TAG_GROUP) continue;
+    for (const tag of g.tags || []) {
+      const key = parser.normalizeTextKey(tag?.text);
+      if (!key) continue;
+      const prev = seen.get(key);
+      if (!prev) { seen.set(key, tag); target.tags.push(tag); continue; }
+      mergeLegacyTag(prev, tag);
+      migrated = true;
+    }
+    delete groups[name];
+    migrated = true;
+  }
+  // 目录收敛为「画师 / 组件 / 词条」，并把分组的 section 别名（如 section_4）归一到目录 key。
+  sections = KEEP_SECTIONS.map(key => ({ key, label: key }));
+  for (const g of Object.values(groups) as any[]) {
+    if (!g?.section) continue;
+    const cur = sections.find(s => s.key === g.section || s.label === g.section);
+    if (!cur) { delete g.section; migrated = true; }
+    else if (cur.key !== g.section) { g.section = cur.key; migrated = true; }
+  }
+  if (groups['漫画预设']) groups['漫画预设'].section = '组件';
+  saveSections();
+  migrated = true;
+  try { fs.writeFileSync(marker, new Date().toISOString(), 'utf8'); } catch {}
 }
 
 function load() {
@@ -334,6 +424,7 @@ function load() {
   const seed = Object.keys(groups).length === 0 && !fs.existsSync(marker);
   normalize(seed);
   migrateGroupSections();
+  migrateToSingleTagGroup();
   try { fs.writeFileSync(marker, new Date().toISOString(), 'utf8'); } catch {}
   // 分类迁移前留一份原始快照，避免改名/合并无法回退。
   if (migrated && rawText) {
@@ -2199,9 +2290,9 @@ ipcMain.handle('prompt:commit', (_e, payload) => {
   let mergeSaved = false;
   let rawSavedTo = '';
   if (saveRaw && raw.trim()) {
-    // 父分组只作目录，不能挂词条；指定了不可写分组时退回「整合串」，避免整串丢失。
+    // 父分组只作目录，不能挂词条；指定了不可写分组时退回「词条」大组，避免整串丢失。
     const isParent = (name: string) => Object.keys(groups).some(key => groups[key]?.parent === name);
-    const dest = groups[rawTarget] && !isParent(rawTarget) ? rawTarget : parser.MERGE_STRING;
+    const dest = groups[rawTarget] && !isParent(rawTarget) ? rawTarget : TAG_GROUP;
     ensureCategory(dest);
     const breakdownSummary = [...affected.entries()].map(([k, v]) => `${String(k).replace('画师/', '')} ${v}`).join(' · ');
     groups[dest].tags.unshift({

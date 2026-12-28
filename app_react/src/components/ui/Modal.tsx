@@ -80,12 +80,14 @@ export function FormDialog(props: {
 }) {
   const { open, title, fields, initial = {}, submitLabel = '确定', hint, size = 'sm', onCancel, onSubmit } = props;
   const [values, setValues] = useState<Record<string, string>>({});
+  const [missing, setMissing] = useState('');
 
   useEffect(() => {
     if (!open) return;
     const next: Record<string, string> = {};
     for (const field of fields) next[field.name] = String(initial[field.name] ?? '');
     setValues(next);
+    setMissing('');
     // fields 是每次渲染的新数组，只在打开时重置，避免输入被覆盖。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -96,21 +98,28 @@ export function FormDialog(props: {
   const submit = () => {
     for (const field of fields) {
       if (field.when && !field.when(values)) continue;
-      if (field.required && !String(values[field.name] || '').trim()) return;
+      if (field.required && !String(values[field.name] || '').trim()) {
+        setMissing(`请先填写「${field.label}」`);
+        return;
+      }
     }
+    setMissing('');
     onSubmit(values);
   };
 
   // 改一个下拉时，依赖它的下拉跟着收敛：旧值不在新选项里就落到第一项，避免选到已不存在的文件夹。
-  const changeValue = (field: FormField, value: string) => setValues(prev => {
-    const draft = { ...prev, [field.name]: value };
-    for (const other of fields) {
-      if (other.name === field.name || typeof other.options !== 'function') continue;
-      const list = other.options(draft);
-      if (list.length && !list.some(option => option.key === draft[other.name])) draft[other.name] = list[0].key;
-    }
-    return draft;
-  });
+  const changeValue = (field: FormField, value: string) => {
+    setMissing('');
+    setValues(prev => {
+      const draft = { ...prev, [field.name]: value };
+      for (const other of fields) {
+        if (other.name === field.name || typeof other.options !== 'function') continue;
+        const list = other.options(draft);
+        if (list.length && !list.some(option => option.key === draft[other.name])) draft[other.name] = list[0].key;
+      }
+      return draft;
+    });
+  };
 
   return (
     <Modal
@@ -151,20 +160,21 @@ export function FormDialog(props: {
                 rows={field.rows || 5}
                 value={values[field.name] ?? ''}
                 placeholder={field.placeholder}
-                onChange={event => setValues(prev => ({ ...prev, [field.name]: event.target.value }))}
+                onChange={event => { setMissing(''); setValues(prev => ({ ...prev, [field.name]: event.target.value })); }}
               />
             ) : (
               <input
                 type={field.type || 'text'}
                 value={values[field.name] ?? ''}
                 placeholder={field.placeholder}
-                onChange={event => setValues(prev => ({ ...prev, [field.name]: event.target.value }))}
+                onChange={event => { setMissing(''); setValues(prev => ({ ...prev, [field.name]: event.target.value })); }}
                 onKeyDown={event => { if (event.key === 'Enter' && field.type !== 'textarea') submit(); }}
               />
             )}
             {field.hint && <span className="form-hint">{field.hint}</span>}
           </label>
         ))}
+        {missing && <p className="form-missing" role="alert">{missing}</p>}
       </div>
     </Modal>
   );

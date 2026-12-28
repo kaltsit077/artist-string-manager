@@ -5,23 +5,15 @@
 
 import { normalizeTextKey } from './text-key';
 
+// 词库只保留「画师」「组件」两个专组，其余普通词条统一进「词条」大组；
+// 靠检索找词，不再按画质/画风/光影等细分。
 const CATEGORY_TREE = [
   { key: '画师', layout: 'cards', sectionGroup: '画师' },
   { key: '画师/2D', parent: '画师', label: '2D', layout: 'cards', sectionGroup: '画师' },
   { key: '画师/油画', parent: '画师', label: '油画', layout: 'cards', sectionGroup: '画师' },
-  { key: '画质', layout: 'compact', sectionGroup: '画面与风格' },
-  { key: '画风', layout: 'compact', sectionGroup: '画面与风格' },
-  { key: '肌肤与材质', layout: 'compact', sectionGroup: '画面与风格' },
-  { key: '光影', layout: 'compact', sectionGroup: '画面与风格' },
-  { key: '色彩', layout: 'compact', sectionGroup: '画面与风格' },
-  { key: '人物与角色', layout: 'compact', sectionGroup: '主体与场景' },
-  { key: '动作与姿势', layout: 'compact', sectionGroup: '主体与场景' },
-  { key: '服装', layout: 'compact', sectionGroup: '主体与场景' },
-  { key: '表情', layout: 'compact', sectionGroup: '主体与场景' },
-  { key: '背景', layout: 'compact', sectionGroup: '主体与场景' },
-  { key: '构图与镜头', layout: 'compact', sectionGroup: '主体与场景' },
-  { key: '其他', layout: 'compact', sectionGroup: '其他与留档' },
-  { key: '整合串', layout: 'cards', sectionGroup: '其他与留档' }
+  { key: '词条', layout: 'compact', sectionGroup: '词条' },
+  { key: '画面质量', layout: 'cards', sectionGroup: '组件' },
+  { key: '画师串', layout: 'cards', sectionGroup: '组件' }
 ];
 
 const CATEGORY_KEYS = CATEGORY_TREE.map(c => c.key);
@@ -30,9 +22,8 @@ const MERGE_STRING = '整合串';
 // 之后目录可增删改名，以 sections.json 为准；这里的顺序决定初始展示顺序。
 const DEFAULT_SECTIONS = [
   { key: '画师', label: '画师' },
-  { key: '画面与风格', label: '画面与风格' },
-  { key: '主体与场景', label: '主体与场景' },
-  { key: '其他与留档', label: '其他' }
+  { key: '组件', label: '组件' },
+  { key: '词条', label: '词条' }
 ];
 
 // 段落标记：半角 <画风>、全角 ＜画风＞、书名号式 〈画风〉 都算，不是 tag。

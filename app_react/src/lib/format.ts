@@ -71,15 +71,15 @@ export function segmentGroupOf(group?: string | null): string {
 /** 旧版三框表单的字段名与分段名对应，按原顺序还原成三个分段。 */
 const LEGACY_SEGMENT_KEYS: Array<{ key: string; name: string; group: string }> = [
   { key: 'artist', name: '画师串', group: '画师/2D' },
-  { key: 'quality', name: '质量词', group: '画质' },
-  { key: 'scene', name: '场景内容', group: '人物与角色' }
+  { key: 'quality', name: '质量词', group: '词条' },
+  { key: 'scene', name: '场景内容', group: '词条' }
 ];
 
 /** 常用分段模板：添加时带默认词库分组，省得每次手选。 */
 export const SEGMENT_TEMPLATES: Array<{ label: string; group: string }> = [
   { label: '画师串', group: '画师/2D' },
-  { label: '质量词', group: '画质' },
-  { label: '场景内容', group: '人物与角色' }
+  { label: '质量词', group: '词条' },
+  { label: '场景内容', group: '词条' }
 ];
 
 export type PromptSegmentPreset = { id: string; name: string; segments: PromptSegment[]; negativeSegments?: PromptSegment[] };

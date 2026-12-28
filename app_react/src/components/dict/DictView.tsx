@@ -153,11 +153,10 @@ export function DictView({ intent = null, onIntentDone, compact = false }: {
   const addTags = async (tags: string[], kind: 'artist' | 'character' | 'other') => {
     const list = tags.filter(Boolean);
     if (!list.length) return;
+    const fallbackTag = groups['词条'] ? '词条' : Object.keys(groups).find(key => !key.startsWith('画师') && !isParentGroup(groups, key)) || '';
     const target = kind === 'artist'
       ? Object.keys(groups).find(key => key.startsWith('画师') && !isParentGroup(groups, key)) || ''
-      : kind === 'character'
-        ? (groups['人物与角色'] ? '人物与角色' : '')
-        : (groups['其他'] ? '其他' : '');
+      : fallbackTag;
     if (!target) { toast('找不到可写入的分组'); return; }
     let suggested: string[] = [];
     try { suggested = ((await api?.promptParse(list.join(', ')))?.entries || []).map(entry => entry.suggested || ''); } catch { /* 用兜底 */ }
