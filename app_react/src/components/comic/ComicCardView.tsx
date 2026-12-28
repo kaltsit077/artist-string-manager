@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Crop, Download, ImagePlus, RotateCcw, Trash2, X } from 'lucide-react';
+import { Crop, Download, ImagePlus, RotateCcw, X } from 'lucide-react';
 import {
   CARD_WIDTH, FRAME_FADE_H, FRAME_H_MAX, FRAME_H_MIN, TEXT_CARD_IMAGE,
   cardScene, comicAvatarSize, comicFrameHeight, comicGap, likerNames, loadImage,
   renderComicCard, renderImageScene, renderTextCard, textCardScene,
   type ComicCardData, type ComicPicture, type ExportExclude
 } from './render';
-import { moveItem, RowDragHandle, useRowDrag } from '../ui/useRowDrag';
+import { moveItem } from '../ui/useRowDrag';
 import { TextLayerPanel, useTextLayers } from './TextLayers';
 import { ComicComments } from './ComicComments';
 import { Avatar } from './ComicAvatar';
@@ -32,7 +32,8 @@ import {
   readImage, blobToDataUrl, downloadUrl, historyImageDataUrl
 } from './useComicShared';
 import type { ComicPreview } from './useComicShared';
-import { ComicLayoutEditor } from './ComicLayoutEditor';
+import { useComicLayout } from './ComicLayoutEditor';
+import { PictureStrip } from './PictureStrip';
 import { freeDefaultBox, transformBox, transformFromBox, type PictureTransform } from './picture-transform';
 import './comic.css';
 
@@ -43,7 +44,7 @@ import './comic.css';
  * 漫画动态卡片与文字卡片更是同一份内容（发布者 / 标题 / 正文 / 点赞 / 评论）的两种版式，只存一份 card。
  */
 
-type Tool = 'comic' | 'image' | 'textcard';
+type Tool = 'comic' | 'image' | 'textcard' | 'layout';
 type StitchedPicture = ComicPicture & { uid: string; historyFile?: string };
 const newPicture = (src: string, historyFile?: string): StitchedPicture => ({
   src, uid: crypto.randomUUID(),
@@ -92,7 +93,8 @@ const initialCard: ComicCardState = {
 export function ComicCardView({ active = true }: { active?: boolean }) {
   // ===== 共用状态（三模板同一份） =====
   const [tool, setTool] = useState<Tool>('comic');
-  const [layoutEditor, setLayoutEditor] = useState(false);
+  /** 漫画分镜与其他模板共用同一个工作台外壳，只作为「模板」页签里的一个选项。 */
+  const layout = useComicLayout(tool === 'layout');
   /** 图片、文字、打码与卡片内容三套模板共用同一份数据；只有图片工具是自由摆放画布。 */
   const [pictures, setPictures] = useState<StitchedPicture[]>([]);
   /** 自由摆放只属于图片工具；漫画卡 / 文字卡固定按各自图框版式排版。 */
@@ -355,11 +357,6 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     }
     setPictures(prev => prev.filter((_, i) => i !== index));
   };
-  const imageDrag = useRowDrag((from, to) => {
-    if (tool === 'image') setFreeIndex(current => (current === from ? to : current === to ? from : current));
-    setPictures(prev => moveItem(prev, from, to));
-  });
-
   /**
    * 裁剪只记这一层的取景框（原图像素），src 始终是原图：
    * - 图片工具：同时把摆放框收紧到新取景块上（按旧取景 → 旧摆放框的同一比例换算，图片等比、不拉伸），
@@ -648,6 +645,14 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     setSelectedImage(false);
   };
 
+  /** 左栏生成历史的唯一点击入口：按当前模板分派，列表常驻挂载，切模板不重置滚动位置与已加载条数。 */
+  const pickHistory = (file: string) => {
+    if (tool === 'comic') void chooseComicHistoryImage(file);
+    else if (tool === 'image') pickImageHistory(file);
+    else if (tool === 'textcard') void chooseTextHistoryImage(file);
+    else void layout.uploadHistory(file, layout.selected);
+  };
+
   // ===== 图片工具：合成与发送 =====
   const sendTo = async (target: 'comic' | 'textcard') => {
     if (!imageCanvas || !pictures.length || sending) return;
@@ -723,7 +728,6 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
 
   // ===== 切换模板只换中间画板，其余共用状态与面板保持 =====
   const switchTool = (next: Tool) => {
-    setLayoutEditor(false);
     if (next === tool) return;
     setTool(next);
     setCropTarget(null);
@@ -792,10 +796,6 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
 
   const livePanel = <LiveOverlayPanel live={liveHook.live} onPatch={liveHook.patch}/>;
 
-  const activeScene = tool === 'comic' ? comicScene : tool === 'textcard' ? textScene : imageScene;
-  // 自由拼接的变换初值从同一份几何算，左栏数值与画布拖动共用一套换算。
-  const freeBoxes = useMemo(() => freeLayout && activeScene
-    ? pictureRects(activeScene, sizes) : [], [freeLayout, activeScene, sizes]);
   const transformPicture = (index: number, transform: PictureTransform) => {
     setPictures(prev => prev.map((p, i) => i === index ? { ...p, transform } : p));
   };
@@ -803,7 +803,50 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     onTransformPicture: transformPicture, snapPictures, selectedPictureIndex: freeIndex,
     onSelectPictureIndex: setFreeIndex
   } : {};
-  const tabs: WorkbenchTab[] = [
+  /** 模板页签：漫画与文字卡片合并为「卡片」入口，与图片工具、漫画分镜同排切换。 */
+  const templateTab: WorkbenchTab = {
+    key: 'template', label: '模板', content: <div className="comic-templates">
+      <div className="comic-template-group">
+        <h3>卡片</h3>
+        <p className="comic-hint">同一份卡片内容，两种版式；切换不丢文字、点赞与评论。</p>
+        <div className="comic-template-choices">
+          <button type="button" className={tool === 'comic' ? 'primary' : 'ghost'} aria-pressed={tool === 'comic'}
+            onClick={() => switchTool('comic')}>竖版漫画</button>
+          <button type="button" className={tool === 'textcard' ? 'primary' : 'ghost'} aria-pressed={tool === 'textcard'}
+            onClick={() => switchTool('textcard')}>横版文字</button>
+        </div>
+      </div>
+      <div className="comic-template-group">
+        <h3>创作工具</h3>
+        <div className="comic-template-choices">
+          <button type="button" className={tool === 'image' ? 'primary' : 'ghost'} aria-pressed={tool === 'image'}
+            onClick={() => switchTool('image')}>图片工具</button>
+          <button type="button" className={tool === 'layout' ? 'primary' : 'ghost'} aria-pressed={tool === 'layout'}
+            onClick={() => switchTool('layout')}>漫画分镜</button>
+        </div>
+      </div>
+    </div>
+  };
+  /** 画布下方的横向图层条：原左栏「已选图片」的紧凑变体，逻辑共用同一组回调。 */
+  const picturesStrip = tool !== 'layout' && pictures.length > 0 ? <PictureStrip
+    pictures={pictures}
+    selected={Math.min(freeIndex, pictures.length - 1)}
+    onSelect={i => { setFreeIndex(i); if (freeLayout) selectImage(true); }}
+    onCrop={i => { setFreeIndex(i); setCropTarget(i); }}
+    onMove={movePicture}
+    onRemove={removePicture}
+    onReorder={(from, to) => {
+      if (freeLayout) setFreeIndex(current => (current === from ? to : current === to ? from : current));
+      setPictures(prev => moveItem(prev, from, to));
+    }}
+    onTransform={transformPicture}
+    onOffset={(i, value) => setPictures(prev => prev.map((item, n) => (n === i ? { ...item, offsetX: value } : item)))}
+    showTransform={freeLayout}
+    showOffset={tool === 'comic' && pictures.length > 1}
+  /> : null;
+  const tabs: WorkbenchTab[] = tool === 'layout'
+    ? [templateTab, ...layout.tabs]
+    : [templateTab,
     {
       key: 'picture', label: '画面', content: tool === 'comic' ? <>
         <section className="comic-fields">
@@ -813,7 +856,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             {croppedCount > 0 && <button type="button" className="ghost small" onClick={undoAllCrop}><RotateCcw size={14}/> 撤销裁剪</button>}
           </div>
           <p className="comic-hint">{pictures.length > 1
-            ? '多图拼接时每张图在左栏「已选图片」里单独裁剪；「撤销裁剪」会把所有裁过的图恢复成原图。'
+            ? '多图拼接时每张图在画布下方图层条里单独裁剪；「撤销裁剪」会把所有裁过的图恢复成原图。'
             : '裁剪只记取景框（非破坏）：确认后卡片显示框内画面，原图保留可随时撤销或重裁。'}</p>
         </section>
         <section className="comic-fields">
@@ -828,7 +871,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
           </div>
           {pictures.length > 1 && <label>拼接间距 {comicGap(card.gap)} px<input type="range" min="0" max="24" step="1" value={comicGap(card.gap)} onChange={e => patchCard({ gap: Number(e.target.value) })}/></label>}
           <p className="comic-hint">{pictures.length > 1
-            ? `按第 1 → 第 ${pictures.length} 张的顺序自上而下拼接；每张的左右位置在左栏图片列表里单独调，也可直接在预览上左右拖那张图。框高决定露出多少，垂直位置决定从哪一段看起。要裁单张，用列表里那张的裁剪按钮。`
+            ? `按第 1 → 第 ${pictures.length} 张的顺序自上而下拼接；每张的左右位置在画布下方图层条里选中后单独调，也可直接在预览上左右拖那张图。框高决定露出多少，垂直位置决定从哪一段看起。要裁单张，用图层条里那张的裁剪按钮。`
             : croppedCount
               ? '这张图已裁剪：填满裁切/完整显示、缩放与位置都作用在裁剪后的画面上，「撤销裁剪」回到整张原图。'
               : '图片框就是卡片上的显示窗口：长图调高框（最高 6000 px）、再用垂直位置挑要露出的那一段；「裁剪画面」可直接框出只保留的那一块。'}</p>
@@ -858,7 +901,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             {croppedCount > 0 && <button type="button" className="ghost" onClick={() => void undoAllCrop()}><RotateCcw size={14}/> 撤销裁剪</button>}
           </div>
           <p className="comic-hint">{pictures.length > 1
-            ? '多图层时每层在左栏「已选图片」里单独裁剪：只改取景框，原图保留可随时重裁或撤销；摆放框按比例收紧，不拉伸。'
+            ? '多图层时每层在画布下方图层条里单独裁剪：只改取景框，原图保留可随时重裁或撤销；摆放框按比例收紧，不拉伸。'
             : '裁剪只记取景框（非破坏）：画布尺寸不动，画面按取景比例收紧到取景块上，原图保留可随时撤销或重裁。'}</p>
         </section>
         <section className="comic-fields">
@@ -871,7 +914,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             </label>
           </div>
           <p className="comic-hint">{pictures.length > 1
-            ? `按左栏顺序把 ${pictures.length} 层拼成一列 / 一行，画布自动改成拼好的总尺寸；之后仍可在画布或左栏逐层微调位置、大小、旋转与裁剪。`
+            ? `按图层条顺序把 ${pictures.length} 层拼成一列 / 一行，画布自动改成拼好的总尺寸；之后仍可在画布或图层条逐层微调位置、大小、旋转与裁剪。`
             : '自动排列按当前取景尺寸把各层无缝拼成一列 / 一行并重定画布；平时直接在画布上拖动 / 缩放 / 旋转每一层。'}</p>
         </section>
       </> : <>
@@ -963,79 +1006,21 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     <span className="comic-bench-spacer"/>
     <StageZoomControls view={stageView.view} onChange={stageView.setView} disabled={!textImage}/>
   </>;
-  const toolbar = templateToolbar;
+  const toolbar = tool === 'layout' ? layout.toolbar : templateToolbar;
 
   return <div className="comic-studio" style={active ? undefined : { display: 'none' }}>
-    <nav className="comic-subnav" aria-label="图片创作模板">
-      <button type="button" className={layoutEditor ? 'is-active' : ''} aria-pressed={layoutEditor} onClick={() => setLayoutEditor(true)}>漫画分镜</button>
-      <button type="button" className={!layoutEditor && tool === 'comic' ? 'is-active' : ''} aria-pressed={!layoutEditor && tool === 'comic'} onClick={() => switchTool('comic')}>漫画动态卡片</button>
-      <button type="button" className={!layoutEditor && tool === 'image' ? 'is-active' : ''} aria-pressed={!layoutEditor && tool === 'image'} onClick={() => switchTool('image')}>图片工具</button>
-      <button type="button" className={!layoutEditor && tool === 'textcard' ? 'is-active' : ''} aria-pressed={!layoutEditor && tool === 'textcard'} onClick={() => switchTool('textcard')}>文字卡片</button>
-    </nav>
-    <div hidden={!layoutEditor}><ComicLayoutEditor /></div>
-    <div hidden={layoutEditor} className={`comic-page${tool === 'image' ? ' image-tool-page' : tool === 'textcard' ? ' text-card-page' : ''}`}>
+    <div className={`comic-page${tool === 'image' ? ' image-tool-page' : tool === 'textcard' ? ' text-card-page' : ''}${tool === 'layout' ? ' comic-layout-workbench' : ''}`}>
       <ComicWorkbench
         assets={<>
-          <label className={`comic-upload${drop.target === uploadDropId ? ' is-drag-over' : ''}`} title={uploadTitle}
+          {tool === 'layout' && <div className="comic-assets-section">{layout.assets}</div>}
+          {tool !== 'layout' && <label className={`comic-upload${drop.target === uploadDropId ? ' is-drag-over' : ''}`} title={uploadTitle}
             onDragOver={e => drop.over(e, uploadDropId)} onDragLeave={e => drop.leave(e, uploadDropId)}
             onDrop={e => void drop.drop(e, uploadDropId, files => void uploadFiles(files))}>
             <input ref={uploadRef} type="file" accept="image/*" multiple={tool === 'comic' || (tool === 'image' && addMode)}
               onChange={e => { const files = Array.from(e.target.files || []); e.target.value = ''; void uploadFiles(files); }}/>
             <ImagePlus size={20}/>
             <span><b>{uploadMain}</b><small>{uploadHint}</small></span>
-          </label>
-          {tool !== 'textcard' && (tool === 'image' ? pictures.length > 0 : pictures.length > 1) && <div className="comic-assets-section">
-            <div className="comic-assets-head"><span>已选图片</span><small>{pictures.length} 张</small></div>
-            <div className="comic-image-list" ref={imageDrag.listRef}>
-              {freeLayout ? pictures.map((picture, i) => {
-                const transform = picture.transform || (freeBoxes[i] && activeScene
-                  ? transformFromBox(freeBoxes[i], activeScene.width, activeScene.height)
-                  : null);
-                return <div className={`comic-image-item${freeIndex === i ? ' is-selected' : ''}`} {...imageDrag.rowProps(i)} key={picture.uid}>
-                  <button type="button" className="comic-image-thumb" title={`选中第 ${i + 1} 层`}
-                    onClick={() => { setFreeIndex(i); selectImage(true); }}>
-                    <img src={picture.src} alt={`第 ${i + 1} 层`}/>
-                  </button>
-                  <span>第 {i + 1} 层{isCropped(picture) && <small className="comic-image-tag">已裁剪</small>}</span>
-                  <div className="comic-image-actions">
-                    <RowDragHandle drag={imageDrag} index={i} label={`拖动第 ${i + 1} 层调整顺序`} />
-                    <button type="button" className="ghost small" aria-label={`裁剪第 ${i + 1} 层`} title="裁剪这一层画面"
-                      onClick={() => { setFreeIndex(i); setCropTarget(i); }}><Crop size={13}/></button>
-                    <button type="button" className="ghost small" aria-label={`上移第 ${i + 1} 层`} title="上移顺序" disabled={i === 0}
-                      onClick={() => movePicture(i, -1)}><ArrowUp size={13}/></button>
-                    <button type="button" className="ghost small" aria-label={`下移第 ${i + 1} 层`} title="下移顺序" disabled={i === pictures.length - 1}
-                      onClick={() => movePicture(i, 1)}><ArrowDown size={13}/></button>
-                    <button type="button" className="ghost small" aria-label={`移除第 ${i + 1} 层`} title="移除"
-                      onClick={() => removePicture(i)}><Trash2 size={13}/></button>
-                  </div>
-                  {transform && <div className="comic-image-transform">
-                    {([['x', '中心 X'], ['y', '中心 Y'], ['w', '宽度'], ['h', '高度'], ['rotate', '旋转 °']] as const).map(([key, label]) =>
-                      <label key={key}>{label}<NumberInput step="0.1" min={key === 'w' || key === 'h' ? 0.5 : undefined}
-                        value={Math.round(transform[key] * 10) / 10}
-                        onChange={value => transformPicture(i, { ...transform, [key]: value })}/></label>)}
-                  </div>}
-                </div>;
-              }) : tool === 'comic' ? pictures.map((picture, i) => <div className="comic-image-item" {...imageDrag.rowProps(i)} key={picture.uid}>
-                <img src={picture.src} alt={`第 ${i + 1} 张`}/>
-                <span>第 {i + 1} 张{isCropped(picture) && <small className="comic-image-tag">已裁剪</small>}</span>
-                <div className="comic-image-actions">
-                  <RowDragHandle drag={imageDrag} index={i} label={`拖动第 ${i + 1} 张调整顺序`} />
-                  <button type="button" className="ghost small" aria-label={`裁剪第 ${i + 1} 张`} title="裁剪这张画面" onClick={() => setCropTarget(i)}><Crop size={13}/></button>
-                  <button type="button" className="ghost small" aria-label={`上移第 ${i + 1} 张`} title="上移" disabled={i === 0} onClick={() => movePicture(i, -1)}><ArrowUp size={13}/></button>
-                  <button type="button" className="ghost small" aria-label={`下移第 ${i + 1} 张`} title="下移" disabled={i === pictures.length - 1} onClick={() => movePicture(i, 1)}><ArrowDown size={13}/></button>
-                  <button type="button" className="ghost small" aria-label={`删除第 ${i + 1} 张`} title="删除" onClick={() => removePicture(i)}><Trash2 size={13}/></button>
-                </div>
-                {/* 拼接时每张图各自左右挪：只改这一张的 offsetX，不影响别的图。 */}
-                {pictures.length > 1 && <label className="comic-image-offset">左右 {Math.round(picture.offsetX ?? 50)}%
-                  <input type="range" min="0" max="100" step="1" value={picture.offsetX ?? 50}
-                    onChange={e => {
-                      const value = Number(e.target.value);
-                      setPictures(prev => prev.map((item, n) => (n === i ? { ...item, offsetX: value } : item)));
-                    }}/>
-                </label>}
-              </div>) : null}
-            </div>
-          </div>}
+          </label>}
           <div className="comic-assets-section is-history">
             <div className="comic-assets-head">
               <span>生成历史</span><small>{shownHistoryImages.length ? `${shownHistoryImages.length}${activeHistoryDay ? ` / ${historyImages.length}` : ''} 张` : ''}</small>
@@ -1045,44 +1030,30 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
                 value={activeHistoryDay} onChange={setHistoryDay} placeholder="全部日期"
                 options={[{ key: '', label: '全部日期' }, ...historyDates.map(day => ({ key: day, label: day }))]} />
             </div>
-            {tool === 'comic' && <>
-              <p className="comic-assets-note">
-                点击图片用于{historyTargetLabel}
-                {historyTarget.kind !== 'main' && <button type="button" className="quiet small" onClick={() => setHistoryTarget({ kind: 'main' })}>改为用于主图</button>}
-              </p>
-              <HistoryList items={shownHistoryImages} draggable active={active}
-                resetKey={activeHistoryDay} emptyText={historyEmptyText}
-                title={item => `${item.label}（点击用于${historyTargetLabel}，也可拖到头像上）`}
-                onPick={file => void chooseComicHistoryImage(file)}
-                onMenu={(event, file) => thumbMenu.open(event, file)}/>
-            </>}
-            {tool === 'image' && <>
-              <p className="comic-assets-note">
-                {addMode ? '点击图片叠成图层 / 再点移出' : '点击图片整张切换当前画面'}
+            <p className="comic-assets-note">
+              {tool === 'comic' && <>点击图片用于{historyTargetLabel}
+                {historyTarget.kind !== 'main' && <button type="button" className="quiet small" onClick={() => setHistoryTarget({ kind: 'main' })}>改为用于主图</button>}</>}
+              {tool === 'image' && <>{addMode ? '点击图片叠成图层 / 再点移出' : '点击图片整张切换当前画面'}
                 <button type="button" className={`ghost xs${addMode ? ' is-on' : ''}`} aria-pressed={addMode}
                   title={addMode ? '叠加已开：点击图片叠成图层，再点移出；点此关闭，恢复整张切换' : '默认整张切换画面：点此打开叠加，点击图片才追加为图层'}
-                  onClick={() => setAddMode(value => !value)}>叠加图片</button>
-              </p>
-              <HistoryList items={shownHistoryImages} active={active} picked={addedHistoryFiles}
-                resetKey={activeHistoryDay} emptyText={historyEmptyText}
-                onPick={pickImageHistory}
-                onMenu={(event, file) => thumbMenu.open(event, file)}/>
-            </>}
-            {tool === 'textcard' && <>
-              <p className="comic-assets-note">
-                点击图片用作{historyTarget.kind === 'publisher' ? '发布者头像' : '卡片配图'}
-                {historyTarget.kind === 'publisher' && <button type="button" className="quiet small" onClick={() => setHistoryTarget({ kind: 'main' })}>改为用于配图</button>}
-              </p>
-              <HistoryList items={shownHistoryImages} draggable active={active}
-                resetKey={activeHistoryDay} emptyText={historyEmptyText}
-                onPick={file => void chooseTextHistoryImage(file)}
-                onMenu={(event, file) => thumbMenu.open(event, file)}/>
-            </>}
+                  onClick={() => setAddMode(value => !value)}>叠加图片</button></>}
+              {tool === 'textcard' && <>点击图片用作{historyTarget.kind === 'publisher' ? '发布者头像' : '卡片配图'}
+                {historyTarget.kind === 'publisher' && <button type="button" className="quiet small" onClick={() => setHistoryTarget({ kind: 'main' })}>改为用于配图</button>}</>}
+              {tool === 'layout' && <>点击图片放入第 {layout.selected + 1} 格分镜</>}
+            </p>
+            <HistoryList items={shownHistoryImages} active={active}
+              draggable={tool === 'comic' || tool === 'textcard'}
+              picked={tool === 'image' ? addedHistoryFiles : undefined}
+              resetKey={activeHistoryDay} emptyText={historyEmptyText}
+              title={tool === 'comic' ? item => `${item.label}（点击用于${historyTargetLabel}，也可拖到头像上）` : undefined}
+              onPick={pickHistory}
+              onMenu={(event, file) => thumbMenu.open(event, file)}/>
           </div>
         </>}
         toolbar={toolbar}
         tabs={tabs}
-        footer={<>
+        stageFooter={picturesStrip}
+        footer={tool === 'layout' ? layout.footer : <>
           {/* 导出前先看到完整文件名；名称与序号都可改，序号每次实际下载后加一。 */}
           <div className="comic-export-name">
             <span className="comic-export-name-label">文件名</span>
@@ -1129,7 +1100,8 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
           </div>}
         </>}
       >
-        {/* 中间只换模板：漫画动态卡片 / 图片工具 / 文字卡片 */}
+        {/* 中间只换模板：竖版漫画 / 横版文字 / 图片工具 / 漫画分镜 */}
+        {tool === 'layout' && layout.stage}
         {tool === 'comic' && <article className="comic-card" style={{ ['--comic-avatar-size' as any]: `${comicAvatarSize(card.avatarSize)}px`, ['--comic-frame-h' as any]: comicFrameHeight(card.frameH) }}>
           <div className="comic-card-top">Pic.</div>
           <div className={`comic-image-wrap${drop.target === 'preview-main' ? ' is-drag-over' : ''}${marksHook.brushing ? ' is-painting' : ''}`}

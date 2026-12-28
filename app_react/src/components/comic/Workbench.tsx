@@ -13,7 +13,7 @@ export type WorkbenchTab = {
   content: ReactNode;
 };
 
-export function ComicWorkbench({ assets, toolbar, tabs, footer, children }: {
+export function ComicWorkbench({ assets, toolbar, tabs, footer, stageFooter, children }: {
   /** 左栏：素材与生成历史。 */
   assets: ReactNode;
   /** 中栏顶部工具条（画面缩放 / 视图缩放）。 */
@@ -22,6 +22,8 @@ export function ComicWorkbench({ assets, toolbar, tabs, footer, children }: {
   tabs: WorkbenchTab[];
   /** 右栏底部固定导出区：导出尺寸 + 导出按钮（+ 图片工具的「用到卡片」）。 */
   footer?: ReactNode;
+  /** 中栏画板下方的横向图层条（已选图片），不占左右栏。 */
+  stageFooter?: ReactNode;
   /** 中栏画板上的内容：漫画卡预览 / 图片工具画布 / 文字卡片预览。 */
   children: ReactNode;
 }) {
@@ -36,6 +38,7 @@ export function ComicWorkbench({ assets, toolbar, tabs, footer, children }: {
     <section className="comic-bench-main" aria-label="画布">
       <div className="comic-bench-toolbar">{toolbar}</div>
       <div className="comic-bench-pasteboard">{children}</div>
+      {stageFooter && <div className="comic-bench-strip">{stageFooter}</div>}
     </section>
 
     <aside className="comic-bench-inspector" aria-label="属性与导出">

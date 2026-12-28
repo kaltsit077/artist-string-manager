@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { COMIC_GROUP, COMIC_PRESETS, comicPresetsFromGroups, type ComicPreset, type ComicPanel, type ComicPoint } from '../../lib/comic-presets';
 import { useLibrary } from '../../store/library';
-import { downloadUrl, readImage } from './useComicShared';
+import { downloadUrl, readImage, historyImageDataUrl } from './useComicShared';
 import { createScene, hitTest, textFrames, type TextFrame } from './scene';
 import { paintScene } from './paint';
 import { TextLayerPanel, useTextLayers } from './TextLayers';
 import { PanelPreview } from './PanelPreview';
-import { ComicWorkbench } from './Workbench';
+import type { WorkbenchTab } from './Workbench';
 
 type Panel = { points: ComicPanel; image?: string; x: number; y: number; scale: number };
 const W = 900, H = 1200;
@@ -82,7 +82,8 @@ async function render(canvas: HTMLCanvasElement, panels: Panel[], texts: ReturnT
   }
 }
 
-export function ComicLayoutEditor() {
+/** 漫画分镜的面板内容：外壳（左素材 / 中画布 / 右页签 / 导出底栏）由 ComicCardView 统一提供。 */
+export function useComicLayout(active = false) {
   const { groups, mutate, toast } = useLibrary();
   const presets = comicPresetsFromGroups(groups);
   const [preset, setPreset] = useState(0);
@@ -98,6 +99,7 @@ export function ComicLayoutEditor() {
   const texts = useTextLayers();
   const patch = (index: number, next: Partial<Panel>) => setPanels(old => old.map((p, i) => i === index ? { ...p, ...next } : p));
   useEffect(() => {
+    if (!active) return;
     let cancelled = false;
     const buffer = document.createElement('canvas');
     buffer.width = W;
@@ -112,7 +114,7 @@ export function ComicLayoutEditor() {
       }
     }).catch(() => { if (!cancelled) setError('画布绘制失败'); });
     return () => { cancelled = true; };
-  }, [panels, texts.layers, selected]);
+  }, [active, panels, texts.layers, selected]);
   const point = (e: { currentTarget: HTMLCanvasElement; clientX: number; clientY: number }) => {
     const r = e.currentTarget.getBoundingClientRect();
     return { x: (e.clientX - r.left) / r.width * 100, y: (e.clientY - r.top) / r.height * 100 };
@@ -124,6 +126,11 @@ export function ComicLayoutEditor() {
       patch(index, { image, x: 50, y: 50, scale: 1 });
       setError('');
     } catch { setError('图片读取失败'); }
+  };
+  /** 生成历史点图与本地放入分镜格走同一条写入。 */
+  const uploadHistory = async (rel: string, index: number) => {
+    const data = await historyImageDataUrl(rel);
+    if (data) patch(index, { image: data, x: 50, y: 50, scale: 1 });
   };
   const save = async () => {
     try {
@@ -246,13 +253,11 @@ export function ComicLayoutEditor() {
       <p className="comic-hint">调整分镜时拖动顶点或框内区域。移动图片时拖动画面，框外自动遮蔽。</p>
       {error && <p role="alert">{error}</p>}
     </>;
-  return <div className="comic-page comic-layout-workbench">
-    <ComicWorkbench assets={assets} toolbar={toolbar} tabs={[
-      { key: 'frames', label: '分镜', content: properties },
-      { key: 'text', label: '文字', content: <TextLayerPanel layers={texts.layers} selectedId={texts.selectedId} onSelect={texts.select}
-        onPatch={texts.patch} onRemove={texts.remove} onDuplicate={texts.duplicate} onAdd={() => texts.add(W)}/> }
-    ]} footer={<button type="button" className="primary" onClick={() => void save()}>导出 PNG</button>}>
-      {stage}
-    </ComicWorkbench>
-  </div>;
+  const tabs: WorkbenchTab[] = [
+    { key: 'frames', label: '分镜', content: properties },
+    { key: 'text', label: '文字', content: <TextLayerPanel layers={texts.layers} selectedId={texts.selectedId} onSelect={texts.select}
+      onPatch={texts.patch} onRemove={texts.remove} onDuplicate={texts.duplicate} onAdd={() => texts.add(W)}/> }
+  ];
+  return { assets, toolbar, tabs, stage, selected, uploadHistory,
+    footer: <button type="button" className="primary" onClick={() => void save()}>导出 PNG</button> };
 }

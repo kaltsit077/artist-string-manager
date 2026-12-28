@@ -636,3 +636,43 @@
   .comic-layout-editor { grid-template-columns: 1fr; }
   .comic-layout-editor > main { grid-row: 1; }
 }
+
+/* ===== 画布下方横向图层条（已选图片的紧凑变体，左栏专留给生成历史） ===== */
+.comic-bench-strip { flex: 0 0 auto; border-top: 1px solid var(--border); background: var(--surface); }
+.picture-strip { display: flex; flex-direction: column; gap: var(--gap-2); padding: var(--gap-2) var(--gap-3); }
+.picture-strip-head { display: flex; align-items: baseline; gap: var(--gap-2); font-size: var(--fs-xs); }
+.picture-strip-head > span { font-weight: 600; color: var(--text-2); }
+.picture-strip-head > small { color: var(--faint); }
+.picture-strip-list { display: flex; gap: var(--gap-2); overflow-x: auto; padding-bottom: 2px; }
+.picture-strip-item {
+  flex: 0 0 112px; display: flex; flex-direction: column; gap: 4px; padding: 5px;
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2);
+}
+.picture-strip-item.is-selected { border-color: var(--accent-line); background: var(--accent-softer); }
+.picture-strip-item[data-row-over] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.picture-strip-thumb {
+  position: relative; display: block; width: 100%; height: 64px; padding: 0; border: 0;
+  background: #f0efed; border-radius: 4px; cursor: pointer; overflow: hidden;
+}
+.picture-strip-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.picture-strip-crop {
+  position: absolute; top: 3px; right: 3px; padding: 1px 4px; border-radius: 3px;
+  background: var(--accent); color: var(--on-accent); font-size: 10px;
+}
+.picture-strip-meta { display: flex; align-items: center; justify-content: space-between; gap: 2px; font-size: 11px; color: var(--text-2); }
+.picture-strip-actions { display: flex; align-items: center; gap: 2px; }
+.picture-strip-actions button { height: 22px; min-width: 20px; padding: 0 3px; }
+.picture-strip-params {
+  display: flex; flex-wrap: wrap; gap: var(--gap-2) var(--gap-3);
+  padding-top: var(--gap-1); border-top: 1px dashed var(--border);
+}
+.picture-strip-transform { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--gap-2); flex: 1 1 auto; }
+.picture-strip-transform label, .picture-strip-offset { display: grid; gap: 3px; font-size: 10px; color: var(--muted); }
+.picture-strip-transform input, .picture-strip-offset input { width: 100%; box-sizing: border-box; padding: 3px 4px; font-size: 11px; }
+
+/* ===== 右侧「模板」页签：漫画/文字卡片合并为「卡片」入口 ===== */
+.comic-templates { display: flex; flex-direction: column; gap: var(--gap-4); padding-top: var(--gap-4); }
+.comic-template-group h3 { margin: 0 0 var(--gap-1); font-size: var(--fs-sm); color: var(--text-2); }
+.comic-template-group .comic-hint { margin: 0 0 var(--gap-2); }
+.comic-template-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap-2); }
+.comic-template-choices button { height: 34px; padding: 0 6px; white-space: nowrap; }
