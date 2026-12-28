@@ -523,6 +523,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       created[field] = value.slice(cut).trimStart();
       // 从停用的段里拆出来的新段也停用，避免拆完突然多出一段被发出去。
       created.enabled = source.enabled;
+      // 拆出来的新段留在原来的栏位（左/右栏），不因为拆分换列。
+      if (source.col) created.col = source.col;
       const next = [...prev];
       next[at] = { ...source, [field]: value.slice(0, cut).trimEnd() };
       next.splice(at + 1, 0, created);

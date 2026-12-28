@@ -3,8 +3,11 @@ import { History, ImagePlus, Pencil, Trash2, UserPlus } from 'lucide-react';
 import { FormDialog } from '../ui/Modal';
 import { confirmAction } from '../ui/Confirm';
 import { COMIC_HISTORY_MIME } from './useComicShared';
+import type { ComicTextStyle } from './scene';
 
-export type ComicPerson = { name: string; avatar: string };
+/** 已创建人物：发布者 / 点赞者 / 评论者共用一份；`text` 是这个人物在图上文字框里的样式（颜色、字号、描边等），
+    同一个人物下可以放多个文字框，样式共享。 */
+export type ComicPerson = { name: string; avatar: string; text?: ComicTextStyle };
 
 /**
  * 点赞者：只从已创建的人物里点选（可多选，再点一次取消），不做手打输入。

@@ -31,26 +31,104 @@ export const BUBBLE_STYLES: Array<{ key: BubbleStyle; label: string }> = [
   , { key: 'electric', label: '闪电' }
 ];
 
-export type SceneText = {
+export type TextAlign = 'left' | 'center' | 'right' | 'justify';
+/** 文字填充：solid = 纯色（color）；gradient = 由 color 提亮到 color 的竖向渐变。 */
+export type TextFillMode = 'solid' | 'gradient';
+
+/** 一段文字的「样式」（字体 / 字号 / 颜色 / 描边 / 阴影 / 气泡等）：
+    跟着人物走——同一个人物下的多个文字框共用一套，改一次同步全部。 */
+export type ComicTextStyle = {
+  /** 画布坐标里的字号。 */
+  fontSize: number;
+  color: string;
+  /** 文字不透明度（0~100）；缺省 100。 */
+  opacity: number;
+  outline: string;
+  outlineWidth: number;
+  bold: boolean;
+  /** 气泡样式；缺省按 none 处理，兼容旧数据。 */
+  bubble: BubbleStyle;
+  /** 艺术字体的 FontFace 名；缺省走系统 sans-serif，兼容旧数据。 */
+  fontFamily?: string;
+  /** 字距（画布 px）；缺省 0。 */
+  letterSpacing: number;
+  /** 行高倍率；缺省 1.2（与旧版逐行排列间距一致）。 */
+  lineHeight: number;
+  /** 文字阴影开关与参数（模糊 / 偏移，画布 px）。 */
+  shadow: boolean;
+  shadowBlur: number;
+  shadowOffset: number;
+  fill: TextFillMode;
+};
+
+export type SceneText = ComicTextStyle & {
   id: string;
   text: string;
   /** 相对画布左上角的百分比（0~100）。卡片与图片工具都用这个语义，换画布尺寸不会漂。 */
   x: number;
   y: number;
-  /** 画布坐标里的字号。 */
-  fontSize: number;
-  color: string;
-  outline: string;
-  outlineWidth: number;
-  bold: boolean;
   vertical: boolean;
-  /** 气泡样式；缺省按 none 处理，兼容旧数据。 */
-  bubble?: BubbleStyle;
-  /** 艺术字体的 FontFace 名；缺省走系统 sans-serif，兼容旧数据。 */
-  fontFamily?: string;
-  /** 文字旋转（度，顺时针，绕左上角锚点）；缺省为 0。 */
+  /** 文字块内部对齐（多行文字相对最宽一行）；缺省 left。 */
+  align: TextAlign;
+  /** 文字旋转（度，顺时针，绕左上角锚点）；缺省为 0。旋转是单框摆放，不进人物样式。 */
   rotate?: number;
+  /** 归属人物（已创建人物名）：同一个人物下的若干文字框共用这个人的文字样式。 */
+  person?: string;
 };
+
+export const TEXT_ALIGN_OPTIONS: Array<{ key: TextAlign; label: string }> = [
+  { key: 'left', label: '左对齐' },
+  { key: 'center', label: '居中' },
+  { key: 'right', label: '右对齐' },
+  { key: 'justify', label: '两端对齐' }
+];
+
+/** 图1 的「漫画气泡预设」六张卡：五个气泡样式 + 渐变字（无气泡 + 渐变填充）。 */
+export const BUBBLE_PRESETS: Array<{ key: string; label: string; hint: string; bubble: BubbleStyle; fill: TextFillMode }> = [
+  { key: 'plain', label: '无气泡', hint: '纯字', bubble: 'none', fill: 'solid' },
+  { key: 'oval', label: '椭圆对话气泡', hint: '椭圆', bubble: 'oval', fill: 'solid' },
+  { key: 'shout', label: '尖刺爆鸣气泡', hint: '尖刺', bubble: 'shout', fill: 'solid' },
+  { key: 'narration', label: '矩形旁白框', hint: '旁白', bubble: 'narration', fill: 'solid' },
+  { key: 'whisper', label: '手写吐槽框', hint: '虚线框', bubble: 'whisper', fill: 'solid' },
+  { key: 'gradient', label: '渐变字', hint: '渐变特效', bubble: 'none', fill: 'gradient' }
+];
+
+const BUBBLE_KEYS = new Set<string>(BUBBLE_STYLES.map(item => item.key));
+
+export const TEXT_STYLE_DEFAULTS: ComicTextStyle = {
+  fontSize: 24, color: '#ff4038', opacity: 100, outline: '#ffffff', outlineWidth: 3, bold: true,
+  bubble: 'none', letterSpacing: 0, lineHeight: 1.2, shadow: false, shadowBlur: 2, shadowOffset: 1, fill: 'solid'
+};
+
+/** 取文字的样式（旧数据缺新字段时补默认值）：人物样式与文字框共用同一套口径。 */
+export function textStyleOf(source?: Partial<SceneText> | Partial<ComicTextStyle> | null): ComicTextStyle {
+  const s = (source || {}) as Partial<SceneText>;
+  const numOr = (value: unknown, fallback: number) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
+  const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+  const colorOr = (value: unknown, fallback: string) => (typeof value === 'string' && value ? value : fallback);
+  return {
+    fontSize: Number(s.fontSize) > 0 ? Math.round(Number(s.fontSize) * 10) / 10 : TEXT_STYLE_DEFAULTS.fontSize,
+    color: colorOr(s.color, TEXT_STYLE_DEFAULTS.color),
+    opacity: clamp(numOr(s.opacity, TEXT_STYLE_DEFAULTS.opacity), 0, 100),
+    outline: colorOr(s.outline, TEXT_STYLE_DEFAULTS.outline),
+    outlineWidth: clamp(numOr(s.outlineWidth, TEXT_STYLE_DEFAULTS.outlineWidth), 0, 40),
+    bold: s.bold !== false,
+    bubble: BUBBLE_KEYS.has(String(s.bubble)) ? s.bubble as BubbleStyle : 'none',
+    ...(s.fontFamily ? { fontFamily: String(s.fontFamily) } : {}),
+    letterSpacing: clamp(numOr(s.letterSpacing, 0), -100, 300),
+    lineHeight: clamp(numOr(s.lineHeight, 1.2), 0.6, 4),
+    shadow: s.shadow === true,
+    shadowBlur: clamp(numOr(s.shadowBlur, 2), 0, 40),
+    shadowOffset: clamp(numOr(s.shadowOffset, 1), -20, 20),
+    fill: s.fill === 'gradient' ? 'gradient' : 'solid'
+  };
+}
+
+/** 文字沿用行高：给测量与绘制共用同一份夹紧值。 */
+export function textLineHeight(text: Partial<ComicTextStyle>): number {
+  const value = Number(text.lineHeight);
+  return Math.min(4, Math.max(0.6, Number.isFinite(value) ? value : 1.2));
+}
 
 export type ScenePicture = {
   src: string;
@@ -268,6 +346,22 @@ export function pictureRects(scene: Scene, sizes: Size[]): Box[] {
   });
 }
 
+/** 字距（画布 px）：与测量、绘制同一口径，越界夹回可见范围。 */
+export function textLetterSpacing(text: Partial<ComicTextStyle>): number {
+  const value = Number(text.letterSpacing);
+  return Math.min(300, Math.max(-100, Number.isFinite(value) ? value : 0));
+}
+
+/** 一行文字的宽度：有字距时逐字累加（画布逐字绘制，重量与测量必须同一算法）。 */
+export function textRowWidth(ctx: CanvasRenderingContext2D, row: string, spacing: number): number {
+  if (!spacing) return ctx.measureText(row).width;
+  const chars = Array.from(row);
+  if (chars.length < 2) return ctx.measureText(row).width;
+  let width = 0;
+  for (const ch of chars) width += ctx.measureText(ch).width;
+  return width + spacing * (chars.length - 1);
+}
+
 /** 字号夹到画布能放下的范围：连续保留 1 位小数（自由变换拖拽不跳整数）。 */
 export function clampFontSize(size: number, canvasWidth: number): number {
   const value = Number.isFinite(size) ? size : 0;
@@ -288,19 +382,22 @@ export function normalizeDegrees(value: number): number {
 export function measureTextRect(ctx: CanvasRenderingContext2D, text: SceneText, canvasWidth: number): Box {
   const size = clampFontSize(text.fontSize, canvasWidth);
   const rows = String(text.text ?? '').split('\n');
+  const spacing = textLetterSpacing(text);
+  const lineHeight = textLineHeight(text);
   ctx.save();
-  ctx.font = `${text.bold ? '700' : '500'} ${size}px sans-serif`;
+  ctx.font = `${text.bold !== false ? '700' : '500'} ${size}px sans-serif`;
   ctx.textBaseline = 'top';
   let width = 0;
   let height = 0;
   if (text.vertical) {
     const columns = rows.length;
+    const step = size * 1.12 + spacing;
     const longest = Math.max(1, ...rows.map(row => Array.from(row).length));
-    width = (columns - 1) * size * 1.12 + size;
-    height = (longest - 1) * size * 1.12 + size;
+    width = (columns - 1) * step + size;
+    height = (longest - 1) * step + size;
   } else {
-    width = Math.max(1, ...rows.map(row => ctx.measureText(row).width));
-    height = (rows.length - 1) * size * 1.2 + size;
+    width = Math.max(1, ...rows.map(row => textRowWidth(ctx, row, spacing)));
+    height = (rows.length - 1) * size * lineHeight + size;
   }
   ctx.restore();
   // 框从字形顶部往外让一点，描边与阴影不会被裁掉。
@@ -438,20 +535,20 @@ export function panPicture(scene: Scene, rects: Box[], dx: number, dy: number, i
 }
 
 /** 新建文字图层的唯一出厂设置（三处图片工具共用，默认字号随画布宽度走）。 */
-export function newTextLayer(canvasWidth: number): SceneText {
+export function newTextLayer(canvasWidth: number, seed?: Partial<SceneText>): SceneText {
   const base = Number.isFinite(canvasWidth) && canvasWidth > 8 ? canvasWidth : 840;
+  const style = textStyleOf(seed);
   return {
     id: crypto.randomUUID(),
-    text: '输入文字',
-    x: 8,
-    y: 12,
-    fontSize: clampFontSize(Math.round(base * 0.06), base),
-    color: '#ff4038',
-    outline: '#ffffff',
-    outlineWidth: 3,
-    bold: true,
-    vertical: true,
-    rotate: 0
+    text: typeof seed?.text === 'string' ? seed.text : '输入文字',
+    x: Number.isFinite(seed?.x) ? Number(seed?.x) : 8,
+    y: Number.isFinite(seed?.y) ? Number(seed?.y) : 12,
+    ...style,
+    fontSize: clampFontSize(Number(seed?.fontSize) > 0 ? style.fontSize : Math.round(base * 0.06), base),
+    vertical: seed?.vertical !== false,
+    align: seed?.align || 'left',
+    rotate: Number.isFinite(seed?.rotate) ? Number(seed?.rotate) : 0,
+    ...(seed?.person ? { person: seed.person } : {})
   };
 }
 

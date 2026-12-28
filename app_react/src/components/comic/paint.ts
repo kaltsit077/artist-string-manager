@@ -8,9 +8,10 @@ import { paintMarks, paperMosaic } from './mosaic';
 import { ensureFontFamily, fontStack } from '../../lib/art-font-store';
 import { pictureHandles } from './picture-transform';
 import {
-  clampFontSize, imageHandles, liveLayout, pictureRects, textFrames, textHandles, textRotateGrip,
+  clampFontSize, imageHandles, liveLayout, pictureRects, textFrames, textHandles, textLetterSpacing,
+  textLineHeight, textRotateGrip, textRowWidth, textStyleOf,
   LIVE_FONT_EMOJI, LIVE_FONT_MONO, LIVE_FONT_SANS,
-  type Box, type BubbleStyle, type LiveLayout, type Scene, type SceneText, type TextFrame
+  type Box, type BubbleStyle, type ComicTextStyle, type LiveLayout, type Scene, type SceneText, type TextFrame
 } from './scene';
 
 export type PaintOptions = {
@@ -469,35 +470,130 @@ function roundedPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: num
   ctx.closePath();
 }
 
+/** 把 #rrggbb 提亮 / 混向另一色（t=0 原色，t=1 目标色）；非 #rrggbb 原样返回。 */
+function mixHex(from: string, to: string, t: number): string {
+  const parse = (hex: string) => {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  const a = parse(from), b = parse(to);
+  if (!a || !b) return from;
+  const mix = (i: number) => Math.round(a[i] + (b[i] - a[i]) * t).toString(16).padStart(2, '0');
+  return `#${mix(0)}${mix(1)}${mix(2)}`;
+}
+
+type TextGlyph = { ch: string; x: number; y: number };
+
+/** 统一落笔：先描边（不带阴影，避免与填充阴影叠成双影），再填充（按开关带阴影 / 渐变）。 */
+function paintTextGlyphs(ctx: CanvasRenderingContext2D, glyphs: TextGlyph[], style: ComicTextStyle, size: number) {
+  const paint = (draw: (glyph: TextGlyph) => void, withShadow: boolean) => {
+    ctx.save();
+    if (withShadow) {
+      ctx.shadowColor = 'rgba(20, 16, 12, 0.45)';
+      ctx.shadowBlur = Math.max(0, style.shadowBlur);
+      ctx.shadowOffsetX = style.shadowOffset;
+      ctx.shadowOffsetY = style.shadowOffset;
+    } else {
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+    }
+    glyphs.forEach(draw);
+    ctx.restore();
+  };
+  if (style.outlineWidth > 0) paint(glyph => ctx.strokeText(glyph.ch, glyph.x, glyph.y), false);
+  if (style.fill === 'gradient') {
+    // 渐变字：每个字内部竖向由亮到原色，描边仍是原来的纯色。
+    const paintGradient = (withShadow: boolean) => {
+      const cache = new Map<number, CanvasGradient>();
+      glyphs.forEach(glyph => {
+        let grad = cache.get(glyph.y);
+        if (!grad) {
+          grad = ctx.createLinearGradient(0, glyph.y, 0, glyph.y + size);
+          grad.addColorStop(0, mixHex(style.color, '#ffffff', 0.62));
+          grad.addColorStop(1, style.color);
+          cache.set(glyph.y, grad);
+        }
+        const prev = ctx.fillStyle;
+        ctx.fillStyle = grad;
+        if (withShadow) {
+          ctx.save();
+          ctx.shadowColor = 'rgba(20, 16, 12, 0.45)';
+          ctx.shadowBlur = Math.max(0, style.shadowBlur);
+          ctx.shadowOffsetX = style.shadowOffset;
+          ctx.shadowOffsetY = style.shadowOffset;
+          ctx.fillText(glyph.ch, glyph.x, glyph.y);
+          ctx.restore();
+        } else {
+          ctx.fillText(glyph.ch, glyph.x, glyph.y);
+        }
+        ctx.fillStyle = prev;
+      });
+    };
+    paintGradient(style.shadow);
+  } else {
+    paint(glyph => ctx.fillText(glyph.ch, glyph.x, glyph.y), style.shadow);
+  }
+}
+
 /** 字画在局部坐标原点（宿主已平移到锚点并按 rotate 旋转）：预览与导出同一套排版。 */
 function drawText(ctx: CanvasRenderingContext2D, text: SceneText, canvasWidth: number) {
-  const size = clampFontSize(text.fontSize, canvasWidth);
+  const style = textStyleOf(text);
+  const size = clampFontSize(style.fontSize, canvasWidth);
   const rows = String(text.text ?? '').split('\n');
+  const spacing = textLetterSpacing(text);
+  const lineHeight = textLineHeight(text);
   ctx.save();
-  ctx.font = `${text.bold ? '700' : '500'} ${size}px ${fontStack(text.fontFamily)}`;
+  ctx.font = `${style.bold ? '700' : '500'} ${size}px ${fontStack(style.fontFamily)}`;
   ctx.textBaseline = 'top';
   ctx.lineJoin = 'round';
-  ctx.lineWidth = text.outlineWidth * 2;
-  ctx.strokeStyle = text.outline;
-  ctx.fillStyle = text.color;
+  ctx.lineWidth = style.outlineWidth * 2;
+  ctx.strokeStyle = style.outline;
+  ctx.fillStyle = style.color;
+  // 文字不透明度（0~100）：只叠在文字这一层，不影响图片与气泡。
+  ctx.globalAlpha *= Math.max(0, Math.min(1, style.opacity / 100));
+  const glyphs: TextGlyph[] = [];
   if (text.vertical) {
+    const step = size * 1.12 + spacing;
     let col = 0;
     for (const row of rows) {
       Array.from(row).forEach((char, index) => {
-        const cx = (rows.length - 1 - col) * size * 1.12;
-        const cy = index * size * 1.12;
-        if (text.outlineWidth > 0) ctx.strokeText(char, cx, cy);
-        ctx.fillText(char, cx, cy);
+        glyphs.push({ ch: char, x: (rows.length - 1 - col) * step, y: index * step });
       });
       col++;
     }
   } else {
+    const widths = rows.map(row => textRowWidth(ctx, row, spacing));
+    const widest = Math.max(0, ...widths);
+    const align = text.align || 'left';
     rows.forEach((row, index) => {
-      const y = index * size * 1.2;
-      if (text.outlineWidth > 0) ctx.strokeText(row, 0, y);
-      ctx.fillText(row, 0, y);
+      const y = index * size * lineHeight;
+      const chars = Array.from(row);
+      if (!chars.length) return;
+      const rowWidth = widths[index];
+      let x = 0;
+      if (align === 'center') x = Math.max(0, (widest - rowWidth) / 2);
+      else if (align === 'right') x = Math.max(0, widest - rowWidth);
+      // 两端对齐：只对多行里的非末行生效，把差值均分到字间（单行与末行保持原间距）。
+      if (align === 'justify' && rows.length > 1 && index < rows.length - 1 && chars.length > 1) {
+        const charWidths = chars.map(ch => ctx.measureText(ch).width);
+        const natural = charWidths.reduce((sum, w) => sum + w, 0);
+        const gap = Math.max(0, (widest - natural) / (chars.length - 1));
+        let cursor = x;
+        chars.forEach((ch, i) => { glyphs.push({ ch, x: cursor, y }); cursor += charWidths[i] + gap; });
+      } else if (spacing) {
+        const charWidths = chars.map(ch => ctx.measureText(ch).width);
+        let cursor = x;
+        chars.forEach((ch, i) => { glyphs.push({ ch, x: cursor, y }); cursor += charWidths[i] + spacing; });
+      } else {
+        glyphs.push({ ch: row, x, y });
+      }
     });
   }
+  paintTextGlyphs(ctx, glyphs, style, size);
   ctx.restore();
 }
 

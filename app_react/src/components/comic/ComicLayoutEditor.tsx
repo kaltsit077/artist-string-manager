@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { COMIC_GROUP, COMIC_PRESETS, comicPresetsFromGroups, type ComicPreset, type ComicPanel, type ComicPoint } from '../../lib/comic-presets';
 import { useLibrary } from '../../store/library';
-import { downloadUrl, readImage, historyImageDataUrl } from './useComicShared';
+import { downloadUrl, readImage, historyImageDataUrl, useComicPeople } from './useComicShared';
 import { createScene, hitTest, textFrames, type TextFrame } from './scene';
 import { paintScene } from './paint';
-import { TextLayerPanel, useTextLayers } from './TextLayers';
+import { TextLayerPanel, useTextLayers, useTextPersonStyles } from './TextLayers';
 import { PanelPreview } from './PanelPreview';
 import type { WorkbenchTab } from './Workbench';
 
@@ -97,6 +97,12 @@ export function useComicLayout(active = false) {
   const textDrag = useRef<{ id: string; start: ComicPoint; origin: ComicPoint } | null>(null);
   const frames = useRef<TextFrame[]>([]);
   const texts = useTextLayers();
+  const { characters, upsertPerson, renamePerson, removePerson } = useComicPeople();
+  const textStyles = useTextPersonStyles({ texts, canvasWidth: W, people: characters, upsertPerson, removePerson });
+  const renameTextPerson = (from: string, to: string) => {
+    renamePerson(from, to);
+    texts.setLayers(old => old.map(layer => (layer.person === from ? { ...layer, person: to } : layer)));
+  };
   const patch = (index: number, next: Partial<Panel>) => setPanels(old => old.map((p, i) => i === index ? { ...p, ...next } : p));
   useEffect(() => {
     if (!active) return;
@@ -256,7 +262,10 @@ export function useComicLayout(active = false) {
   const tabs: WorkbenchTab[] = [
     { key: 'frames', label: '分镜', content: properties },
     { key: 'text', label: '文字', content: <TextLayerPanel layers={texts.layers} selectedId={texts.selectedId} onSelect={texts.select}
-      onPatch={texts.patch} onRemove={texts.remove} onDuplicate={texts.duplicate} onAdd={() => texts.add(W)}/> }
+      onPatchLayer={texts.patch} onPatchStyle={textStyles.patchStyle} people={characters}
+      onBindPerson={textStyles.bindPerson} onCreatePerson={textStyles.createPerson}
+      onRenamePerson={renameTextPerson} onRemovePerson={textStyles.removePerson}
+      onRemove={texts.remove} onDuplicate={texts.duplicate} onAdd={textStyles.addBox}/> }
   ];
   return { assets, toolbar, tabs, stage, selected, uploadHistory,
     footer: <button type="button" className="primary" onClick={() => void save()}>导出 PNG</button> };

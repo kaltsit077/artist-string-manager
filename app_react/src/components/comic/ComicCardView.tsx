@@ -7,7 +7,7 @@ import {
   type ComicCardData, type ComicPicture, type ExportExclude
 } from './render';
 import { moveItem } from '../ui/useRowDrag';
-import { TextLayerPanel, useTextLayers } from './TextLayers';
+import { TextLayerPanel, useTextLayers, useTextPersonStyles } from './TextLayers';
 import { ComicComments } from './ComicComments';
 import { Avatar } from './ComicAvatar';
 import { BrushMarksPanel, brushWidthOf, useBrushMarks } from './MosaicBrush';
@@ -19,7 +19,7 @@ import { StageZoomControls, useStageView } from './StageView';
 import { ComicWorkbench, type WorkbenchTab } from './Workbench';
 import { HistoryList } from './HistoryList';
 import { SCALE_DEFAULT, fullCrop, type CropRect } from '../../lib/image-edit';
-import { createScene, pictureRects, pictureSourceSize, type ImagePanPatch } from './scene';
+import { clampFontSize, createScene, pictureRects, pictureSourceSize, textStyleOf, type ComicTextStyle, type ImagePanPatch, type SceneText } from './scene';
 import { CensoredText } from './CensoredText';
 import { LikeGlyph } from './LikeGlyph';
 import { LikerField, PersonField, type ComicPerson } from './PersonField';
@@ -761,6 +761,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     const name = to.trim();
     if (!name || from === name) return;
     renameSavedPerson(from, name);
+    textLayers.setLayers(old => old.map(layer => (layer.person === from ? { ...layer, person: name } : layer)));
     setCard(value => ({
       ...value,
       username: value.username === from ? name : value.username,
@@ -797,6 +798,16 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const startInline = (next: NonNullable<typeof inlineEdit>) => { cancelEdit.current = false; setInlineEdit(next); };
   const patchText = textLayers.patch;
   const editText = (id: string, text: string) => textLayers.patch(id, { text });
+
+  // ===== 文字图层：样式跟随已创建人物（同一个人物下的多个文字框共用一套样式） =====
+  const textCanvasWidth = tool === 'comic' ? CARD_WIDTH : tool === 'image' ? (imageCanvas?.w || 840) : TEXT_CARD_IMAGE.w;
+  const textStyles = useTextPersonStyles({ texts: textLayers, canvasWidth: textCanvasWidth, people: characters, upsertPerson, removePerson });
+  const patchTextStyle = textStyles.patchStyle;
+  const bindTextPerson = textStyles.bindPerson;
+  const createTextPerson = textStyles.createPerson;
+  const removeTextPerson = textStyles.removePerson;
+  const addTextBox = textStyles.addBox;
+  const resizeText = textStyles.resize;
   /** 点赞两态由这个列表决定：空 = 未点赞，有名字 = 「甲，乙，丙 点赞了此帖」。 */
   const likers = likerNames(card.likedBy);
   /** 评论区唯一实现：漫画动态卡片与文字卡片都渲染这一份，读写同一 card.comments。 */
@@ -958,14 +969,16 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     layers={textLayers.layers}
     selectedId={textLayers.selectedId}
     onSelect={selectText}
-    onPatch={tool === 'comic' ? patchText : textLayers.patch}
+    onPatchLayer={patchText}
+    onPatchStyle={patchTextStyle}
+    people={characters}
+    onBindPerson={bindTextPerson}
+    onCreatePerson={createTextPerson}
+    onRenamePerson={renameComicPerson}
+    onRemovePerson={removeTextPerson}
+    onAdd={addTextBox}
     onDuplicate={textLayers.duplicate}
     onRemove={textLayers.remove}
-    onAdd={tool === 'comic'
-      ? () => textLayers.add(CARD_WIDTH)
-      : tool === 'image'
-        ? () => textLayers.add(imageCanvas?.w || 840)
-        : () => textLayers.add(TEXT_CARD_IMAGE.w)}
     addDisabled={tool === 'comic' ? undefined : tool === 'image' ? !imageReady : !textImage}
     emptyHint={tool === 'comic'
       ? '添加文字后，可直接在卡片上拖动定位，拖四角缩放、拖上方圆点旋转。'
@@ -1334,7 +1347,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
               onSelectText={selectText}
               onSelectImage={selectImage}
               onMoveText={(id, x, y) => patchText(id, { x, y })}
-              onResizeText={(id, fontSize, vertical) => patchText(id, { fontSize, vertical })}
+              onResizeText={resizeText}
               onRotateText={(id, rotate) => patchText(id, { rotate })}
               onScaleImage={pictures.length ? next => patchCard({ scale: next }) : undefined}
               editingId={textLayers.editingId}
@@ -1437,7 +1450,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
               onSelectText={selectText}
               onSelectImage={selectImage}
               onMoveText={(id, x, y) => textLayers.patch(id, { x, y })}
-              onResizeText={(id, fontSize, vertical) => textLayers.patch(id, { fontSize, vertical })}
+              onResizeText={resizeText}
               onRotateText={(id, rotate) => textLayers.patch(id, { rotate })}
               editingId={textLayers.editingId}
               onEditText={id => { selectText(id); textLayers.setEditingId(id); }}
@@ -1502,7 +1515,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
                     onSelectText={selectText}
                     onSelectImage={selectImage}
                     onMoveText={(id, x, y) => textLayers.patch(id, { x, y })}
-                    onResizeText={(id, fontSize, vertical) => textLayers.patch(id, { fontSize, vertical })}
+                    onResizeText={resizeText}
                     onRotateText={(id, rotate) => textLayers.patch(id, { rotate })}
                     onScaleImage={next => setTextScale(next)}
                     onMoveImage={(p: ImagePanPatch) => setTextPos(value => ({

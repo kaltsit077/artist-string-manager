@@ -717,3 +717,51 @@
 .comic-template-group .comic-hint { margin: 0 0 var(--gap-2); }
 .comic-template-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap-2); }
 .comic-template-choices button { height: 34px; padding: 0 6px; white-space: nowrap; }
+
+/* ===== 右栏「文字」：图层按人物分组 + 样式面板（字体与排版 / 外观与效果 / 漫画气泡预设） ===== */
+.comic-text-group { margin-top: var(--gap-3); }
+.comic-bench-pane .comic-text-group:first-of-type { margin-top: var(--gap-2); }
+.comic-text-group-head {
+  display: flex; align-items: center; gap: var(--gap-1) var(--gap-2); flex-wrap: wrap;
+  padding: 6px 8px; border-radius: var(--r-sm); background: var(--surface-2);
+  font-size: var(--fs-sm);
+}
+.comic-text-group-name { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--text); }
+.comic-text-group-head small { color: var(--muted); font-size: var(--fs-xs); }
+.comic-text-actions { display: inline-flex; align-items: center; gap: 2px; flex-wrap: wrap; justify-content: flex-end; }
+.comic-text-direction, .comic-text-align { display: inline-flex; align-items: center; gap: 1px; }
+.comic-text-edit .comic-section-title { flex-wrap: wrap; row-gap: 4px; }
+.comic-text-edit .comic-text-options { flex-wrap: wrap; gap: var(--gap-2) var(--gap-3); }
+.comic-text-person { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--muted); }
+.comic-text-person select {
+  flex: 0 1 auto; width: auto; max-width: 150px; height: 24px; padding: 0 6px; font-size: var(--fs-xs);
+}
+.comic-text-check { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 12px; color: var(--text-2); }
+.comic-text-check input { width: 13px; height: 13px; margin: 0; }
+.comic-bubble-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap-2); }
+.comic-bubble-preset {
+  display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 8px 4px;
+  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface);
+  color: var(--text-2); font-size: var(--fs-xs); line-height: 1.25; text-align: center; cursor: pointer;
+}
+.comic-bubble-preset:hover { border-color: var(--accent-line); color: var(--text); }
+.comic-bubble-preset.is-on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-down); font-weight: 600; }
+.comic-bubble-sample { display: grid; place-items: center; width: 100%; height: 30px; }
+.comic-bubble-sample i {
+  display: grid; place-items: center; width: 36px; height: 19px;
+  border: 1.5px solid currentColor; border-radius: 10px; opacity: .8; font-style: normal; font-size: 9px; line-height: 1;
+}
+.comic-bubble-sample.is-plain i { border-color: transparent; border-radius: 0; }
+.comic-bubble-sample.is-plain i::before { content: 'Aa'; font-weight: 600; font-size: 11px; }
+.comic-bubble-sample.is-oval i { border-radius: 50%; }
+.comic-bubble-sample.is-shout i {
+  width: 40px; height: 26px; border: 0; border-radius: 0; background: currentColor; opacity: .35;
+  clip-path: polygon(50% 0, 62% 22%, 86% 8%, 82% 34%, 100% 50%, 80% 62%, 90% 92%, 62% 80%, 50% 100%, 38% 80%, 10% 92%, 20% 62%, 0 50%, 18% 34%, 14% 8%, 38% 22%);
+}
+.comic-bubble-sample.is-narration i { border-radius: 0; }
+.comic-bubble-sample.is-whisper i { border-style: dashed; border-radius: 6px; }
+.comic-bubble-sample.is-gradient i { border-color: transparent; border-radius: 0; }
+.comic-bubble-sample.is-gradient i::before {
+  content: 'Aa'; font-weight: 700; font-size: 12px;
+  background: linear-gradient(180deg, #ffb36b, #ff4038); -webkit-background-clip: text; background-clip: text; color: transparent;
+}

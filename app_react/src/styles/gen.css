@@ -398,13 +398,28 @@ button.net-chip:disabled { cursor: default; }
   .param-quick:not(.is-keep-label) .param-quick-label { display: none; }
 }
 
-/* 画师串抽卡：选中文字带入，抽权重候选后排队出图。 */
-.artist-draw { display: flex; flex-direction: column; gap: var(--gap-3); min-height: 0; }
+/* 画师串抽卡：选中文字带入，抽推荐搭配后排队出图。 */
+.artist-draw { display: flex; flex-direction: column; gap: var(--gap-3); min-height: 0; container-type: inline-size; }
+.artist-draw-head { display: flex; flex-direction: column; gap: var(--gap-2); }
+.artist-draw-title { display: flex; align-items: center; gap: 6px; color: var(--text); font: 600 13px var(--font-serif); }
+.artist-draw-title small { color: var(--muted); font-family: var(--font-sans); font-size: var(--fs-xs); font-weight: 400; }
+.artist-draw-quick { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--gap-2); }
+.artist-draw-quick > label { display: flex; flex-direction: column; gap: 3px; min-width: 0; color: var(--muted); font-size: var(--fs-xs); }
+.artist-draw-num { width: 64px; height: 28px; padding: 0 var(--gap-2); border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--surface); color: var(--text); font-size: var(--fs-sm); }
+.artist-draw-range { display: inline-flex; align-items: center; gap: 4px; }
+.artist-draw-range .artist-draw-num { width: 54px; }
+.artist-draw-span { color: var(--faint); }
+.artist-draw-quick .artist-draw-start { display: inline-flex; align-items: center; gap: var(--gap-1); height: 28px; margin-left: auto; padding: 0 10px; }
 .artist-draw-field { display: flex; flex-direction: column; gap: var(--gap-1); }
 .artist-draw-field label, .artist-draw-grid label { color: var(--muted); font-size: var(--fs-sm); }
 .artist-draw textarea { width: 100%; min-height: 52px; padding: var(--gap-2); border: 1px solid var(--border);
   border-radius: var(--r-sm); background: var(--panel-2); color: var(--text);
   font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.5; resize: vertical; }
+/* 更多设置：固定提示词、随机方式、出图参数收进折叠区，主界面只留抽卡常调的项 */
+.artist-draw-more > summary { display: flex; align-items: center; gap: 5px; padding: 5px 0; color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
+.artist-draw-more > summary small { color: var(--faint); font-size: var(--fs-xs); font-weight: 400; }
+.artist-draw-more-body { display: flex; flex-direction: column; gap: var(--gap-3); padding: 8px 0 2px; }
 .artist-draw-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: var(--gap-2); }
 .artist-draw-grid label { display: flex; flex-direction: column; gap: var(--gap-1); min-width: 0; }
 .artist-draw-grid input, .artist-draw-grid select { width: 100%; min-width: 0; height: 28px; padding: 0 var(--gap-2);
@@ -413,21 +428,38 @@ button.net-chip:disabled { cursor: default; }
 .artist-draw-grid .artist-draw-check input { width: 14px; height: 14px; }
 .artist-draw-actions { display: flex; align-items: center; gap: var(--gap-2); flex-wrap: wrap; }
 .artist-draw-actions .mini { display: inline-flex; align-items: center; gap: var(--gap-1); }
-.artist-draw-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); align-content: start; gap: var(--gap-2); min-height: 0; overflow-y: auto; max-height: 46vh; padding-right: var(--gap-1); }
-.artist-draw-card { border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--gap-2); background: var(--surface); }
+/* 结果：两列卡片，上图下词；窄窗（<260px）退成单列 */
+.artist-draw-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); align-content: start; gap: var(--gap-2);
+  min-height: 0; overflow-y: auto; max-height: 52vh; padding-right: var(--gap-1); }
+.artist-draw-card { display: flex; flex-direction: column; gap: var(--gap-1); min-width: 0; padding: var(--gap-2);
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
 .artist-draw-card.is-done { border-color: var(--accent-line); }
-.artist-draw-card-head { display: flex; align-items: center; gap: var(--gap-1); flex-wrap: wrap; }
-.artist-draw-index { width: 18px; height: 18px; display: grid; place-items: center; border-radius: 4px;
-  background: var(--surface-2); color: var(--muted); font: 11px var(--font-mono); }
-.artist-draw-status { font-size: var(--fs-sm); color: var(--muted); }
-.artist-draw-status.is-done { color: var(--accent); }
-.artist-draw-status.is-failed { color: var(--danger, #b23b2e); }
-.artist-draw-prompt { margin: var(--gap-1) 0 0; color: var(--text-2); font: 11px/1.5 var(--font-mono);
-  overflow-wrap: anywhere; max-height: 64px; overflow-y: auto; }
-.artist-draw-error { margin: var(--gap-1) 0 0; color: var(--danger, #b23b2e); font-size: var(--fs-sm); }
-.artist-draw-thumb { display: block; width: 100%; max-height: 180px; margin-top: var(--gap-2); object-fit: contain;
-  border-radius: var(--r-sm); background: var(--panel-2); }
+.artist-draw-shot { position: relative; display: grid; place-items: center; aspect-ratio: 3 / 4; overflow: hidden;
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--panel-2); }
+.artist-draw-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.artist-draw-shot.is-generating { border-color: var(--accent-line); }
+.artist-draw-shot-state { padding: 2px 8px; border: 1px dashed var(--border); border-radius: 999px; background: var(--surface);
+  color: var(--muted); font-size: var(--fs-xs); }
+.artist-draw-shot-state.is-generating { border-color: var(--accent-line); color: var(--accent-down); }
+.artist-draw-shot-state.is-done { color: var(--accent); }
+.artist-draw-shot-state.is-failed { border-color: currentColor; color: var(--danger, #b23b2e); }
+.artist-draw-index { position: absolute; left: 6px; top: 6px; width: 18px; height: 18px; display: grid; place-items: center;
+  border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--muted); font: 11px var(--font-mono); }
+.artist-draw-tags { display: flex; flex-wrap: wrap; gap: 3px; max-height: 76px; overflow-y: auto; }
+.artist-draw-tag { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; padding: 1px 5px 1px 2px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: 10.5px; }
+.artist-draw-tag b { flex: none; padding: 0 4px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-down);
+  font: 600 10px/14px var(--font-mono); }
+.artist-draw-tag > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artist-draw-error { margin: 0; color: var(--danger, #b23b2e); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.artist-draw-card-foot { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; margin-top: auto; padding-top: var(--gap-1); }
+.artist-draw-apply { flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  height: 26px; padding: 0 8px; border: 1px solid var(--accent-line); border-radius: var(--r-sm); background: var(--accent-soft);
+  color: var(--accent-down); font-size: var(--fs-xs); white-space: nowrap; cursor: pointer; }
+.artist-draw-apply:hover { border-color: var(--accent); }
+.artist-draw-card-foot .mini { flex: none; display: inline-flex; align-items: center; justify-content: center; }
 .artist-draw-hint { grid-column: 1 / -1; }
+@container (max-width: 260px) { .artist-draw-list { grid-template-columns: minmax(0, 1fr); } }
 
 /* ===== 图生图固定工作台 =====
    图生图模式下不用自由画布：三栏定死，把参考图做大做醒目，

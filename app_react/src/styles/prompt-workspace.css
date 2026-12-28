@@ -145,3 +145,51 @@
 .pzh-copy:hover { border-color: var(--accent-line); color: var(--accent-down); }
 /* 提示词页签行的「中文对照」开关 */
 .prompt-zh-toggle { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+
+/* ===== 画布提示词窗口：视觉左右双栏 + 最终拼接顺序条 =====
+   分栏只改看点，不改拼接顺序：发给模型仍按 segments 数组顺序；拼接顺序条与段头「左/右」互相等价。
+   窄窗（<360px）退回单栏上下排，避免两列卡片挤成一条。 */
+.pseg-order {
+  display: flex; flex-direction: column; gap: 4px;
+  margin: 0 0 var(--gap-1); padding: 6px 8px;
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2);
+}
+.pseg-order-title { color: var(--text-2); font-size: var(--fs-xs); font-weight: 600; }
+.pseg-order-title small { color: var(--faint); font-weight: 400; }
+.pseg-order-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 0; }
+.pseg-order-step { display: inline-flex; align-items: center; }
+.pseg-order-arrow { flex: none; color: var(--faint); margin: 0 2px; }
+.pseg-order-item {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 128px; padding: 2px 5px 2px 3px;
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface);
+  color: var(--text-2); font-size: var(--fs-xs); cursor: pointer;
+}
+.pseg-order-item > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pseg-order-item small {
+  flex: none; padding: 0 3px; border-radius: 3px; background: var(--surface-2);
+  color: var(--muted); font-size: 10px; line-height: 14px;
+}
+.pseg-order-item:hover { border-color: var(--accent-line); color: var(--accent-down); }
+.pseg-order-item:hover small { background: var(--accent-soft); color: var(--accent-down); }
+.pseg-order-item.is-off { opacity: .55; border-style: dashed; }
+/* 两栏：左栏与右栏各一列卡片；右栏为空时给一句引导而不是塌掉 */
+.pseg-list:has(> .pseg-col) {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--gap-3); align-items: start;
+}
+.pseg-col { display: flex; flex-direction: column; gap: var(--gap-3); min-width: 0; }
+/* 中文对照开着时左侧还要留一列给译文，双栏就并排不下了：左右栏退成上下两段，不挤三列 */
+.pseg.is-split .pseg-list:has(> .pseg-col) { grid-template-columns: minmax(0, 1fr); }
+.pseg-col-empty {
+  margin: 0; padding: 10px 8px; border: 1px dashed var(--border); border-radius: var(--r-md);
+  text-align: center; line-height: 1.5;
+}
+@container (max-width: 360px) {
+  .pseg-list:has(> .pseg-col) { grid-template-columns: minmax(0, 1fr); }
+  /* 叠排后左右两栏各自成段，靠右栏引导前的空行区分；不再额外画分隔线 */
+  .pseg-col + .pseg-col { border-top: 1px dashed var(--border); padding-top: var(--gap-3); }
+}
+/* 段头「左/右」栏位切换：和锁定/折叠一样的 18px 小方格，用汉字标当前栏位 */
+.pseg-tool.pseg-col-toggle { font-size: 11px; line-height: 1; }
+.pseg-tool.pseg-col-toggle.is-right { color: var(--accent-down); background: var(--accent-soft); border-color: var(--accent-line); }
+.pseg-tool.pseg-col-toggle.is-right:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-down); border-color: var(--accent-line); }

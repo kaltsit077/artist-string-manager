@@ -39,7 +39,7 @@ export type CanvasModuleMeta = { id: CanvasModuleId; title: string; hint: string
 
 export const CANVAS_MODULES: CanvasModuleMeta[] = [
   { id: 'style', title: '风格提示词', hint: 'Style Prompt · 预设', w: 286, h: 190 },
-  { id: 'prompts', title: '提示词输入', hint: '自定义分段 · 词库带入', w: 300, h: 340 },
+  { id: 'prompts', title: '提示词输入', hint: '自定义分段 · 双栏 1-5 顺序拼接', w: 420, h: 460 },
   { id: 'vibe', title: '氛围迁移', hint: 'Vibe Transfer · 多图 · 强度与提取量', w: 300, h: 380 },
   { id: 'precise', title: '精准参考', hint: 'Precise Reference · 类型 · 强度与保真度', w: 300, h: 400 },
   { id: 'batch', title: '批量与费用', hint: '张数 · 命名 · 分组 · 费用', w: 300, h: 280 },
@@ -58,7 +58,7 @@ export const CANVAS_FOLD_H = 37;
 /** 每个模块能完整展示核心控件的最小尺寸；比全局下限更严，防止窗口缩小后按钮被裁掉。 */
 export const CANVAS_MODULE_MIN: Record<CanvasModuleId, { w: number; h: number }> = {
   style: { w: 240, h: 140 },
-  prompts: { w: 260, h: 180 },
+  prompts: { w: 300, h: 220 },
   vibe: { w: 260, h: 200 }, precise: { w: 260, h: 220 },
   batch: { w: 260, h: 170 },
   img2img: { w: 260, h: 170 }, preview: { w: 280, h: 220 },
@@ -214,25 +214,28 @@ export function buildPreset(preset: CanvasPreset, bounds: { w: number; h: number
   const gap = 10, seq = { n: 0 };
   let wins: CanvasWindow[] = [];
   if (preset === 'classic') {
-    const lw = clamp(Math.round(bounds.w * 0.26), 240, 300);
-    const rw = clamp(Math.round(bounds.w * 0.24), 260, 320);
+    // 提示词窗口要放得下左右双栏，左栏比其它模块默认宽；窄画布仍保底 300。
+    const lw = clamp(Math.round(bounds.w * 0.34), 300, 480);
+    const rw = clamp(Math.round(bounds.w * 0.22), 240, 300);
     const mx = lw + gap, mw = Math.max(CANVAS_MIN_W, bounds.w - lw - rw - gap * 2 - 8);
     wins = leftStack(leftModules(), lw, 8, 8, bounds.h - 8, gap, seq);
     // 看图与收藏合在同一窗：中间整列都给它，历史仍在右栏。
     wins.push(makeWindow('preview', { x: mx + 8, y: 8, w: mw, h: bounds.h - 16 }, 20, seq));
     wins.push(makeWindow('history', { x: bounds.w - rw - 8, y: 8, w: rw, h: Math.min(bounds.h - 16, 480) }, 21, seq));
   } else if (preset === 'focus') {
-    const lw = clamp(Math.round(bounds.w * 0.22), 220, 270);
-    const rw = clamp(Math.round(bounds.w * 0.24), 260, 320);
+    const lw = clamp(Math.round(bounds.w * 0.30), 300, 420);
+    const rw = clamp(Math.round(bounds.w * 0.22), 240, 300);
     const mx = lw + gap, mw = Math.max(CANVAS_MIN_W, bounds.w - lw - rw - gap * 2 - 8);
     wins = leftStack(leftModules(), lw, 8, 8, bounds.h - 8, gap, seq);
     wins.push(makeWindow('preview', { x: mx + 8, y: 8, w: mw, h: bounds.h - 16 }, 20, seq));
     wins.push(makeWindow('history', { x: bounds.w - rw - 8, y: 8, w: rw, h: bounds.h - 16 }, 21, seq));
   } else if (preset === 'prompt') {
-    const cw = Math.max(CANVAS_MIN_W, Math.round((bounds.w - 16 - gap * 2) / 3));
-    wins = leftStack(leftModules(), cw, 8, 8, bounds.h - 8, gap, seq);
-    wins.push(makeWindow('preview', { x: cw + gap + 8, y: 8, w: cw, h: bounds.h - 16 }, 20, seq));
-    wins.push(makeWindow('history', { x: cw * 2 + gap * 2 + 8, y: 8, w: cw, h: bounds.h - 16 }, 21, seq));
+    // 提示词工作台：左栏给得更宽（双栏能并排），预览与历史均分剩余宽度。
+    const lw = clamp(Math.round(bounds.w * 0.38), 320, 520);
+    const rest = Math.max(CANVAS_MIN_W, Math.round((bounds.w - 16 - gap * 2 - lw) / 2));
+    wins = leftStack(leftModules(), lw, 8, 8, bounds.h - 8, gap, seq);
+    wins.push(makeWindow('preview', { x: lw + gap + 8, y: 8, w: rest, h: bounds.h - 16 }, 20, seq));
+    wins.push(makeWindow('history', { x: lw + rest + gap * 2 + 8, y: 8, w: rest, h: bounds.h - 16 }, 21, seq));
   }
   return wins.map(w => ({ ...w, ...clampRect(w, bounds, w.module) }));
 }

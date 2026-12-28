@@ -1121,7 +1121,9 @@ function normalizeSegmentList(list: any[]) {
       // 停用的分段只影响拼接，内容照样要落盘，下次启动还原。
       enabled: item.enabled !== false,
       // 锁定状态跟分段一起存：重启后回填仍要跳过这一段。
-      locked: item.locked === true
+      locked: item.locked === true,
+      // 画布提示词双栏的显示栏位（只存右栏，缺省左栏）；不存会每次重启都掉回左栏。
+      ...(item.col === 'right' ? { col: 'right' } : {})
     };
   }).filter(Boolean);
 }

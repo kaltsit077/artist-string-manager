@@ -827,3 +827,31 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 **纯函数**（`lib/canvas-layout.ts`，无 React 依赖）：`windowTabs` / `windowHasModule` / `findWindowByModule`、`activateTab`、`focusModule`（切到模块所在标签并置顶）、`mergeTab`、`mergeWindows`、`detachTab`、`closeTab`（关最后一个标签才关整窗，否则激活相邻标签）、`moveTab`；合并走 `fitTabsWindow`（目标窗最小尺寸按全部标签取最大值，折叠窗自动展开）。
 
 **交互与保活**（`CanvasWorkbench.tsx`）：标签拖拽与整窗合并都用指针事件。整窗拖动时 `.cw-window.is-dragging` 设 `pointer-events: none`，`elementFromPoint` 穿透到下面的窗口作为合并目标（`.is-drop-target` 高亮）；标签拖动的幽灵 `.cw-tab-ghost` 只在拖动中直接改 DOM 的 `left / top`，不逐步重渲染。一个窗口里的各标签正文都挂载、只显示当前标签（`.cw-win-body[hidden] { display: none; }`，与壳层页签 keep-alive 同规则），切标签不丢草稿与滚动位置。`GenView` 的 `closePreview` / `revealPreview` / `revealModule` / `fitPreview` 均改为 `findWindowByModule` / `focusModule` / `closeTab`，模块藏在后台标签时也能切回。
+
+### 文字图层：样式跟随人物 + 右栏四段面板（2026-12-29）
+
+**目标**：用户要「文字像创建人物一样」——同一人物（如角色 A）的字色 / 字号 / 描边 / 气泡等样式存一次、以后重置；同一人物下可建多个文字框共用这套样式；面板按「文字图层 / 字体与排版 / 外观与效果 / 漫画气泡预设」四段重排。左栏历史与画布不动。
+
+- **数据**：`PersonField.tsx#ComicPerson` 增加 `text?: ComicTextStyle`（存 `localStorage['comic-characters']`，`useComicShared#upsertPerson` 保留 / 合并 `text`，改名同步 `layer.person`）。`scene.ts#SceneText` 补 `opacity / letterSpacing / lineHeight / shadow / shadowBlur / shadowOffset / fill('solid'|'gradient') / align('left'|'center'|'right'|'justify') / person?`；默认值、`textStyleOf()`、`TEXT_STYLE_DEFAULTS`、`TEXT_ALIGN_OPTIONS`、`BUBBLE_PRESETS`（无气泡 / 椭圆对话 / 尖刺爆鸣 / 矩形旁白 / 手写吐槽虚线框 / 渐变字）都只在 `scene.ts` 定义；`newTextLayer(canvasWidth, seed?)` 接 `person` / `align` / `vertical` / 样式片段。
+- **量字与绘制同源**：`textRowWidth(ctx,row,spacing)`、`textLineHeight(size, ratio)`、`textLetterSpacing` 由 `measureTextRect` 与 `paint.ts#drawText` 共用；`paintTextGlyphs` 分两遍画（先全部描边、再填充带阴影），填充按 `fill === 'gradient'` 走 `mixHex(亮→本色)` 的逐行渐变；`globalAlpha` 乘 `opacity`；竖排步进 `size*1.12 + spacing`，横排行距 `size * lineHeight`；`center` / `right` 相对最宽行对齐，`justify` 只对非末行做字间均分。预览（`CanvasStage` → `paintScene`）与导出（`render.ts`）自动一致。
+- **唯一实现 `useTextPersonStyles`（`TextLayers.tsx`）**：`patchStyle(id, patch)` 有 `person` 就写进人物样式并同步该人物全部文字框，未归属才写本框；`bindPerson(id, name)` 绑定 / 解绑（解绑清归属不删框，首次绑定把当前框样式存给人物）；`createPerson(name, layerId)` 新建人物并绑定；`removePerson` 删除人物并把它的框归还「不归属」；`addBox(person?)` 以人物样式为 seed 新建同人物文字框（偏移排布）；`resize(id, fontSize, vertical)` 供画布上的缩放 / 拖动把手回写。`ComicCardView`（漫画卡 / 图片工具 / 文字卡）与 `ComicLayoutEditor`（漫画分镜）共用这一份，不得另写第二套同步逻辑。
+- **面板**：`TextLayerPanel` 文字图层按人物分组（`.comic-text-group` 组头：人物图标、框数、改名 / 删除、「＋文字框」），未归属的框单列「未归属」；每框卡片有横排 / 竖排切换、块内四向对齐（`AlignLeft / Center / Right / Justify`）、复制、删除、`FreeTextarea`、`人物` 下拉（不归属 / 人物列表 / ＋新建人物…）。选中框后才展开后面三段：字体与排版（字体、粗体、字号、字距、行高、旋转）、外观与效果（填充色 + 不透明度、描边色 + 粗细、阴影 + 模糊 + 偏移）、漫画气泡预设 6 张卡（`.comic-bubble-preset/.comic-bubble-sample`，点选同时写 `bubble` 与 `fill`）。样式都随人物保存，未归属的框样式存框自身。
+- 未改 IPC、落盘卡片字段与 `SceneText` 位置语义（仍为画幅百分比）；`typecheck` + `build` 通过，待用户目检。
+
+### 画布提示词窗口：视觉双栏与最终拼接顺序条（2026-12-29）
+
+**目标**：生图画布模式的「提示词输入」模块要像设计稿那样分成左右两栏（左「场景与内容」、右「画风与渲染」），顶部给一条「最终拼接顺序（发给生图模型）」；但**只做视觉分栏，段仍自由**（不固定为 5 段），且**拼接顺序始终等于分段数组顺序**，分栏不改变发给模型的结果。
+
+- **数据**：`format.ts#PromptSegment` 新增 `col?: 'left' | 'right'`，`normalizeSegments` 只在 `col === 'right'` 时写入；主进程 `electron/main.ts#normalizeSegmentList` 同步保留 `col: 'right'`，否则每次重启所有段掉回左栏。缺省即左栏。
+- **组件**：`PromptSegments` 新增 `columns?: boolean`，仅 `GenParams` 在 `onlyModule === 'prompts'`（画布提示词窗口）传入，正负面两处都传。`columns` 时：段头顶部工具条多一个 `左` / `右` 小按钮（`.pseg-col-toggle`）与拼接顺序条里的步骤块都能切换该段栏位（`onChange(id, { col })`）；渲染时先按数组顺序筛出「非右栏」放左列、「右栏」放右列，右列为空给引导文案；每段卡片（编号、启用、锁定、取词、折叠、中文对照定位、拖排序）仍用同一份 `renderSegment`，左栏与单栏渲染完全相同。
+- **拼接顺序条**：`.pseg-order` 按 `segments` 顺序列出每段的序号 + 名称 + 「左 / 右」小标，只做展示与换栏入口；`GenView#makeSegmentOps.split` 拆出的新段继承 `source.col`（`add` 新段默认左栏）。
+- **布局**：`canvas-layout.ts#CANVAS_MODULES.prompts` 默认尺寸 420×460、`CANVAS_MODULE_MIN.prompts` 300×220；`buildPreset` 的 classic / focus / prompt 三套预设左栏加宽（0.34 / 0.30 / 0.38 比例，含上下限）让双栏并得开，prompt 预设其余两窗按剩余宽度均分。`prompt-workspace.css`：`.pseg-list:has(> .pseg-col)` 两列网格、`.pseg-col` 纵向卡片列；容器 < 360px 或开着中文对照（`.pseg.is-split`）时退成单列上下排（左右两段间虚线分隔），避免挤成三列。
+- 未改请求拼接、未改 IPC 与预设结构（应用分段预设后新段落在左栏是预期）；`typecheck` + `build` 通过，待用户目检。
+
+### 画师串抽卡：推荐搭配卡片（2026-12-29）
+
+**目标**：用户要求把「画师串抽卡 · 推荐搭配」当**现有抽卡的优化**（不另设第二种模式）：主界面只留抽卡常调的三项，结果做成上图下词的推荐卡片。
+
+- **头部**：`ArtistDraw.tsx` 顶部 `.artist-draw-head`：标题「画师串抽卡 · 推荐搭配」+ `候选组数`、`权重范围`（最低–最高，两个 `NumberInput` 并排）、`开始抽卡` 主按钮（`.artist-draw-quick`）；画师串输入保留在主区，固定提示词 / 对照 Seed / 保留手写权重 / 顺序随机 / 模型宽高步数 CFG 采样器收进 `<details class="artist-draw-more">` 更多设置（原字段一个不少，仅折叠）。
+- **结果**：`.artist-draw-list` 自适应网格（默认窗口为两列），每张 `.artist-draw-card` 是 `3:4` 图位（`.artist-draw-shot`：无图时显示等待 / 生成中 / 失败状态胶囊，序号角标）→ 画师词与权重胶囊（取 `candidate.tags`，权重用 `Math.round(w*100)/100` 显示，hover 给完整词 + 权重）→ 底部 `应用到 N 画师串`（N = 这组候选的 Tag 数，仍调 `onApply` 放回原串画师串位置）+ 复制 / 重试 / 收藏小按钮。批量「生成这一批（N 张）」与「停止」仍在结果上方。
+- 抽卡逻辑、`lib/artist-draw.ts`、`onGenerate` 参数与 IPC 全部不变；`gen.css` 对应块同步重写（`.artist-draw-head / quick / num / range / more / shot / tags / tag / apply`）。`typecheck` + `build` 通过，待用户目检。

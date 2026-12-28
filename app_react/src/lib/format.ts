@@ -15,6 +15,8 @@ export type PromptSegment = {
   enabled?: boolean;
   /** 锁定后「回填」不会覆盖这一段（仍可手动编辑）；缺省视为未锁定。 */
   locked?: boolean;
+  /** 画布提示词窗口双栏时的显示栏位（只影响视觉分栏与拼接顺序条标注，不改变分段顺序与拼接顺序）；缺省左栏。 */
+  col?: 'left' | 'right';
 };
 export type OutputMode = 'lines' | 'merged';
 
@@ -203,7 +205,8 @@ export function normalizeSegments(input: unknown): PromptSegment[] {
       while (seen.has(id)) id = `${id}-${index + 1}`;
       seen.add(id);
       out.push({ id, name, text: String(item.text ?? ''), negative: String(item.negative ?? ''), group: String(item.group || ''),
-        enabled: item.enabled !== false, locked: item.locked === true });
+        enabled: item.enabled !== false, locked: item.locked === true,
+        ...(item.col === 'right' ? { col: 'right' as const } : {}) });
     });
     if (out.length || input.length === 0) return out;
   }

@@ -70,17 +70,22 @@ export function useComicPeople() {
   }, [instanceId]);
 
   /** 新建或更新人物。头像为空表示「这次没给头像」，不是「清除头像」——
-      改名、只填名字这类调用不能把已有头像冲掉（否则点赞者里同一个人会变成空圈）。 */
+      改名、只填名字这类调用不能把已有头像冲掉（否则点赞者里同一个人会变成空圈）。
+      文字样式（text）同理：没传就保留人物已有的样式，不因改头像/名字被清掉。 */
   const upsertPerson = useCallback((person: ComicPerson) => {
     const name = (person.name || '').trim();
     if (!name) return;
     commit(list => {
       const at = list.findIndex(item => item.name === name);
-      if (at < 0) return [...list, { name, avatar: person.avatar || '' }];
+      if (at < 0) {
+        return [...list, { name, avatar: person.avatar || '', ...(person.text ? { text: person.text } : {}) }];
+      }
       return list.map((item, i) => {
         if (i !== at) return item;
         const avatar = person.avatar || item.avatar || '';
-        return avatar === item.avatar && name === item.name ? item : { name, avatar };
+        const text = person.text ?? item.text;
+        if (avatar === item.avatar && name === item.name && text === item.text) return item;
+        return { name, avatar, ...(text ? { text } : {}) };
       });
     });
   }, [commit]);

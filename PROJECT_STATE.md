@@ -2,8 +2,8 @@
 
 > 当前工作快照，不是完整历史。保持短小、准确、可执行。每次实质性交付后更新本章「最近重要变更」与「当前验证状态」。
 
-- 最后更新：2026-12-28
-- 更新者：AI（画布窗口支持浏览器式标签组合）
+- 最后更新：2026-12-29
+- 更新者：AI（文字样式跟随人物、提示词双栏、抽卡推荐搭配）
 - 项目阶段：1.0.0 已发布形态，按用户需求迭代
 - 当前版本 / 分支：`app_react/package.json` 1.0.0 / `main`（本地有大量未提交改动，见风险 R-001）
 
@@ -77,6 +77,9 @@
 
 ## 7. 最近重要变更
 
+- 2026-12-29：**文字样式跟随人物 + 右栏四段面板**。按两张设计图重构：① `ComicPerson` 加 `text?: ComicTextStyle`（`comic-characters`）存该人物的全套文字样式；`scene.ts#SceneText` 补不透明度 / 字距 / 行高 / 阴影 / 渐变字 / 块内四种对齐 / `person` 归属，`textStyleOf / TEXT_STYLE_DEFAULTS / BUBBLE_PRESETS / TEXT_ALIGN_OPTIONS` 为唯一默认值与预设；`textRowWidth / textLineHeight / textLetterSpacing` 让量字与 `paint.ts#paintTextGlyphs`（描边、填充阴影、渐变、逐行对齐）同源。② `TextLayers.tsx#useTextPersonStyles` 是唯一实现（改一人样式同步其全部文字框、绑定 / 解绑、新建 / 删除人物、同人物加框、画布把手回写），`ComicCardView` 三模板与 `ComicLayoutEditor` 共用。③ `TextLayerPanel` 按人物分组，每框可横/竖排、块内对齐、复制、删除、选人物；选中有「字体与排版 / 外观与效果 / 漫画气泡预设（6 张）」三段。
+- 2026-12-29：**画布提示词窗口视觉双栏 + 最终拼接顺序条**。`PromptSegment.col?: 'left' | 'right'`（只存 `right`，`format.ts` 与主进程 `main.ts#normalizeSegmentList` 同步保留）；`PromptSegments` 新 `columns` 仅画布 `prompts` 模块启用：段头「左/右」与顶部「最终拼接顺序（发给生图模型）」条可切换该段栏位，两列各按分段数组顺序排；拼接顺序与请求结果不变；`GenView` 拆分继承 `col`；`canvas-layout.ts` prompts 默认 420×460 / 最小 300×220、三套预设左栏加宽；`prompt-workspace.css` 追加 `.pseg-col / .pseg-order* / .pseg-col-toggle`（<360px 或开中文对照时单列）。
+- 2026-12-29：**画师串抽卡改为「推荐搭配」卡片（现有抽卡优化）**。`ArtistDraw.tsx` 主区只留 候选组数 / 权重范围 / 开始抽卡，其余（固定提示词、Seed、保留手写权重、顺序随机、出图参数）收进「更多设置」折叠；结果为两列卡片：3:4 图位（状态胶囊 + 序号）→ 画师词与权重胶囊 →「应用到 N 画师串」+ 复制 / 重试 / 收藏，批量生成与停止在结果上方；逻辑与 `lib/artist-draw.ts` 不变。
 - 2026-12-28：**画布窗口支持浏览器式标签组合**。用户要求模块窗口像浏览器窗口一样组合：整窗拖到另一窗上合成一个窗口、标题栏变标签条（点标签切换，标签带各自 `×`），多标签窗口里标签可拖到别的窗口合并 / 拖出拆成独立窗口 / 本窗内左右拖排序；整窗折叠 / 最小化 / 最大化 / 关闭仍管整组。`CanvasWindow` 保留 `module`（激活标签）并新增 `tabs: CanvasModuleId[]`（全局唯一，窗口与标签间去重；主进程 `gen:save` 同步保留 `tabs`），旧布局由 `normalizeCanvas` 补成单标签。`lib/canvas-layout.ts` 新增 `windowTabs / windowHasModule / findWindowByModule / focusModule / activateTab / mergeTab / mergeWindows / detachTab / closeTab / moveTab`；`CanvasWorkbench.tsx` 接标签条、拖拽合并 / 拆分 / 排序与保活（非当前标签只隐藏不卸载）；`GenView` 的预览窗关闭 / 叫出 / 适配改为按标签查找。`typecheck` + `build` 通过，待用户目检（见 `docs/ARCHITECTURE.md` 2026-12-28 节）。
 - 2026-12-27：**图片工具改为自由摆放画布 + 非破坏裁剪，卡片固定版式**。用户明确「默认动作是切换图片（整张替换），叠加是主动打开的显式模式；自由拼接只属于图片工具；裁剪只需裁取一块、原图保留」：`ComicPicture` 去掉 `original`，只留 `src`（原图）+ `crop`（原图像素取景框）+ `transform`；`usePictureEditor.ts` 收敛为 `cropImage`（头像烘焙）/`isCropped`/`undoCrop`，`scene.ts#pictureSourceSize` 让排版全认取景尺寸，`paint.ts#paintScene` 按源矩形出图。`freeLayout` 直接由 `tool === 'image'` 决定，卡片去掉「自由拼接」开关与合成方式切换；图片工具新增显式 `canvasSize`、`freeDefaultBox` 固化 `transform`、`arrangePictures` 自动竖排 / 横排、`changeCanvasSize` / `resetCanvasToBase`；右栏「画面」页签改为画布 / 裁剪 / 自动排列。导入 / 历史默认 `replaceImagePicture` 整张切换，打开「叠加图片」（`addMode` 默认 `false`）才 `appendImagePictures` 追加图层；`sendTo` 把当前画布烘成一张新图替换目标模板的图片列表（不再重复追加）。`typecheck` + `build` 通过，待用户目检（见 `docs/ARCHITECTURE.md` 2026-12-27 节）。
 - 2026-12-22：**生图目录按日期分文件夹（打开本地文件夹卡顿）**。用户反馈参考项目打开本地文件夹顺滑、本应用非常卡；对照后发现参考项目按 `outputDir/<date>/<group>/` 分目录，而本应用 2000+ 张图全平铺在 `generate/images/`，资源管理器打开/选中要吞掉整个目录的缩略图。现在新图写入 `generate/images/YYYY-MM-DD/`（`main.ts#genDateDir`）；启动时 `migrateGenImagesToDateFolders` 把根目录旧图按 mtime 挪进日期目录（冲突加 `-n`，单张失败留原处不改引用），并同步改写 `history.json` 的 `files` / `archive.image` / 转换记录 `prompt`、删除旧 `images` 派生快照、改写 `artist_group_tags.json` 的 `source.image`，写前各留一份 `.backups/*before-date-folders*`。「打开目录」直接打开最新一天的日期文件夹（没有则退回根目录），「打开所在文件夹」进对应日期目录选中。`typecheck`+`build` 通过，待用户目检（重启应用后首次会触发迁移）。
