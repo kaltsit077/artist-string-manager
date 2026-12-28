@@ -26,9 +26,11 @@ export function TagSuggestTextarea(props: {
   dictSuggest?: boolean;
   /** 这个框装的是正面还是负面正文：右键「添加到词库」据此判断选中文字属于哪一段。 */
   promptField?: 'text' | 'negative';
+  /** 所属分段 id：右键「翻译选中」据此把译文写回正确的分段。 */
+  segmentId?: string;
 }) {
   const { value, onChange, id, ariaLabel, placeholder, className, minHeight = 66, disabled, textareaRef, dictSuggest = false,
-    promptField = 'text' } = props;
+    promptField = 'text', segmentId = '' } = props;
   const api = getApi();
   const { groups, sections } = useLibrary();
   const localRef = useRef<HTMLTextAreaElement | null>(null);
@@ -228,6 +230,7 @@ export function TagSuggestTextarea(props: {
         autoComplete="off"
         data-prompt-selection="1"
         data-prompt-field={promptField}
+        data-segment-id={segmentId}
         rows={2}
         onChange={event => { onChange(event.target.value); setCaret(event.target.selectionStart); }}
         onSelect={event => setCaret(event.currentTarget.selectionStart)}

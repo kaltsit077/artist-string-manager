@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { getApi } from '../../lib/api';
 import { normalizePromptPunctuation, parseTagWeight, reweightSelection, WEIGHT_PRESETS } from '../../lib/format';
 import { promptUndoOf } from '../../lib/prompt-undo';
 import { ContextMenu, type MenuItem } from './Modal';
-import { TranslateCard } from './TranslateCard';
 
 const TEXT_INPUTS = ['text', 'search', 'url', 'tel', 'email', 'password', 'number', ''];
 
@@ -36,6 +35,19 @@ export function registerSelectionArtistDraw(handler: ((text: string) => void) | 
   selectionDrawHandler = handler;
 }
 
+// 提示词框右键翻译：打开右侧中文对照栏的「选中 / 这一段」范围，不再另弹浮层。
+export type TranslateSelection = {
+  text: string;
+  from: number;
+  to: number;
+  field: 'text' | 'negative';
+  segmentId: string;
+};
+let selectionTranslateHandler: ((payload: TranslateSelection) => void) | null = null;
+export function registerSelectionTranslate(handler: ((payload: TranslateSelection) => void) | null) {
+  selectionTranslateHandler = handler;
+}
+
 // 输入框 / 控件 / 画布不参与全局文字复制菜单：这些地方有自己的右键语义。
 const NO_TEXT_MENU = 'input, textarea, select, option, button, a[href], [role="button"], [role="menuitem"], [contenteditable="true"], img, canvas, svg, video, audio, .ctx-menu, [data-no-text-menu]';
 
@@ -65,17 +77,6 @@ export function useInputContextMenu(onToast: (message: string) => void) {
   const [state, setState] = useState<{ open: boolean; x: number; y: number; items: MenuItem[]; actions: Record<string, () => void> }>({
     open: false, x: 0, y: 0, items: [], actions: {}
   });
-  // 翻译浮层：有选中就翻选中，没选中就翻这一框；浮层里改好的文本点「应用」才写回，
-  // 写回范围在触发时就定死（选区，或整框 0..长度），不随光标位置漂移。
-  const [translate, setTranslate] = useState<{
-    text: string;
-    at: { x: number; y: number };
-    input: HTMLInputElement | HTMLTextAreaElement;
-    from: number;
-    to: number;
-    readOnly: boolean;
-  } | null>(null);
-  const translationRange = useRef<{ from: number; to: number } | null>(null);
   const replaceRange = useCallback((el: HTMLInputElement | HTMLTextAreaElement, text: string, from: number, to: number, focus = true) => {
     const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
@@ -122,12 +123,12 @@ export function useInputContextMenu(onToast: (message: string) => void) {
       const weightedCount = canWeightSelection ? countWeightedTags(selectedText) : 0;
       const selectedTagCount = canWeightSelection ? countSelectionTags(selectedText) : 0;
       // 翻译 / 标点规范化只给提示词框：有选区处理选区，没选区处理整框（范围在触发时定死，不随光标漂移）。
-      // 翻译结果在浮层里可编辑，只在用户点「应用」时才把浮层里改好的英文行写回正文（逗号分隔）。
+      // 翻译走右侧中文对照栏，编辑后点「应用」才写回正文。
       const promptText = hasSelection ? selectedText : value;
       const rangeFrom = hasSelection ? start : 0;
       const rangeTo = hasSelection ? end : value.length;
       const canEditPrompt = isPromptSelection && !readOnly && Boolean(String(promptText || '').trim());
-      const canTranslate = canEditPrompt;
+      const canTranslate = canEditPrompt && Boolean(selectionTranslateHandler);
       const canNormalize = canEditPrompt && normalizePromptPunctuation(promptText) !== promptText;
       const copyText = () => {
         const text = hasSelection ? value.slice(start, end) : value;
@@ -158,11 +159,13 @@ export function useInputContextMenu(onToast: (message: string) => void) {
           });
         },
         selectAll: () => { input.focus(); input.select(); },
-        translate: () => {
-          translationRange.current = { from: rangeFrom, to: rangeTo };
-          setTranslate({ text: promptText, at: { x: event.clientX, y: event.clientY },
-            input, from: rangeFrom, to: rangeTo, readOnly });
-        },
+        translate: () => selectionTranslateHandler?.({
+          text: promptText,
+          from: rangeFrom,
+          to: rangeTo,
+          field: (el as HTMLElement).dataset.promptField === 'negative' ? 'negative' : 'text',
+          segmentId: String((el as HTMLElement).dataset.segmentId || '')
+        }),
         normalizePunctuation: () => {
           const next = normalizePromptPunctuation(promptText);
           if (next === promptText) { onToast('这段标点已是英文写法'); return; }
@@ -287,37 +290,14 @@ export function useInputContextMenu(onToast: (message: string) => void) {
     };
   }, [api, onToast]);
 
-  const menu = (
-    <>
-      <ContextMenu
-        open={state.open}
-        x={state.x}
-        y={state.y}
-        items={state.items}
-        onClose={() => setState(prev => ({ ...prev, open: false }))}
-        onPick={key => state.actions[key]?.()}
-      />
-      <TranslateCard
-        open={Boolean(translate)}
-        text={translate?.text || ''}
-        at={translate?.at || null}
-        onClose={() => setTranslate(null)}
-        onToast={onToast}
-        onUpdate={translate ? next => {
-          const range = translationRange.current;
-          if (!range || translate.readOnly || !translate.input.isConnected) return;
-          replaceRange(translate.input, next, range.from, range.to, false);
-          range.to = range.from + next.length;
-        } : undefined}
-        onApply={translate ? next => {
-          // 覆盖触发翻译时的那段原文（选中范围或整框），走同一套受控写入。
-          const range = translationRange.current;
-          if (!translate.readOnly && range) replaceRange(translate.input, next, range.from, range.to, false);
-          setTranslate(null);
-        } : undefined}
-      />
-    </>
+  return (
+    <ContextMenu
+      open={state.open}
+      x={state.x}
+      y={state.y}
+      items={state.items}
+      onClose={() => setState(prev => ({ ...prev, open: false }))}
+      onPick={key => state.actions[key]?.()}
+    />
   );
-
-  return menu;
 }

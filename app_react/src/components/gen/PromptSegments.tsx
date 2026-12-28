@@ -7,7 +7,7 @@ import {
 import { TagSuggestTextarea } from '../ui/TagSuggestTextarea';
 import { NameSuggest, type NamePicker } from '../ui/NameSuggest';
 import { useRowDrag } from '../ui/useRowDrag';
-import { PromptZhView } from './PromptZhView';
+import { applyZhEdits, PromptZhView, type TranslateScope, type ZhApplyEdit } from './PromptZhView';
 import '../../styles/prompt-workspace.css';
 
 /** 随内容增高的文本框：不再固定几行，窗口内放得下多少就显示多少。 */
@@ -79,10 +79,10 @@ export function PromptSegments(props: {
   dictSuggest?: boolean;
   /** 分段名下拉：已有段名 / 名称预设 / 模板名，并可在下拉里存删名称预设；正面与负面共用一份。 */
   namePicker?: NamePicker;
-  /** 右侧中文对照栏：开关在提示词页签行，这里负责渲染与点词条定位。 */
+  /** 右侧中文对照栏：开关在提示词页签行，这里负责渲染、点词条定位与应用写回。 */
   showZh?: boolean;
-  /** 中文对照只看某一段（点该段翻译按钮）；空值 = 整篇。 */
-  zhScope?: string | null;
+  /** 中文对照范围：空值 = 整篇；「选中」= 右键翻译选中 / 某一段。 */
+  zhScope?: TranslateScope | null;
   onCloseZh?: () => void;
   /** 点分段的翻译按钮：打开右侧中文对照并只翻译这一段。 */
   onZhSegment?: (id: string) => void;
@@ -115,6 +115,20 @@ export function PromptSegments(props: {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   // 中文栏点词条：等被收起的分段展开、正文框挂上后再选中对应英文词条。
   const [pendingLocate, setPendingLocate] = useState<{ id: string; start: number; end: number } | null>(null);
+  // 中文栏「应用」：只把改过的词条写回对应分段，其余原文一字不动。
+  const applyZh = (edits: ZhApplyEdit[]) => {
+    const bySegment = new Map<string, ZhApplyEdit[]>();
+    for (const edit of edits) {
+      const list = bySegment.get(edit.segmentId) || [];
+      list.push(edit);
+      bySegment.set(edit.segmentId, list);
+    }
+    for (const [id, list] of bySegment) {
+      const segment = segments.find(item => item.id === id);
+      if (!segment) continue;
+      onChange(id, { [field]: applyZhEdits(segment[field] || '', list) });
+    }
+  };
 
   // 下拉只负责「选哪个」；真正替换分段要点右边的「应用」。
   // 选中态不跟着内容变：保存新预设、应用完都保持当前选择，想再应用一次直接再点「应用」。
@@ -338,6 +352,7 @@ export function PromptSegments(props: {
                 dictSuggest={dictSuggest}
                 promptField={field}
                 ariaLabel={`${segment.name || '分段'} 内容`}
+                segmentId={segment.id}
                 value={segment[field] || ''}
                 onChange={value => onChange(segment.id, { [field]: value })}
                 placeholder={dictSuggest
@@ -351,9 +366,9 @@ export function PromptSegments(props: {
           <p className="pseg-empty muted small-text">还没有分段。先加一段，再往里填提示词。</p>
         )}
       </div>
-      {showZh && (!zhScope || segments.some(segment => segment.id === zhScope)) && (
-        <PromptZhView segments={segments} field={field} scopeId={zhScope} onLocate={locateFromZh}
-          onClose={onCloseZh} onShowAll={onZhAll} />
+      {showZh && (!zhScope || zhScope.kind === 'all' || segments.some(segment => segment.id === zhScope.segmentId)) && (
+        <PromptZhView segments={segments} field={field} scope={zhScope} onLocate={locateFromZh}
+          onApply={applyZh} onClose={onCloseZh} onShowAll={onZhAll} />
       )}
       </div>
 

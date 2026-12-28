@@ -1,6 +1,6 @@
 // 提示词翻译：把一段正文拆成一行一个词条，每个词条给出中英两行。
 // 英文词条先查离线词典拿中文、缺的走 Google（zh-CN）；中文词条走本地 en 词典、
-// 缺的走 Google（en）。结果供 ui/TranslateCard 浮层展示与编辑，点「应用」才写回提示词：
+// 缺的走 Google（en）。结果供右侧中文对照栏展示与编辑，点「应用」才写回提示词：
 // 英文行就是提示词正文，中文行只是注释、不写进 NAI 正文。
 
 import type { ArtistApi } from './api';
@@ -21,7 +21,7 @@ export type TranslateRow = {
   /** 英文行：写回提示词的正文。 */
   en: string;
   /** 翻译来源（针对原本缺的那一侧）：缺省词典或 Google。 */
-  from: 'dict' | 'google' | '';
+  from: 'dict' | 'google' | 'user' | '';
   /** 该词条前的原始分隔符（首条为空）；写回时含换行保留换行，其余归一为 `, `。 */
   sep: string;
   /** 在原文里的起止位置（指向去权重后的正文），用来判断「翻译选中内容」覆盖哪些行。 */
@@ -42,7 +42,7 @@ function cleanError(error: unknown): string {
 }
 
 /** 中文译文缓存：键是词条正文（去首尾空白、小写）。离线词典与 Google 的结果都进这里，翻译对照浮层与中文对照栏共用。 */
-export type ZhEntry = { zh: string; from: 'dict' | 'google' };
+export type ZhEntry = { zh: string; from: 'dict' | 'google' | 'user' };
 const zhCache = new Map<string, ZhEntry>();
 const zhMiss = new Set<string>();
 const zhKey = (text: string) => String(text || '').trim().toLowerCase();
@@ -50,6 +50,15 @@ const zhKey = (text: string) => String(text || '').trim().toLowerCase();
 /** 已缓存的中文译文；没查过或没译出返回 undefined。 */
 export function cachedZh(text: string): ZhEntry | undefined {
   return zhCache.get(zhKey(text));
+}
+
+/** 写入中文译文（词典 / Google / 用户手改都走这里），供对照栏与翻译共用同一份缓存。 */
+export function setCachedZh(text: string, zh: string, from: ZhEntry['from'] = 'user'): void {
+  const clean = String(zh || '').trim();
+  if (!clean) return;
+  const key = zhKey(text);
+  zhCache.set(key, { zh: clean, from });
+  zhMiss.delete(key);
 }
 
 /** 这个词条是否已经查过词典（命中或确认没有），避免同一批缺词反复请求。 */
@@ -75,7 +84,7 @@ export async function lookupZhBatch(api: ArtistApi, texts: string[]): Promise<st
     const zh = String(dict[k] || '').trim();
     if (zh && HAS_ZH.test(zh)) {
       out[at] = zh;
-      zhCache.set(zhKey(texts[at]), { zh, from: 'dict' });
+      setCachedZh(texts[at], zh, 'dict');
     } else {
       zhMiss.add(zhKey(texts[at]));
     }
@@ -181,7 +190,7 @@ export async function fillTranslations(api: ArtistApi, rows: TranslateRow[]): Pr
             if (zh && HAS_ZH.test(zh)) {
               row.zh = zh;
               row.from = row.from || 'google';
-              zhCache.set(zhKey(row.text), { zh, from: 'google' });
+              setCachedZh(row.text, zh, 'google');
             }
           });
         } catch (e) { error = cleanError(e); }

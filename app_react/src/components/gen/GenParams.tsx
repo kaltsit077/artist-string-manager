@@ -1,6 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Languages } from 'lucide-react';
 import { PromptSegments } from './PromptSegments';
+import type { TranslateScope } from './PromptZhView';
+import { registerSelectionTranslate } from '../ui/InputContextMenu';
 import { ReferencePanel } from './ReferencePanel';
 import type { NamePicker } from '../ui/NameSuggest';
 import { NumberInput } from '../ui/NumberInput';
@@ -91,18 +93,34 @@ export function GenParams(props: {
   const samplers = options?.samplers || [];
   const [promptTab, setPromptTab] = useState<'positive' | 'negative'>('positive');
   const [styleName, setStyleName] = useState('');
-  // 右侧中文对照栏：会话内开关，正面 / 负面两个分段区共用同一个状态。
-  // zhScope 为某段 id 时只展示并只翻译那一段（点分段的翻译按钮进入）；null = 整篇。
+  // 右侧中文对照栏是唯一的翻译界面：顶栏开关 = 翻译整篇；右键「翻译选中 / 翻译这一段」= 只翻选中范围。
+  // 正面 / 负面两个分段区共用同一个状态，null = 整篇。
   const [showZh, setShowZh] = useState(false);
-  const [zhScope, setZhScope] = useState<string | null>(null);
+  const [zhScope, setZhScope] = useState<TranslateScope | null>(null);
   const closeZh = () => { setShowZh(false); setZhScope(null); };
   const toggleZh = () => {
     if (showZh) { closeZh(); return; }
     setZhScope(null);
     setShowZh(true);
   };
-  const zhSegment = (id: string) => { setZhScope(id); setShowZh(true); };
-  // 切正面 / 负面时，单段作用域属于另一侧：清掉作用域回到整篇，避免面板整块消失而开关还亮着。
+  const zhSegment = (id: string) => {
+    const field = promptTab === 'negative' ? 'negative' : 'text';
+    const segment = (field === 'negative' ? negativeSegments : segments).find(item => item.id === id);
+    if (!segment) return;
+    const text = segment[field] || '';
+    setZhScope({ kind: 'selection', segmentId: id, field, from: 0, to: text.length, text });
+    setShowZh(true);
+  };
+  // 右键「翻译选中内容 / 翻译这一段」：打开右侧栏并限定到该范围，不再另弹浮层。
+  useEffect(() => {
+    registerSelectionTranslate(payload => {
+      setPromptTab(payload.field === 'negative' ? 'negative' : 'positive');
+      setZhScope({ kind: 'selection', ...payload });
+      setShowZh(true);
+    });
+    return () => registerSelectionTranslate(null);
+  }, []);
+  // 切正面 / 负面时，选中作用域属于另一侧：清掉作用域回到整篇，避免面板整块消失而开关还亮着。
   const switchPromptTab = (next: 'positive' | 'negative') => {
     setPromptTab(next);
     if (zhScope) setZhScope(null);
@@ -235,7 +253,7 @@ export function GenParams(props: {
             <button type="button" className="linklike prompt-dict-download" onClick={onDownloadTags}
               title="下载离线 Danbooru 词典并补全中文说明（与词典页的入口同一份数据）">下载词典</button>
             <button type="button" className={`ghost small prompt-zh-toggle${showZh ? ' is-on' : ''}`} aria-pressed={showZh}
-              title={showZh ? '收起右侧中文对照' : '展开右侧中文对照：整篇逐词中文可读，点词条跳到左侧英文'}
+              title={showZh ? '收起右侧中文对照' : '翻译全部：右侧逐词中英对照，可修改并应用；右键可只翻译选中内容'}
               onClick={toggleZh}>
               <Languages size={12} aria-hidden="true" /> 中文对照
             </button>
