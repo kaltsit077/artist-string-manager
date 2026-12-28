@@ -40,7 +40,8 @@ import { HistoryImagePicker } from '../ui/HistoryImagePicker';
 import { CanvasWorkbench } from '../canvas/CanvasWorkbench';
 import { ArchiveDialog } from '../archive/ArchiveDialog';
 import {
-  addModule, buildPreset, clampWorldRect, getModuleMin, normalizeCanvas, type CanvasLayout, type CanvasModuleId
+  addModule, buildPreset, clampWorldRect, closeTab, findWindowByModule, focusModule, getModuleMin, normalizeCanvas,
+  type CanvasLayout, type CanvasModuleId
 } from '../../lib/canvas-layout';
 import { MAX_REFERENCE_IMAGES, createReference, probeReferenceSize, type ReferenceKind } from '../../lib/reference';
 import { metaParamPatch, metaSourceLabel, metaSummaryRows, type ImageMetaReport } from '../../lib/image-meta';
@@ -649,19 +650,20 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
 
   // 左半栏的 ×：从画布里移除看图模块；模块坞里还能再点开，和标题栏关闭一致。
   const closePreview = () => {
-    changeCanvas({ ...canvasLayout, windows: canvasLayout.windows.filter(win => win.module !== 'preview') });
+    const target = findWindowByModule(canvasLayout, 'preview');
+    if (target) changeCanvas(closeTab(canvasLayout, target.id, 'preview'));
   };
 
   // 出图与点历史图都把画布里的看图窗叫到最前；最小化/折叠时先展开，但不在这里挪位置。
   const revealPreview = () => {
-    const target = canvasLayout.windows.find(win => win.module === 'preview');
+    const target = findWindowByModule(canvasLayout, 'preview');
     if (!target) return;
-    const topZ = canvasLayout.windows.reduce((max, win) => Math.max(max, win.z), 0);
+    // 看图模块可能只是某组窗口里的后台标签：先切到它并置顶，再还原最小化 / 折叠。
+    const base = focusModule(canvasLayout, 'preview');
     changeCanvas({
-      ...canvasLayout,
-      windows: canvasLayout.windows.map(win => win.id === target.id
-        ? { ...win, min: false, fold: false,
-            h: win.fold && win.expandedH ? win.expandedH : win.h, z: topZ + 1 }
+      ...base,
+      windows: base.windows.map(win => win.id === target.id
+        ? { ...win, min: false, fold: false, h: win.fold && win.expandedH ? win.expandedH : win.h }
         : win)
     });
   };
@@ -673,15 +675,15 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     const zoom = canvasLayout.zoom || 1;
     const origin = { x: -canvasLayout.panX / zoom, y: -canvasLayout.panY / zoom };
     let next = canvasLayout;
-    if (!next.windows.some(win => win.module === module)) next = addModule(next, module, bounds, origin);
-    const target = next.windows.find(win => win.module === module);
+    if (!findWindowByModule(next, module)) next = addModule(next, module, bounds, origin);
+    const target = findWindowByModule(next, module);
     if (!target) return;
-    const topZ = next.windows.reduce((max, win) => Math.max(max, win.z), 0);
+    // 已有窗口时切到该模块的标签并置顶（可能藏在其他标签后面）。
+    const focused = focusModule(next, module);
     changeCanvas({
-      ...next,
-      windows: next.windows.map(win => win.id === target.id
-        ? { ...win, min: false, fold: false,
-            h: win.fold && win.expandedH ? win.expandedH : win.h, z: topZ + 1 }
+      ...focused,
+      windows: focused.windows.map(win => win.id === target.id
+        ? { ...win, min: false, fold: false, h: win.fold && win.expandedH ? win.expandedH : win.h }
         : win)
     });
   };
@@ -690,7 +692,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   // 换图 / 翻页 / 挂关联图都不再动窗口：用户把窗口摆在哪儿就留在哪儿，否则每点一张历史图
   // 都会把整窗往视口中央拽一大截。折叠中的窗口仍按新图更新展开高度，展开后刚好显示完整画面。
   const fitPreview = (width: number, height: number, apply = false) => {
-    const target = canvasLayout.windows.find(win => win.module === 'preview');
+    const target = findWindowByModule(canvasLayout, 'preview');
     if (!target || !width || !height) return;
     if (!apply && !target.fold) return;
     // 用画布的实际可见尺寸，而不是从窗口高度猜：顶栏、工具条和坞的高度会变，

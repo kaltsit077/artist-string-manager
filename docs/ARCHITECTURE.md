@@ -807,3 +807,13 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 **导入 / 历史 / 发送**：图片工具默认导入或点生成历史 = 整张切换当前画面（`replaceImagePicture`：只留这一张，并把画布设为该图原始尺寸）；左栏「叠加图片」开关（`addMode`，默认 `false`）打开后才把新图 / 历史图追加为图层（`appendImagePictures` 立即写入显式 `transform`；叠加模式下再点已在画面的历史图 = 移出）。「用作漫画主图 / 用作文字卡片配图」把当前画布这一帧按干净画面（不含文字图层）烘成一张新图，把目标模板的图片列表替换为这一张（漫画卡重置 `scale / x / y`），不再把合成结果追加到原图层后造成重复。
 
 **不变边界**：渲染仍是 `scene.ts#pictureRects` → `paint.ts#paintScene` → `render.ts` 单链路；`CanvasStage` 自由摆放分支（拖动 / 四角缩放 / 旋转 / 滚轮缩放、吸附）复用 `onTransformPicture`，图片工具不再传旧的 `onScaleImage` / `onMoveImage`；`Scene.compose` / `overlay` 分支仅保留兼容旧数据；未改 IPC、落盘字段契约与导出命名；只跑 `typecheck` + `build` 验收。
+
+### 画布窗口标签组合（2026-12-28）
+
+**形态**：模块窗口像浏览器一样组合。整窗拖到另一个窗口上松手 → 合并成一个窗口，标题栏变成标签条（逐标签显示模块色点 + 标题 + 关闭 `×`，点标签切换）；多标签窗口里把标签拖到别的窗口上合并、拖出窗口松手拆回独立窗口、在本条内左右拖调整顺序；窗口级的折叠 / 最小化 / 最大化 / 关闭仍管整组（关闭整个窗口 = 关掉所有标签），标签上的 `×` 只关那一页。单标签窗口外观与操作不变（标题栏拖动即整窗移动，拖到别的窗口上合并整窗）。
+
+**数据与唯一性**：`CanvasWindow` 保留 `module`（当前激活标签）并新增 `tabs: CanvasModuleId[]`（标签条顺序，含激活项）；单标签窗口 `tabs = [module]`，旧存档缺省由 `normalizeCanvas` 补成单标签，别名迁移（`output` / `gallery` → `preview`、`reference` → `vibe`）不变。同一模块全局唯一：`normalizeCanvas`、`addModule` 与主进程 `gen:save` 校验都在窗口之间和标签之间去重；`settings.json#canvasLayout#windows[]` 多出 `tabs` 字段，`electron/main.ts` 的 `gen:save` 必须保留它，否则标签保存后会散掉。无新 IPC、无新浮层、组件模块本身不改。
+
+**纯函数**（`lib/canvas-layout.ts`，无 React 依赖）：`windowTabs` / `windowHasModule` / `findWindowByModule`、`activateTab`、`focusModule`（切到模块所在标签并置顶）、`mergeTab`、`mergeWindows`、`detachTab`、`closeTab`（关最后一个标签才关整窗，否则激活相邻标签）、`moveTab`；合并走 `fitTabsWindow`（目标窗最小尺寸按全部标签取最大值，折叠窗自动展开）。
+
+**交互与保活**（`CanvasWorkbench.tsx`）：标签拖拽与整窗合并都用指针事件。整窗拖动时 `.cw-window.is-dragging` 设 `pointer-events: none`，`elementFromPoint` 穿透到下面的窗口作为合并目标（`.is-drop-target` 高亮）；标签拖动的幽灵 `.cw-tab-ghost` 只在拖动中直接改 DOM 的 `left / top`，不逐步重渲染。一个窗口里的各标签正文都挂载、只显示当前标签（`.cw-win-body[hidden] { display: none; }`，与壳层页签 keep-alive 同规则），切标签不丢草稿与滚动位置。`GenView` 的 `closePreview` / `revealPreview` / `revealModule` / `fitPreview` 均改为 `findWindowByModule` / `focusModule` / `closeTab`，模块藏在后台标签时也能切回。

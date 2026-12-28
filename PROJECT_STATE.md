@@ -2,8 +2,8 @@
 
 > 当前工作快照，不是完整历史。保持短小、准确、可执行。每次实质性交付后更新本章「最近重要变更」与「当前验证状态」。
 
-- 最后更新：2026-12-27
-- 更新者：AI（图片工具改为自由摆放画布 + 非破坏裁剪，卡片保留固定版式）
+- 最后更新：2026-12-28
+- 更新者：AI（画布窗口支持浏览器式标签组合）
 - 项目阶段：1.0.0 已发布形态，按用户需求迭代
 - 当前版本 / 分支：`app_react/package.json` 1.0.0 / `main`（本地有大量未提交改动，见风险 R-001）
 
@@ -77,6 +77,7 @@
 
 ## 7. 最近重要变更
 
+- 2026-12-28：**画布窗口支持浏览器式标签组合**。用户要求模块窗口像浏览器窗口一样组合：整窗拖到另一窗上合成一个窗口、标题栏变标签条（点标签切换，标签带各自 `×`），多标签窗口里标签可拖到别的窗口合并 / 拖出拆成独立窗口 / 本窗内左右拖排序；整窗折叠 / 最小化 / 最大化 / 关闭仍管整组。`CanvasWindow` 保留 `module`（激活标签）并新增 `tabs: CanvasModuleId[]`（全局唯一，窗口与标签间去重；主进程 `gen:save` 同步保留 `tabs`），旧布局由 `normalizeCanvas` 补成单标签。`lib/canvas-layout.ts` 新增 `windowTabs / windowHasModule / findWindowByModule / focusModule / activateTab / mergeTab / mergeWindows / detachTab / closeTab / moveTab`；`CanvasWorkbench.tsx` 接标签条、拖拽合并 / 拆分 / 排序与保活（非当前标签只隐藏不卸载）；`GenView` 的预览窗关闭 / 叫出 / 适配改为按标签查找。`typecheck` + `build` 通过，待用户目检（见 `docs/ARCHITECTURE.md` 2026-12-28 节）。
 - 2026-12-27：**图片工具改为自由摆放画布 + 非破坏裁剪，卡片固定版式**。用户明确「默认动作是切换图片（整张替换），叠加是主动打开的显式模式；自由拼接只属于图片工具；裁剪只需裁取一块、原图保留」：`ComicPicture` 去掉 `original`，只留 `src`（原图）+ `crop`（原图像素取景框）+ `transform`；`usePictureEditor.ts` 收敛为 `cropImage`（头像烘焙）/`isCropped`/`undoCrop`，`scene.ts#pictureSourceSize` 让排版全认取景尺寸，`paint.ts#paintScene` 按源矩形出图。`freeLayout` 直接由 `tool === 'image'` 决定，卡片去掉「自由拼接」开关与合成方式切换；图片工具新增显式 `canvasSize`、`freeDefaultBox` 固化 `transform`、`arrangePictures` 自动竖排 / 横排、`changeCanvasSize` / `resetCanvasToBase`；右栏「画面」页签改为画布 / 裁剪 / 自动排列。导入 / 历史默认 `replaceImagePicture` 整张切换，打开「叠加图片」（`addMode` 默认 `false`）才 `appendImagePictures` 追加图层；`sendTo` 把当前画布烘成一张新图替换目标模板的图片列表（不再重复追加）。`typecheck` + `build` 通过，待用户目检（见 `docs/ARCHITECTURE.md` 2026-12-27 节）。
 - 2026-12-22：**生图目录按日期分文件夹（打开本地文件夹卡顿）**。用户反馈参考项目打开本地文件夹顺滑、本应用非常卡；对照后发现参考项目按 `outputDir/<date>/<group>/` 分目录，而本应用 2000+ 张图全平铺在 `generate/images/`，资源管理器打开/选中要吞掉整个目录的缩略图。现在新图写入 `generate/images/YYYY-MM-DD/`（`main.ts#genDateDir`）；启动时 `migrateGenImagesToDateFolders` 把根目录旧图按 mtime 挪进日期目录（冲突加 `-n`，单张失败留原处不改引用），并同步改写 `history.json` 的 `files` / `archive.image` / 转换记录 `prompt`、删除旧 `images` 派生快照、改写 `artist_group_tags.json` 的 `source.image`，写前各留一份 `.backups/*before-date-folders*`。「打开目录」直接打开最新一天的日期文件夹（没有则退回根目录），「打开所在文件夹」进对应日期目录选中。`typecheck`+`build` 通过，待用户目检（重启应用后首次会触发迁移）。
 - 2026-12-22：**V5 精准参考补齐最新官方口径（REQ-024 追加）**。用户提醒「做之前先搜索最新情报，NAI 已支持 V5 精准参考」：核对官方 2026-11-24 公告与 docs——V5 Full/Curated 均支持精准参考，新增服装 Outfit 与「优先相同服装」（角色和风格默认开启）、仅强度滑杆 0–5、已移除 Fidelity、V5 Inpainting 与 Medium 不支持、Vibe 与 Precise 互斥。代码侧：`src/lib/reference.ts#recommendPreciseSize` 支持 V5 画布（64px 网格 ≤1MP）并让精准参考模块在 V4.5/V5 都显示参考画布提示；`electron/lib/gen-extras.ts` 新增 `v5ReferenceSize` / `preciseReferenceTarget`，导出 `isV5Model`；`electron/main.ts#preparePreciseReferences` 用 `nativeImage` + `pngjs` 在发请求前等比缩放、居中白底补边、压平透明像素（整批只做一次），解码/尺寸失败直接报错不发请求；`validateGenerateExtras` 拒绝同时携带氛围迁移与精准参考，参考面板顶部提示条点明冲突并可「清空另一组」（`GenParams` 传 `otherCount`）；新增依赖 `pngjs` + `@types/pngjs`。`typecheck`+`build` 通过，待用户目检。

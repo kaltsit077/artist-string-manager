@@ -70,7 +70,10 @@
 
 .cw-window { position: absolute; display: flex; flex-direction: column; min-width: var(--cw-min-w, 220px); min-height: var(--cw-min-h, 120px); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--sh-1); }
 .cw-window.is-front { border-color: var(--accent-line); box-shadow: var(--sh-1), 0 10px 26px rgba(42,38,32,.10); }
-.cw-window.is-dragging { box-shadow: var(--sh-3); }
+.cw-window.is-dragging { box-shadow: var(--sh-3); pointer-events: none; }
+/* 悬停待合并的目标窗：朱砂描边 + 标题栏染底，松手把标签并进来。 */
+.cw-window.is-drop-target { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-softer), var(--sh-3); }
+.cw-window.is-drop-target .cw-win-head { background: var(--accent-softer); }
 .cw-window.is-collapsed { min-height: 0; }
 .cw-window.is-collapsed .cw-win-head { border-bottom: 0; border-radius: var(--r-lg); }
 .cw-window.is-collapsed .cw-win-body { display: none; }
@@ -79,17 +82,35 @@
 .cw-window.is-narrow .cw-win-head { gap: var(--gap-1); padding-inline: var(--gap-2); }
 .cw-window.is-narrow .cw-win-body { padding: var(--gap-2); }
 .cw-window.is-narrow .cw-win-title { font-size: 12px; }
+.cw-window.is-narrow .cw-tab { max-width: 112px; padding-left: 6px; gap: 3px; }
 .cw-win-head { height: 36px; flex: 0 0 36px; display: flex; align-items: center; gap: var(--gap-3); padding: 0 var(--gap-2) 0 var(--gap-3); border-bottom: 1px solid var(--border); background: linear-gradient(180deg, var(--surface), var(--surface-2)); border-radius: var(--r-lg) var(--r-lg) 0 0; cursor: grab; user-select: none; position: relative; }
 .cw-win-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .cw-win-head::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--kind, var(--accent)); }
 .cw-grip { width: 9px; height: 13px; flex: 0 0 9px; background-image: radial-gradient(circle, var(--faint) 1px, transparent 1.2px); background-size: 4px 4px; }
+.cw-win-head.has-tabs { padding-left: 6px; gap: 6px; }
 .cw-win-title { font: 600 13px/1 var(--font-serif); letter-spacing: .02em; white-space: nowrap; }
+/* 多标签窗口：标题栏左边是标签条，标签可点击切换、左右拖排序、拖到别的窗口合并、拖出拆开。 */
+.cw-tab-strip { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.cw-tab-strip::-webkit-scrollbar { display: none; }
+.cw-tab { position: relative; display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; height: 26px; min-width: 0; max-width: 156px; padding: 0 3px 0 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font: 500 12px/1 var(--font-sans); white-space: nowrap; cursor: grab; user-select: none; transition: background 150ms, color 150ms; }
+.cw-tab:hover { background: var(--surface-2); color: var(--text); }
+.cw-tab.is-active { background: var(--surface); border-color: var(--border); color: var(--text); font-weight: 600; box-shadow: var(--sh-1); }
+.cw-tab.is-active::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--kind, var(--accent)); }
+.cw-tab.is-dragging { opacity: .45; }
+.cw-tab-dot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--kind, var(--accent)); opacity: .85; }
+.cw-tab-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cw-tab-close { width: 16px; height: 16px; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); }
+.cw-tab-close:hover { background: var(--accent-softer); color: var(--accent); }
+.cw-tab-close svg { width: 11px; height: 11px; display: block; }
+.cw-tab-ghost { position: fixed; z-index: var(--z-viewer); display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); box-shadow: var(--sh-3); color: var(--text); font: 600 12px/1 var(--font-sans); white-space: nowrap; pointer-events: none; }
 .cw-win-badge { color: var(--faint); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
 .cw-act { width: 22px; height: 22px; flex: 0 0 22px; display: grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); font-size: 12px; line-height: 1; transition: transform 150ms, background 150ms, color 150ms; }
 .cw-act svg { width: 14px; height: 14px; display: block; }
 .cw-act:hover { transform: translateY(-1px); border-color: var(--border-strong); background: var(--surface); color: var(--text); }
 .cw-act:active { transform: translateY(1px) scale(.985); }
 .cw-win-body { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: var(--gap-3); border-radius: 0 0 var(--r-lg) var(--r-lg); }
+/* 非当前标签只隐藏不卸载：草稿、滚动位置留在原位（.cw-win-body 显式声明了 flex/overflow，这里把 hidden 钉死）。 */
+.cw-win-body[hidden] { display: none; }
 /* 词库已不在画布上开窗口（坞里的「词库」直接开置顶浮窗），原先给整块面板用的
    .is-flush 让位规则随之删除；词库小窗的版式见 library.css 的 .quick-shell。 */
 .cw-win-body > .params, .cw-win-body > .stage, .cw-win-body > .image-preview { border: 0; box-shadow: none; background: transparent; }

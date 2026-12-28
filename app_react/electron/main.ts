@@ -1223,11 +1223,23 @@ ipcMain.handle('gen:save', (_e, payload = {}) => {
       zoom: Math.min(1.6, Math.max(0.5, Number(c.zoom) || 1)),
       panX: Number(c.panX) || 0, panY: Number(c.panY) || 0,
       windows: (Array.isArray(c.windows) ? c.windows : []).slice(0, 20).map((item: any) => {
-        const module = item && typeof item === 'object' ? String(item.module || '') : '';
-        if (!module || seen.has(module)) return null;
-        seen.add(module);
+        if (!item || typeof item !== 'object') return null;
+        // 一个窗口可带多个标签（tabs，按标签条顺序；module 是当前激活标签）。
+        // 同一模块全局只保留第一次出现：窗口之间、标签之间都去重，旧布局的 module 当单标签窗口读入。
+        const tabs: string[] = [];
+        const put = (one: any) => {
+          const id = String(one || '');
+          if (id && !tabs.includes(id)) tabs.push(id);
+        };
+        if (Array.isArray(item.tabs)) item.tabs.forEach(put);
+        put(item.module);
+        const kept = tabs.filter(id => !seen.has(id));
+        if (!kept.length) return null;
+        kept.forEach(id => seen.add(id));
+        const want = String(item.module || '');
+        const module = kept.includes(want) ? want : kept[0];
         return {
-          id: String(item.id || ''), module,
+          id: String(item.id || ''), module, tabs: kept,
           x: Number(item.x) || 0, y: Number(item.y) || 0,
           w: Math.max(220, Number(item.w) || 300), h: Math.max(120, Number(item.h) || 200),
           z: Number(item.z) || 10, min: Boolean(item.min), max: Boolean(item.max),

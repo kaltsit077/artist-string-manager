@@ -11,7 +11,10 @@ export type CanvasRect = { x: number; y: number; w: number; h: number };
 
 export type CanvasWindow = CanvasRect & {
   id: string;
+  /** 当前激活标签的模块（窗口正文显示它）。 */
   module: CanvasModuleId;
+  /** 标签条里的模块顺序（含激活的 module）；单标签窗口只有一项，旧存档缺省时由 normalizeCanvas 补成 [module]。 */
+  tabs: CanvasModuleId[];
   z: number;
   min: boolean;
   max: boolean;
@@ -72,6 +75,36 @@ export const PRESET_LABEL: Record<CanvasPreset, string> = {
 
 const ID_SET = new Set<string>(CANVAS_MODULES.map(m => m.id));
 const PRESET_SET = new Set<string>(['classic', 'focus', 'prompt', 'blank']);
+
+/** 旧布局模块别名：输出预览 / 收藏图片并入图片预览，参考与高级归到氛围迁移。 */
+const MODULE_ALIAS: Record<string, CanvasModuleId> = { output: 'preview', gallery: 'preview', reference: 'vibe' };
+
+function moduleOf(raw: any): CanvasModuleId | null {
+  const id = MODULE_ALIAS[String(raw || '')] || String(raw || '');
+  return ID_SET.has(id) ? id as CanvasModuleId : null;
+}
+
+/** 窗口的标签顺序：以 tabs 为准，补上激活项并过滤未知 / 重复模块。 */
+export function windowTabs(win: Pick<CanvasWindow, 'module' | 'tabs'>): CanvasModuleId[] {
+  const out: CanvasModuleId[] = [];
+  const push = (raw: any) => {
+    const id = moduleOf(raw);
+    if (id && !out.includes(id)) out.push(id);
+  };
+  if (Array.isArray(win.tabs)) win.tabs.forEach(push);
+  push(win.module);
+  return out;
+}
+
+/** 该模块是否在这个窗口的某个标签里（不一定是激活标签）。 */
+export function windowHasModule(win: Pick<CanvasWindow, 'module' | 'tabs'>, module: CanvasModuleId): boolean {
+  return windowTabs(win).includes(module);
+}
+
+/** 找到含该模块标签的窗口（全局唯一：同一模块只出现在一个窗口的一个标签里）。 */
+export function findWindowByModule(layout: CanvasLayout, module: CanvasModuleId): CanvasWindow | undefined {
+  return layout.windows.find(win => windowHasModule(win, module));
+}
 
 function num(value: any, fallback: number): number {
   const n = Number(value);
@@ -140,7 +173,7 @@ export function fitViewToContent(windows: CanvasRect[], view: { w: number; h: nu
 
 function makeWindow(module: CanvasModuleId, rect: CanvasRect, z: number, seq: { n: number }): CanvasWindow {
   return {
-    id: `w${++seq.n}`, module, ...rect, z,
+    id: `w${++seq.n}`, module, tabs: [module], ...rect, z,
     min: false, max: false, fold: false, expandedH: rect.h, prev: null
   };
 }
@@ -219,18 +252,25 @@ export function normalizeCanvas(input: any, bounds: { w: number; h: number }): C
       (String(a?.module) === 'preview' ? 0 : 1) - (String(b?.module) === 'preview' ? 0 : 1));
     for (const raw of rawWindows) {
       if (!raw || typeof raw !== 'object') continue;
-      // 旧「输出预览」「收藏图片」都并入「图片预览」。
-      // 旧「词典」「词库」窗口不再保留：词库已移出画布，坞里的「词库」项直接开置顶浮窗，
-      // 这些窗口在下面按未知模块丢弃，已保存的布局下次打开时就只剩有效的窗口。
-      const old = String(raw.module || '');
-      // 旧「输出预览」「收藏图片」都并入「图片预览」；旧「参考与高级」拆成氛围迁移 / 精准参考后归到氛围迁移，
-      // 模块坞里仍可另开精准参考。旧「词典」「词库」窗口不再保留，按未知模块丢弃。
-      const module = old === 'output' || old === 'gallery' ? 'preview' : old === 'reference' ? 'vibe' : old;
-      if (!ID_SET.has(module) || seen.has(module)) continue;
-      seen.add(module);
-      const rect = clampWorldRect({ x: num(raw.x, 0), y: num(raw.y, 0), w: num(raw.w, 300), h: num(raw.h, 200) }, bounds, module as CanvasModuleId);
+      // 标签条（tabs）是后加的：旧布局只有 module 一项，按单标签窗口读入。旧「输出预览」「收藏图片」
+      // 都并入「图片预览」；旧「参考与高级」拆成氛围迁移 / 精准参考后归到氛围迁移；旧「词典」「词库」
+      // 窗口不再保留（词库改走坞里的置顶浮窗），按未知模块丢弃。
+      const active = moduleOf(raw.module);
+      const tabs: CanvasModuleId[] = [];
+      const add = (one: any) => {
+        const id = moduleOf(one);
+        if (id && !tabs.includes(id)) tabs.push(id);
+      };
+      if (Array.isArray(raw.tabs)) raw.tabs.forEach(add);
+      add(raw.module);
+      // 一个模块全局只出现一次（不管在哪个窗口、是不是激活标签）：先来的窗口保留，后来的去掉重复标签。
+      const kept = tabs.filter(id => !seen.has(id));
+      if (!kept.length) continue;
+      kept.forEach(id => seen.add(id));
+      const module = active && kept.includes(active) ? active : kept[0];
+      const rect = clampWorldRect({ x: num(raw.x, 0), y: num(raw.y, 0), w: num(raw.w, 300), h: num(raw.h, 200) }, bounds, module);
       windows.push({
-        id: String(raw.id || `w${windows.length + 1}`), module: module as CanvasModuleId, ...rect,
+        id: String(raw.id || `w${windows.length + 1}`), module, tabs: kept, ...rect,
         z: num(raw.z, 10 + windows.length), min: Boolean(raw.min), max: Boolean(raw.max),
         fold: Boolean(raw.fold), expandedH: num(raw.expandedH, rect.h), prev: raw.prev || null,
         // 折叠状态只保留标题栏，别被模块最小高度重新撑开。
@@ -249,7 +289,7 @@ export function normalizeCanvas(input: any, bounds: { w: number; h: number }): C
 
 /** 新增一个模块窗口；若已存在则原样返回。origin 是当前视口的世界坐标原点，新窗口会落在可见区域内。 */
 export function addModule(layout: CanvasLayout, module: CanvasModuleId, bounds: { w: number; h: number }, origin: { x: number; y: number } = { x: 0, y: 0 }): CanvasLayout {
-  if (!ID_SET.has(module) || layout.windows.some(w => w.module === module)) return layout;
+  if (!ID_SET.has(module) || findWindowByModule(layout, module)) return layout;
   const meta = CANVAS_MODULES.find(m => m.id === module)!;
   const w = Math.min(meta.w, Math.max(CANVAS_MIN_W, Math.round(bounds.w) - 16));
   const h = Math.min(meta.h, Math.max(CANVAS_MIN_H, Math.round(bounds.h) - 16));
@@ -272,9 +312,9 @@ export function addModule(layout: CanvasLayout, module: CanvasModuleId, bounds: 
   }
   const rect = clampWorldRect({ x: spot.x, y: spot.y, w, h }, bounds, module);
   const maxZ = layout.windows.reduce((a, w) => Math.max(a, w.z), 10);
-  const id = `w${layout.windows.reduce((a, w) => Math.max(a, Number(String(w.id).replace(/^w/, '')) || 0), 0) + 1}`;
+  const id = nextWindowId(layout);
   return { ...layout, windows: [...layout.windows, {
-    id, module, ...rect, z: maxZ + 1, min: false, max: false, fold: false, expandedH: rect.h, prev: null
+    id, module, tabs: [module], ...rect, z: maxZ + 1, min: false, max: false, fold: false, expandedH: rect.h, prev: null
   }] };
 }
 
@@ -290,4 +330,134 @@ export function bringToFront(layout: CanvasLayout, id: string): CanvasLayout {
   const maxZ = layout.windows.reduce((a, w) => Math.max(a, w.z), 10);
   if (target.z === maxZ) return layout;
   return { ...layout, windows: layout.windows.map(w => w.id === id ? { ...w, z: maxZ + 1 } : w) };
+}
+
+function nextWindowId(layout: CanvasLayout): string {
+  return `w${layout.windows.reduce((a, w) => Math.max(a, Number(String(w.id).replace(/^w/, '')) || 0), 0) + 1}`;
+}
+
+/** 合并后让目标窗装得下所有标签的最小尺寸；折叠的窗合并后展开，别把新标签藏在折叠条里。 */
+function fitTabsWindow(win: CanvasWindow, tabs: CanvasModuleId[], active: CanvasModuleId): CanvasWindow {
+  const need = tabs.reduce((a, id) => {
+    const m = getModuleMin(id);
+    return { w: Math.max(a.w, m.w), h: Math.max(a.h, m.h) };
+  }, { w: 0, h: 0 });
+  const next: CanvasWindow = {
+    ...win, tabs,
+    module: tabs.includes(active) ? active : tabs[0],
+    w: Math.max(win.w, need.w),
+    h: win.fold ? Math.max(win.expandedH || 0, need.h) : Math.max(win.h, need.h)
+  };
+  if (win.fold) { next.fold = false; next.expandedH = next.h; }
+  return next;
+}
+
+/** 只切窗口的激活标签，不动层级。 */
+export function activateTab(layout: CanvasLayout, windowId: string, module: CanvasModuleId): CanvasLayout {
+  const win = layout.windows.find(w => w.id === windowId);
+  if (!win || win.module === module || !windowTabs(win).includes(module)) return layout;
+  return { ...layout, windows: layout.windows.map(w => w.id === windowId ? { ...w, module } : w) };
+}
+
+/** 激活指定模块所在的标签并把这个窗口提到最前（模块坞点击、右键打开、出图叫出看图窗都用它）。 */
+export function focusModule(layout: CanvasLayout, module: CanvasModuleId): CanvasLayout {
+  const target = findWindowByModule(layout, module);
+  if (!target) return layout;
+  return bringToFront(activateTab(layout, target.id, module), target.id);
+}
+
+/** 把一个标签并进另一个窗口（拖标签到别的窗口上松开）。源窗没有别的标签了就连窗一起移除。 */
+export function mergeTab(layout: CanvasLayout, fromId: string, module: CanvasModuleId, toId: string): CanvasLayout {
+  if (fromId === toId) return layout;
+  const from = layout.windows.find(w => w.id === fromId);
+  const to = layout.windows.find(w => w.id === toId);
+  if (!from || !to) return layout;
+  const fromTabs = windowTabs(from);
+  if (!fromTabs.includes(module)) return layout;
+  const toTabs = windowTabs(to);
+  if (toTabs.includes(module)) return layout;
+  const rest = fromTabs.filter(id => id !== module);
+  const maxZ = layout.windows.reduce((a, w) => Math.max(a, w.z), 10);
+  const windows: CanvasWindow[] = [];
+  for (const w of layout.windows) {
+    if (w.id === fromId) {
+      if (rest.length) windows.push({ ...w, tabs: rest, module: rest.includes(w.module) ? w.module : rest[0] });
+      continue;
+    }
+    if (w.id === toId) windows.push({ ...fitTabsWindow(w, [...toTabs, module], module), z: maxZ + 1 });
+    else windows.push(w);
+  }
+  return { ...layout, windows };
+}
+
+/** 把一整个窗口的标签并进另一个窗口（拖标题栏到别的窗口上松开）。 */
+export function mergeWindows(layout: CanvasLayout, fromId: string, toId: string): CanvasLayout {
+  if (fromId === toId) return layout;
+  const from = layout.windows.find(w => w.id === fromId);
+  const to = layout.windows.find(w => w.id === toId);
+  if (!from || !to) return layout;
+  const fromTabs = windowTabs(from);
+  const toTabs = windowTabs(to);
+  const incoming = fromTabs.filter(id => !toTabs.includes(id));
+  if (!incoming.length) return layout;
+  const maxZ = layout.windows.reduce((a, w) => Math.max(a, w.z), 10);
+  return {
+    ...layout,
+    windows: layout.windows
+      .filter(w => w.id !== fromId)
+      .map(w => w.id === toId
+        ? { ...fitTabsWindow(w, [...toTabs, ...incoming], from.module), z: maxZ + 1 }
+        : w)
+  };
+}
+
+/** 把多标签窗口里的一个标签拖出来，落成独立的单标签窗口（只剩一个标签时不拆，按整窗拖动处理）。 */
+export function detachTab(layout: CanvasLayout, fromId: string, module: CanvasModuleId, rect: CanvasRect, bounds?: { w: number; h: number }): CanvasLayout {
+  const from = layout.windows.find(w => w.id === fromId);
+  if (!from) return layout;
+  const fromTabs = windowTabs(from);
+  if (!fromTabs.includes(module)) return layout;
+  const rest = fromTabs.filter(id => id !== module);
+  if (!rest.length) return layout;
+  const maxZ = layout.windows.reduce((a, w) => Math.max(a, w.z), 10);
+  const placed = bounds ? clampWorldRect(rect, bounds, module) : clampWorldPos(rect);
+  const created: CanvasWindow = {
+    id: nextWindowId(layout), module, tabs: [module], ...placed,
+    z: maxZ + 1, min: false, max: false, fold: false, expandedH: placed.h, prev: null
+  };
+  return {
+    ...layout,
+    windows: [
+      ...layout.windows.map(w => w.id === fromId ? { ...w, tabs: rest, module: rest.includes(w.module) ? w.module : rest[0] } : w),
+      created
+    ]
+  };
+}
+
+/** 关掉窗口里的一个标签：还有别的标签就只摘掉它（激活相邻标签），最后一个才关整窗。 */
+export function closeTab(layout: CanvasLayout, windowId: string, module: CanvasModuleId): CanvasLayout {
+  const win = layout.windows.find(w => w.id === windowId);
+  if (!win) return layout;
+  const tabs = windowTabs(win);
+  const at = tabs.indexOf(module);
+  if (at < 0) return layout;
+  const rest = tabs.filter(id => id !== module);
+  if (!rest.length) return removeWindow(layout, windowId);
+  const active = win.module === module ? rest[Math.min(at, rest.length - 1)] : win.module;
+  return { ...layout, windows: layout.windows.map(w => w.id === windowId ? { ...w, tabs: rest, module: active } : w) };
+}
+
+/** 在同一个窗口里调整标签顺序（拖标签在本窗标签条内左右移动）。toIndex 是移动后的最终下标。 */
+export function moveTab(layout: CanvasLayout, windowId: string, module: CanvasModuleId, toIndex: number): CanvasLayout {
+  const win = layout.windows.find(w => w.id === windowId);
+  if (!win) return layout;
+  const tabs = windowTabs(win);
+  const from = tabs.indexOf(module);
+  if (from < 0) return layout;
+  const to = Math.max(0, Math.min(tabs.length - 1, Math.round(toIndex)));
+  if (to === from) return layout;
+  const next = [...tabs];
+  next.splice(from, 1);
+  next.splice(to, 0, module);
+  return { ...layout, windows: layout.windows.map(w => w.id === windowId ? { ...w, tabs: next } : w) };
 }

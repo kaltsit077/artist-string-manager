@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  CANVAS_FOLD_H, CANVAS_MAX_ZOOM, CANVAS_MIN_ZOOM, CANVAS_MODULES, PRESET_LABEL, addModule, bringToFront, buildPreset,
-  clampWorldPos, clampWorldRect, fitViewToContent, getModuleMin, normalizeCanvas,
-  removeWindow, type CanvasLayout, type CanvasModuleId, type CanvasPreset, type CanvasRect, type CanvasWindow
+  CANVAS_FOLD_H, CANVAS_MAX_ZOOM, CANVAS_MIN_H, CANVAS_MIN_W, CANVAS_MIN_ZOOM, CANVAS_MODULES, PRESET_LABEL,
+  addModule, bringToFront, buildPreset, clampWorldPos, clampWorldRect, closeTab, detachTab, findWindowByModule,
+  fitViewToContent, focusModule, getModuleMin, mergeTab, mergeWindows, moveTab, removeWindow, windowHasModule, windowTabs,
+  type CanvasLayout, type CanvasModuleId, type CanvasPreset, type CanvasRect, type CanvasWindow
 } from '../../lib/canvas-layout';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, LayoutGrid, Minus, Maximize2, Minimize2, X, ZoomIn, ZoomOut } from 'lucide-react';
 
@@ -67,6 +68,14 @@ function icon(id: string) {
   return <svg viewBox="0 0 20 20" aria-hidden="true"><path d={ICONS[id] || ICONS.prompts} /></svg>;
 }
 
+/** 窗口的最小尺寸按标签条里最严的那个模块算，切到哪一页都不会缩到装不下。 */
+function windowMin(win: CanvasWindow): { w: number; h: number } {
+  return windowTabs(win).reduce((acc, id) => {
+    const m = getModuleMin(id);
+    return { w: Math.max(acc.w, m.w), h: Math.max(acc.h, m.h) };
+  }, { w: 0, h: 0 });
+}
+
 /** 单一职责：画布容器 + 窗口层 + 坞 + 缩放平移 + 对齐。 */
 export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleActions, rightPanel, onOpenQuickLibrary }: Props) {
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -74,6 +83,12 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
   const [dragging, setDragging] = useState<string | null>(null);
   const [resizing, setResizing] = useState<string | null>(null);
   const [panning, setPanning] = useState(false);
+  // 标签组合：整窗拖动/拖标签时悬停的目标窗（高亮待合并）、以及跟随指针的标签幽灵。
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  // 标签幽灵只记录起点与模块（拖动中直接改 DOM 的 left/top，不跟着每一步重渲染整个画布）。
+  const [tabDrag, setTabDrag] = useState<{ from: string; module: CanvasModuleId; x: number; y: number } | null>(null);
+  const tabGhostRef = useRef<HTMLDivElement>(null);
+  const tabMoved = useRef(false);
   // 坞和工具条是看图辅助区，折起后把空间还给画布；状态只影响当前会话，不写进布局数据。
   const [dockFold, setDockFold] = useState(false);
   // 工具条默认收起成居中胶囊（触发器 + 缩放常驻），点开才横向展开整条。
@@ -124,20 +139,21 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
 
   /** 点击模块坞 / 拖放：新窗口落在当前视口内，视图平移到别处时也不会加在看不见的位置。 */
   const openModule = (module: CanvasModuleId, at?: { x: number; y: number }) => {
-    // 该模块已有窗口：点模块坞先把它提到最前；标题栏不在视口里时顺带把视图平移回去。
-    // 最小化的窗口不渲染，否则点了模块坞会一点反应都没有。
-    const hidden = layout.windows.find(w => w.module === module);
-    if (hidden) {
-      const front = bringToFront(layout, hidden.id);
-      if (!hidden.min) {
-        const revealed = revealWindow(hidden, front);
+    // 该模块已有窗口（也可能只是某组里的后台标签）：切到那个标签并置顶；标题栏不在视口里时
+    // 顺带把视图平移回去。最小化的窗口不渲染，否则点了模块坞会一点反应都没有。
+    const existing = findWindowByModule(layout, module);
+    if (existing) {
+      const front = focusModule(layout, module);
+      if (!existing.min) {
+        const target = front.windows.find(w => w.id === existing.id) || existing;
+        const revealed = revealWindow(target, front);
         if (revealed) onLayoutChange(revealed);
         else if (front !== layout) onLayoutChange(front);
         return;
       }
-      const pos = at ? clampWorldPos({ ...hidden, x: at.x - hidden.w / 2, y: at.y - 40 }) : { x: hidden.x, y: hidden.y };
-      const restored = { ...front, windows: front.windows.map(w => w.id === hidden.id ? { ...w, x: pos.x, y: pos.y, min: false } : w) };
-      onLayoutChange(revealWindow({ ...hidden, x: pos.x, y: pos.y, min: false }, restored) || restored);
+      const pos = at ? clampWorldPos({ ...existing, x: at.x - existing.w / 2, y: at.y - 40 }) : { x: existing.x, y: existing.y };
+      const restored = { ...front, windows: front.windows.map(w => w.id === existing.id ? { ...w, x: pos.x, y: pos.y, min: false } : w) };
+      onLayoutChange(revealWindow({ ...existing, x: pos.x, y: pos.y, min: false }, restored) || restored);
       return;
     }
     const view = viewRect();
@@ -150,11 +166,11 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
     onLayoutChange({ ...next, windows: next.windows.map(w => w.id === added.id ? { ...w, x: pos.x, y: pos.y, min: false } : w) });
   };
 
-  /** 坞图标是切换键：已打开就关掉（复用标题栏 × 的 removeWindow），没开才用 openModule。
-      只作用于坞点击；拖放与模块内部互相调起仍走 openModule，不被误伤成关闭。 */
+  /** 坞图标是切换键：已打开就关掉它所在的标签（还有别的标签时只摘掉这一页，最后一个才关整窗），
+      没开才用 openModule。只作用于坞点击；拖放与模块内部互相调起仍走 openModule，不被误伤成关闭。 */
   const toggleDockModule = (module: CanvasModuleId) => {
-    const opened = layout.windows.find(w => w.module === module && !w.min);
-    if (opened) onLayoutChange(removeWindow(layout, opened.id));
+    const opened = findWindowByModule(layout, module);
+    if (opened && !opened.min) onLayoutChange(closeTab(layout, opened.id, module));
     else openModule(module);
   };
 
@@ -211,20 +227,101 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
     onLayoutChange(bringToFront(layout, win.id));
     const origin = worldPoint(event.clientX, event.clientY);
     const start = { x: win.x, y: win.y };
+    let latest = layout;
+    let over: string | null = null;
     setDragging(win.id);
     const move = (ev: PointerEvent) => {
       const p = worldPoint(ev.clientX, ev.clientY);
       const rect = applySnap(win, { ...start, x: start.x + p.x - origin.x, y: start.y + p.y - origin.y, w: win.w, h: win.h });
       const fitted = clampWorldPos(rect);
-      onLayoutChange({
+      latest = {
         ...bringToFront(layout, win.id),
         windows: layout.windows.map(w => w.id === win.id ? { ...w, x: fitted.x, y: fitted.y } : w)
-      });
+      };
+      onLayoutChange(latest);
+      // 拖动中的窗已 pointer-events: none，elementFromPoint 能穿透到下面的窗口：
+      // 悬停在另一个窗口上就高亮它，松手把整窗（连同所有标签）并进去，和浏览器合窗口一致。
+      const hit = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
+      const overEl = hit?.closest('.cw-window') as HTMLElement | null;
+      const id = overEl?.dataset.windowId || null;
+      const nextOver = id && id !== win.id ? id : null;
+      if (nextOver !== over) { over = nextOver; setDropTarget(nextOver); }
     };
     const up = () => {
       document.removeEventListener('pointermove', move);
       document.removeEventListener('pointerup', up);
-      setDragging(null); setGuides([]);
+      setDragging(null); setGuides([]); setDropTarget(null);
+      if (over) onLayoutChange(mergeWindows(latest, win.id, over));
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+  };
+
+  /**
+   * 标签拖拽：单标签窗口直接按整窗拖动（拖到别的窗口上会合并整窗）；多标签窗口里拖的是单个标签——
+   * 拖到别的窗口上合并、拖出窗口松手拆成独立窗口、在本窗标签条内左右拖调整顺序。
+   */
+  const startTabDrag = (event: React.PointerEvent, win: CanvasWindow, module: CanvasModuleId) => {
+    if (win.max || spaceDown.current) return;
+    if ((event.target as HTMLElement).closest('.cw-tab-close')) return;
+    const tabs = windowTabs(win);
+    if (tabs.length <= 1) { startDrag(event, win, true); return; }
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const front = bringToFront(layout, win.id);
+    if (front !== layout) onLayoutChange(front);
+    const winEl = (event.currentTarget as HTMLElement).closest('.cw-window') as HTMLElement | null;
+    const startX = event.clientX, startY = event.clientY;
+    const latest = front;
+    let over: string | null = null;
+    let outside = false;
+    tabMoved.current = false;
+    setTabDrag({ from: win.id, module, x: startX, y: startY });
+    const move = (ev: PointerEvent) => {
+      if (!tabMoved.current && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return;
+      tabMoved.current = true;
+      const ghost = tabGhostRef.current;
+      if (ghost) { ghost.style.left = `${ev.clientX + 12}px`; ghost.style.top = `${ev.clientY + 14}px`; }
+      const rect = winEl?.getBoundingClientRect();
+      outside = !rect || ev.clientX < rect.left || ev.clientX > rect.right || ev.clientY < rect.top || ev.clientY > rect.bottom;
+      let nextOver: string | null = null;
+      if (outside) {
+        const hit = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
+        const overEl = hit?.closest('.cw-window') as HTMLElement | null;
+        const id = overEl?.dataset.windowId || null;
+        nextOver = id && id !== win.id ? id : null;
+      }
+      if (nextOver !== over) { over = nextOver; setDropTarget(nextOver); }
+    };
+    const up = (ev: PointerEvent) => {
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+      setDropTarget(null);
+      setTabDrag(null);
+      if (!tabMoved.current) return;
+      if (over) {
+        onLayoutChange(mergeTab(latest, win.id, module, over));
+        return;
+      }
+      if (outside) {
+        // 拖出窗口松手：按模块默认尺寸在松手处落成独立窗口（夹在画布工作区范围内）。
+        const meta = CANVAS_MODULES.find(m => m.id === module)!;
+        const b = bounds();
+        const w = Math.min(meta.w, Math.max(CANVAS_MIN_W, Math.round(b.w) - 16));
+        const h = Math.min(meta.h, Math.max(CANVAS_MIN_H, Math.round(b.h) - 16));
+        const p = worldPoint(ev.clientX, ev.clientY);
+        onLayoutChange(detachTab(latest, win.id, module, { x: p.x - w / 2, y: p.y - 14, w, h }, b));
+        return;
+      }
+      // 还在本窗标签条里：指针越过几个标签的中线就插到第几个位置。
+      if (!winEl) return;
+      const els = Array.from(winEl.querySelectorAll<HTMLElement>('.cw-tab'));
+      let insert = 0;
+      for (const el of els) { const r = el.getBoundingClientRect(); if (ev.clientX > r.left + r.width / 2) insert += 1; }
+      const from = tabs.indexOf(module);
+      const reordered = moveTab(latest, win.id, module, insert > from ? insert - 1 : insert);
+      if (reordered !== latest) onLayoutChange(reordered);
     };
     document.addEventListener('pointermove', move);
     document.addEventListener('pointerup', up);
@@ -240,7 +337,7 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
     const move = (ev: PointerEvent) => {
       const p = worldPoint(ev.clientX, ev.clientY);
       const dx = p.x - origin.x, dy = p.y - origin.y;
-      const min = getModuleMin(win.module);
+      const min = windowMin(win);
       let { x, y, w, h } = s;
       if (dir.includes('e')) w = s.w + dx;
       if (dir.includes('s')) h = s.h + dy;
@@ -288,7 +385,7 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
     if (action === 'max') {
       if (win.max) patchWindow(win.id, { ...(win.prev || { x: 8, y: 8, w: 600, h: 400 }), max: false, prev: null });
       else {
-        const v = viewRect(), min = getModuleMin(win.module);
+        const v = viewRect(), min = windowMin(win);
         patchWindow(win.id, {
           prev: { x: win.x, y: win.y, w: win.w, h: win.h },
           x: Math.round(v.x + 8), y: Math.round(v.y + 8),
@@ -431,8 +528,8 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
             </button>
           </div>
           {CANVAS_MODULES.map(meta => (
-            <button type="button" key={meta.id} className={`cw-chip${layout.windows.some(w => w.module === meta.id && !w.min) ? ' is-open' : ''}`}
-              draggable aria-pressed={layout.windows.some(w => w.module === meta.id && !w.min)}
+            <button type="button" key={meta.id} className={`cw-chip${layout.windows.some(w => windowHasModule(w, meta.id) && !w.min) ? ' is-open' : ''}`}
+              draggable aria-pressed={layout.windows.some(w => windowHasModule(w, meta.id) && !w.min)}
               title={dockFold ? meta.title : meta.hint}
               onClick={() => toggleDockModule(meta.id)}
               onDragStart={e => { e.dataTransfer.setData('text/plain', meta.id); e.dataTransfer.effectAllowed = 'copy'; }}>
@@ -461,11 +558,14 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
             <div className="cw-world" style={{ transform: `translate(${layout.panX}px, ${layout.panY}px) scale(${layout.zoom})` }}>
               {layout.windows.filter(w => !w.min).map(win => {
                 const meta = CANVAS_MODULES.find(m => m.id === win.module)!;
-                const min = getModuleMin(win.module);
+                const tabs = windowTabs(win);
+                const multi = tabs.length > 1;
+                const min = windowMin(win);
                 return (
                   <section key={win.id}
+                    data-window-id={win.id}
                     data-module={win.module}
-                    className={`cw-window${win.z === topZ ? ' is-front' : ''}${win.fold ? ' is-collapsed' : ''}${win.w < 280 ? ' is-narrow' : ''}${win.h < 190 ? ' is-compact' : ''}${dragging === win.id ? ' is-dragging' : ''}`}
+                    className={`cw-window${win.z === topZ ? ' is-front' : ''}${win.fold ? ' is-collapsed' : ''}${win.w < 280 ? ' is-narrow' : ''}${win.h < 190 ? ' is-compact' : ''}${dragging === win.id ? ' is-dragging' : ''}${dropTarget === win.id ? ' is-drop-target' : ''}${multi ? ' has-tabs' : ''}`}
                     style={{ left: win.x, top: win.y, width: win.w, height: win.h, zIndex: win.z, ['--kind' as any]: KINDS[win.module], ['--cw-min-w' as any]: `${min.w}px`, ['--cw-min-h' as any]: `${min.h}px` }}
                     onPointerDown={e => {
                       const next = bringToFront(layout, win.id);
@@ -473,13 +573,44 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
                       const target = e.target as HTMLElement;
                       if (target === e.currentTarget || target.classList.contains('cw-win-body')) startDrag(e, win);
                     }}>
-                    <header className="cw-win-head" tabIndex={0}
+                    <header className={`cw-win-head${multi ? ' has-tabs' : ''}`} tabIndex={0}
                       aria-label={`${meta.title} 窗口，方向键移动，M 最小化`}
                       onPointerDown={e => startDrag(e, win, true)}
                       onKeyDown={e => onWindowKey(e, win)}>
                       <span className="cw-grip" aria-hidden="true" />
-                      <span className="cw-win-title">{meta.title}</span>
-                      <span className="grow" />
+                      {multi ? (
+                        <div className="cw-tab-strip" role="tablist" aria-label={`${meta.title} 窗口标签`}>
+                          {tabs.map(tabId => {
+                            const tabMeta = CANVAS_MODULES.find(m => m.id === tabId)!;
+                            const active = tabId === win.module;
+                            const draggingTab = tabDrag?.from === win.id && tabDrag.module === tabId;
+                            return (
+                              <div key={tabId} role="tab" aria-selected={active} tabIndex={0}
+                                className={`cw-tab${active ? ' is-active' : ''}${draggingTab ? ' is-dragging' : ''}`}
+                                style={{ ['--kind' as any]: KINDS[tabId] }}
+                                title={`${tabMeta.title} · 拖到别的窗口合并，拖出拆成独立窗口`}
+                                onPointerDown={e => startTabDrag(e, win, tabId)}
+                                onClick={() => { if (!tabMoved.current && !active) onLayoutChange(focusModule(layout, tabId)); }}
+                                onKeyDown={e => {
+                                  if (e.key !== 'Enter' && e.key !== ' ') return;
+                                  e.preventDefault(); e.stopPropagation();
+                                  if (!active) onLayoutChange(focusModule(layout, tabId));
+                                }}>
+                                <span className="cw-tab-dot" aria-hidden="true" />
+                                <span className="cw-tab-title">{tabMeta.title}</span>
+                                <button type="button" className="cw-tab-close" title={`关闭${tabMeta.title}`} aria-label={`关闭${tabMeta.title}`}
+                                  onPointerDown={e => e.stopPropagation()}
+                                  onClick={e => { e.stopPropagation(); onLayoutChange(closeTab(layout, win.id, tabId)); }}>
+                                  <X size={12} />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <span className="cw-win-title">{meta.title}</span>
+                      )}
+                      {!multi && <span className="grow" />}
                       {titleActions?.(win.module)}
                       <button type="button" className="cw-act" title="折叠内容" aria-label={`折叠${meta.title}`} onClick={() => act(win, 'fold')}>
                         {win.fold ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
@@ -488,13 +619,14 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
                       <button type="button" className="cw-act" title="最大化或还原" aria-label={`最大化或还原${meta.title}`} onClick={() => act(win, 'max')}>
                         {win.max ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
                       </button>
-                      <button type="button" className="cw-act" title="关闭" aria-label={`关闭${meta.title}`} onClick={() => act(win, 'close')}><X size={14} /></button>
+                      <button type="button" className="cw-act" title="关闭整个窗口" aria-label={`关闭${meta.title}窗口`} onClick={() => act(win, 'close')}><X size={14} /></button>
                     </header>
-                    {!win.fold && (
-                      <div className="cw-win-body">
-                        {renderModule(win.module, { openModule })}
+                    {/* 一个窗口里的各标签都挂载、只隐藏非当前页：和壳层页签同一规则，切走再切回草稿与滚动位置都在。 */}
+                    {!win.fold && tabs.map(tabId => (
+                      <div key={tabId} className="cw-win-body" hidden={tabId !== win.module}>
+                        {renderModule(tabId, { openModule })}
                       </div>
-                    )}
+                    ))}
                     {['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'].map(dir =>
                       <span key={dir} className={`cw-rs rs-${dir}`} onPointerDown={e => startResize(e, win, dir)} />)}
                   </section>
@@ -509,14 +641,24 @@ export function CanvasWorkbench({ layout, onLayoutChange, renderModule, titleAct
           {minimized.length > 0 && (
             <div className="cw-tray">
               <span className="muted small-text">最小化</span>
-              {minimized.map(w => <button type="button" key={w.id} className="mini"
-                onClick={() => patchWindow(w.id, { min: false })}>{CANVAS_MODULES.find(m => m.id === w.module)?.title}</button>)}
+              {minimized.map(w => {
+                const tabs = windowTabs(w);
+                const title = CANVAS_MODULES.find(m => m.id === w.module)?.title || '';
+                return <button type="button" key={w.id} className="mini"
+                  onClick={() => patchWindow(w.id, { min: false })}>{tabs.length > 1 ? `${title} +${tabs.length - 1}` : title}</button>;
+              })}
             </div>
           )}
         </div>
 
         {rightPanel}
       </div>
+      {tabDrag && (
+        <div ref={tabGhostRef} className="cw-tab-ghost" style={{ left: tabDrag.x + 12, top: tabDrag.y + 14 }}>
+          <span className="cw-tab-dot" style={{ ['--kind' as any]: KINDS[tabDrag.module] }} aria-hidden="true" />
+          {CANVAS_MODULES.find(m => m.id === tabDrag.module)?.title}
+        </div>
+      )}
     </div>
   );
 }
