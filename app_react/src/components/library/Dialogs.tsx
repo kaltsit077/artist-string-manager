@@ -6,6 +6,101 @@ import { Modal } from '../ui/Modal';
 import { moveItem, RowDragHandle, useRowDrag } from '../ui/useRowDrag';
 import { NumberInput } from '../ui/NumberInput';
 
+// 词条编辑表单：文本 / 权重 / 中文说明 / 显示名 / 标签 / 链接。
+// 冲突窗口的「编辑词库那条」复用这一份，避免两套字段与提交口径分叉。
+export function TagFormFields(props: {
+  initial: Tag;
+  isCard: boolean;
+  onChange: (patch: Partial<Tag>) => void;
+}) {
+  const { initial, isCard, onChange } = props;
+  const [text, setText] = useState(initial.text || '');
+  const [negative, setNegative] = useState(initial.negative || '');
+  const [weight, setWeight] = useState(String(initial.weight ?? 1));
+  const [note, setNote] = useState(initial.note || '');
+  const [displayName, setDisplayName] = useState(initial.display_name || '');
+  const [labels, setLabels] = useState((initial.labels || []).join(', '));
+  const [link, setLink] = useState(initial.link || '');
+
+  const emit = (patch: Partial<Tag>) => {
+    const next: Partial<Tag> = {
+      ...patch,
+      ...(patch.text === undefined ? {} : { text: patch.text.trim() }),
+      ...(patch.note === undefined ? {} : { note: patch.note.trim() }),
+      ...(patch.display_name === undefined ? {} : { display_name: patch.display_name.trim() }),
+      ...(patch.link === undefined ? {} : { link: patch.link.trim() })
+    };
+    onChange(next);
+  };
+
+  return (
+    <div className="form-grid">
+      <label className="form-row">
+        <span className="form-label">{isCard ? '正面提示词' : '词条'}</span>
+        {isCard
+          ? <textarea rows={6} value={text} spellCheck={false} onChange={event => { setText(event.target.value); emit({ text: event.target.value }); }} />
+          : <input value={text} onChange={event => { setText(event.target.value); emit({ text: event.target.value }); }} spellCheck={false} />}
+      </label>
+      {isCard && (
+        <label className="form-row">
+          <span className="form-label">负面提示词（留空表示没有）</span>
+          <textarea rows={3} value={negative} spellCheck={false} placeholder="负面单独存一段，应用到生图时填进负向分段"
+            onChange={event => { setNegative(event.target.value); emit({ negative: event.target.value.trim() || undefined }); }} />
+        </label>
+      )}
+      <label className="form-row">
+        <span className="form-label">权重（-10 ~ 10）</span>
+        <NumberInput step={0.1} min={-10} max={10} value={cleanWeight(weight)}
+          emptyValue={1} onChange={value => { setWeight(String(value)); emit({ weight: cleanWeight(value) }); }} />
+      </label>
+      <label className="form-row">
+        <span className="form-label">中文说明</span>
+        <textarea rows={2} value={note} onChange={event => { setNote(event.target.value); emit({ note: event.target.value }); }} />
+      </label>
+      <label className="form-row">
+        <span className="form-label">显示名（留空则用词条）</span>
+        <input value={displayName} onChange={event => { setDisplayName(event.target.value); emit({ display_name: event.target.value }); }} />
+      </label>
+      <label className="form-row">
+        <span className="form-label">标签（逗号分隔）</span>
+        <input value={labels} onChange={event => { setLabels(event.target.value); emit({ labels: event.target.value.split(/[,，;；]/).map(x => x.trim()).filter(Boolean) }); }} placeholder="例如 厚涂, 冷色" />
+      </label>
+      <label className="form-row">
+        <span className="form-label">参考链接</span>
+        <input value={link} onChange={event => { setLink(event.target.value); emit({ link: event.target.value }); }} placeholder="https://" />
+      </label>
+    </div>
+  );
+}
+
+// 配图管理：编辑词条与冲突窗口共用。
+export function TagImages(props: {
+  entry: Entry;
+  onImportImages: (entry: Entry) => void;
+  onClearImages: (entry: Entry) => void;
+}) {
+  const { entry, onImportImages, onClearImages } = props;
+  const thumb = useThumb(entry.tag.folder);
+  return (
+    <div className="tag-images">
+      <div className="tag-images-head">
+        <span>配图</span>
+        <span className="muted">{entry.tag.folder ? '已设置目录' : '还没有图片'}</span>
+      </div>
+      {thumb && <img className="tag-images-preview" src={thumb} alt="" />}
+      <div className="inline-actions">
+        <button type="button" className="ghost small" onClick={() => onImportImages(entry)}>导入图片…</button>
+        <button
+          type="button"
+          className="ghost small danger"
+          disabled={!entry.tag.folder}
+          onClick={() => { clearThumb(entry.tag.folder); onClearImages(entry); }}
+        >清除图片</button>
+      </div>
+    </div>
+  );
+}
+
 // 词条编辑：文本 / 权重 / 中文说明 / 显示名 / 标签 / 链接 + 配图管理。
 export function TagEditor(props: {
   open: boolean;
@@ -18,46 +113,23 @@ export function TagEditor(props: {
   onClearImages: (entry: Entry) => void;
 }) {
   const { open, entry, groups, sections, onClose, onSave, onImportImages, onClearImages } = props;
-  const [text, setText] = useState('');
-  const [negative, setNegative] = useState('');
-  const [weight, setWeight] = useState('1');
-  const [note, setNote] = useState('');
-  const [displayName, setDisplayName] = useState('');
-  const [labels, setLabels] = useState('');
-  const [link, setLink] = useState('');
-  const thumb = useThumb(entry?.tag.folder);
+  const [draftTag, setDraftTag] = useState<Tag | null>(null);
 
   useEffect(() => {
     if (!open || !entry) return;
-    setText(entry.tag.text || '');
-    setNegative(entry.tag.negative || '');
-    setWeight(String(entry.tag.weight ?? 1));
-    setNote(entry.tag.note || '');
-    setDisplayName(entry.tag.display_name || '');
-    setLabels((entry.tag.labels || []).join(', '));
-    setLink(entry.tag.link || '');
+    setDraftTag({ ...entry.tag });
   }, [open, entry]);
 
-  if (!entry) return null;
+  if (!entry || !draftTag) return null;
 
   // 整串卡（卡片式分组，缺省就是卡片）才有负面：单条词条在正面里用负权重表达抑制，不需要第二个正文段。
   const isCard = groups[entry.group]?.layout !== 'compact';
 
   const submit = () => {
-    const value = text.trim();
+    const value = String(draftTag.text || '').trim();
     if (!value) return;
-    const next: Tag = {
-      ...entry.tag,
-      text: value,
-      weight: cleanWeight(weight),
-      note: note.trim(),
-      display_name: displayName.trim(),
-      labels: labels.split(/[,，;；]/).map(x => x.trim()).filter(Boolean),
-      link: link.trim()
-    };
-    // 负面留空就删掉这个键，旧数据里不出现空字符串字段。
-    if (isCard && negative.trim()) next.negative = negative.trim();
-    else delete next.negative;
+    const next: Tag = { ...draftTag, text: value };
+    if (!isCard || !next.negative?.trim()) delete next.negative;
     onSave(next);
     onClose();
   };
@@ -76,59 +148,9 @@ export function TagEditor(props: {
         </>
       )}
     >
-      <div className="form-grid">
-        <label className="form-row">
-          <span className="form-label">{isCard ? '正面提示词' : '词条'}</span>
-          {isCard
-            ? <textarea rows={6} value={text} spellCheck={false} onChange={event => setText(event.target.value)} />
-            : <input value={text} onChange={event => setText(event.target.value)} spellCheck={false} />}
-        </label>
-        {isCard && (
-          <label className="form-row">
-            <span className="form-label">负面提示词（留空表示没有）</span>
-            <textarea rows={3} value={negative} spellCheck={false} placeholder="负面单独存一段，应用到生图时填进负向分段"
-              onChange={event => setNegative(event.target.value)} />
-          </label>
-        )}
-        <label className="form-row">
-          <span className="form-label">权重（-10 ~ 10）</span>
-          <NumberInput step={0.1} min={-10} max={10} value={cleanWeight(weight)}
-            emptyValue={1} onChange={value => setWeight(String(value))} />
-        </label>
-        <label className="form-row">
-          <span className="form-label">中文说明</span>
-          <textarea rows={2} value={note} onChange={event => setNote(event.target.value)} />
-        </label>
-        <label className="form-row">
-          <span className="form-label">显示名（留空则用词条）</span>
-          <input value={displayName} onChange={event => setDisplayName(event.target.value)} />
-        </label>
-        <label className="form-row">
-          <span className="form-label">标签（逗号分隔）</span>
-          <input value={labels} onChange={event => setLabels(event.target.value)} placeholder="例如 厚涂, 冷色" />
-        </label>
-        <label className="form-row">
-          <span className="form-label">参考链接</span>
-          <input value={link} onChange={event => setLink(event.target.value)} placeholder="https://" />
-        </label>
-      </div>
-
-      <div className="tag-images">
-        <div className="tag-images-head">
-          <span>配图</span>
-          <span className="muted">{entry.tag.folder ? '已设置目录' : '还没有图片'}</span>
-        </div>
-        {thumb && <img className="tag-images-preview" src={thumb} alt="" />}
-        <div className="inline-actions">
-          <button type="button" className="ghost small" onClick={() => onImportImages(entry)}>导入图片…</button>
-          <button
-            type="button"
-            className="ghost small danger"
-            disabled={!entry.tag.folder}
-            onClick={() => { clearThumb(entry.tag.folder); onClearImages(entry); }}
-          >清除图片</button>
-        </div>
-      </div>
+      <TagFormFields key={`${entry.group}\u0000${entry.index ?? ''}\u0000${entry.tag.text}`}
+        initial={entry.tag} isCard={isCard} onChange={patch => setDraftTag(prev => ({ ...(prev || entry.tag), ...patch }))} />
+      <TagImages entry={{ ...entry, tag: draftTag }} onImportImages={onImportImages} onClearImages={onClearImages} />
     </Modal>
   );
 }

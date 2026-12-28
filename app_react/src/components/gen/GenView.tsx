@@ -1440,23 +1440,14 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     name: 'group', label: '目标分组', type: 'group' as const, required: true,
     placeholder: '搜索或选择分组…'
   };
-  const addEntriesToLibrary = async (group: string, entries: Array<{ text: string; weight: number }>, name: string) => {    if (!group) return;
-    let added = 0, skipped = 0;
-    await lib.mutate(draft => {
-      const target = draft[group];
-      if (!target) return;
-      const tags = target.tags || (target.tags = []);
-      for (const entry of entries) {
-        if (!entry.text) continue;
-        if (tags.some(tag => normKey(tag.text) === normKey(entry.text))) { skipped += 1; continue; }
-        tags.push({ text: entry.text, weight: entry.weight, link: '', folder: '', display_name: name, labels: [], note: '', uses: 0, favorite: false });
-        added += 1;
-      }
-    });
+  const addEntriesToLibrary = async (group: string, entries: Array<{ text: string; weight: number }>, name: string) => {
+    if (!group) return;
+    const incoming = entries.filter(entry => entry.text).map(entry => ({ group, text: entry.text, weight: entry.weight, display_name: name }));
+    const { added, conflicts } = await lib.commitTagEntries(incoming);
     // 提示里用完整路径（目录 / 分组 / 子分组），三级目录也看得出去的是哪一层。
     const where = groupFullPath(groups, sections, group);
-    if (added && skipped) toast(`已存入「${where}」${added} 条，${skipped} 条同名已跳过`);
-    else if (added) toast(`已存入「${where}」${added} 条`);
+    if (conflicts.length) return;
+    if (added) toast(`已存入「${where}」${added} 条`);
     else toast(`「${where}」已有同名内容，没有重复添加`);
   };
   const saveSegmentToLibrary = async (values: Record<string, string>) => {
@@ -1517,20 +1508,12 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       const positive = cleanField(String(values.positive ?? saveSelection.text));
       if (!positive) { toast('正面提示词是空的，存不了整串'); return; }
       const negative = cleanField(String(values.negative || ''));
-      let added = false;
-      await lib.mutate(draft => {
-        const target = draft[group];
-        if (!target) return;
-        const tags = target.tags || (target.tags = []);
-        if (tags.some(tag => normKey(tag.text) === normKey(positive))) return;
-        tags.unshift({
-          text: positive, weight: 1, ...(negative ? { negative } : {}), display_name: name,
-          link: '', folder: '', labels: ['整串'], note: '', uses: 0, favorite: false
-        });
-        added = true;
-      });
+      const { added, conflicts } = await lib.commitTagEntries([{
+        group, text: positive, weight: 1, ...(negative ? { negative } : {}),
+        display_name: name, labels: ['整串']
+      }]);
       setSaveSelection(null);
-      toast(added ? `已存为整串到「${where}」` : `「${where}」已有同内容的整串`);
+      if (!conflicts.length) toast(added ? `已存为整串到「${where}」` : `「${where}」已有同内容的整串`);
       return;
     }
 

@@ -306,21 +306,10 @@ export function LibraryView({ onOpenImport, onSearchDict, onApplyToGen, compact 
     }).map(item => (isArtistGroup(groups, current)
       ? { ...item, text: item.text.replace(/^artist\s*[:：]\s*/i, '').trim() }
       : item)).filter(item => item.text);
-    await mutate(draft => {
-      const group = draft[current];
-      if (!group) return;
-      group.tags = group.tags || [];
-      for (const item of parsed) {
-        if (group.tags.some(tag => String(tag.text).trim().toLowerCase() === item.text.toLowerCase())) continue;
-        group.tags.push({
-          text: item.text, weight: item.weight, link: '', folder: '', display_name: '',
-          labels: [], note: '', uses: 0, favorite: false
-        });
-      }
-    });
+    const { added, conflicts } = await lib.commitTagEntries(parsed.map(item => ({ group: current, text: item.text, weight: item.weight })));
     setBatchOpen(false);
     setBatchText('');
-    toast(`已添加 ${parsed.length} 条到「${groupLabel(groups, current)}」`);
+    if (!conflicts.length) toast(`已添加 ${added} 条到「${groupLabel(groups, current)}」`);
   }, [batchText, current, groups, mutate, toast]);
 
   // 画师分组走「搜作品」，其余走「查词典」：与旧版右键菜单同一套判断。
@@ -876,15 +865,7 @@ export function LibraryView({ onOpenImport, onSearchDict, onApplyToGen, compact 
         onClose={() => setTagEditor(null)}
         onSave={patch => { if (tagEditor) void saveTag(tagEditor, patch); }}
         onImportImages={entry => { void lib.importImages(entry); }}
-        onClearImages={async entry => {
-          await api?.clearImages(entry.tag.folder || '');
-          await mutate(draft => {
-            const list = draft[entry.group]?.tags || [];
-            const at = tagIndexOf(list, entry);
-            if (at >= 0) list[at].folder = '';
-          });
-          toast('已清除图片');
-        }}
+        onClearImages={entry => { void lib.clearTagImages(entry); }}
       />
 
       <GroupEditor
@@ -927,7 +908,7 @@ export function LibraryView({ onOpenImport, onSearchDict, onApplyToGen, compact 
       <Modal
         open={batchOpen}
         title="批量添加词条"
-        subtitle="每行一条；支持 1.2::tag:: 权重语法。重复词条会自动跳过。"
+        subtitle="每行一条；支持 1.2::tag:: 权重语法。与词库重名时会弹出窗口让你选择保留哪一个。"
         onClose={() => setBatchOpen(false)}
         size="sm"
         footer={(

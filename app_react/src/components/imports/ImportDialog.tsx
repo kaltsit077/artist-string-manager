@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getApi } from '../../lib/api';
 import {
   breakdownText, categoryOptions, defaultTargetFor, findLibraryMatches, isParentGroup,
-  isSectionMarkerText, groupLabel, pasteModeFor, targetOptionsFor, MERGE_GROUP
+  isSectionMarkerText, groupLabel, normKey, pasteModeFor, targetOptionsFor, MERGE_GROUP
 } from '../../lib/domain';
+import type { TagConflict } from '../../lib/tag-conflict';
 import { useLibrary } from '../../store/library';
 import type { ParsedEntry } from '../../types';
 import { Modal } from '../ui/Modal';
@@ -258,7 +259,7 @@ export function ImportDialog({ open, onClose, onOpenCombo }: {
     try {
       const result = await api?.promptCommit({
         name, raw, mode, saveRaw: usesString, rawTarget: stringTarget,
-        importEntries: true, skipDuplicates: true, dedupeAcross: true,
+        importEntries: true, skipDuplicates: true, dedupeAcross: true, conflictMode: 'report',
         entries: picked.map(entry => ({
           text: entry.text,
           weight: Number(entry.weight ?? 1),
@@ -272,8 +273,13 @@ export function ImportDialog({ open, onClose, onOpenCombo }: {
       });
       const combo = doCombo ? await saveComboRecord() : false;
       await lib.reload();
+      const conflicts = (result?.conflicts || []).map(item => ({
+        key: String(item.key || `${item.group}\u0000${normKey(item.incoming?.text)}`),
+        group: item.group, existingIndex: item.existingIndex, existing: item.existing, incoming: item.incoming
+      })) as TagConflict[];
+      if (conflicts.length) await lib.askTagConflicts(conflicts);
       const saved = result?.mergeSaved ? `，已记为串 → 「${groupLabel(groups, result.rawTarget || stringTarget)}」` : '';
-      toast(`已入库 ${result?.added || 0} 条${result?.moved ? `（其中 ${result.moved} 条移入本组）` : ''}${result?.skipped ? `（跳过重复 ${result.skipped} 条）` : ''}${saved}${combo ? '，已存入组合记录' : ''}${result?.breakdown ? `：${breakdownText(groups, result.breakdown)}` : ''}`);
+      toast(`已入库 ${result?.added || 0} 条${result?.moved ? `（其中 ${result.moved} 条移入本组）` : ''}${conflicts.length ? `，${conflicts.length} 条重名待选择` : result?.skipped ? `（跳过重复 ${result.skipped} 条）` : ''}${saved}${combo ? '，已存入组合记录' : ''}${result?.breakdown ? `：${breakdownText(groups, result.breakdown)}` : ''}`);
       close();
     } catch (e: any) {
       toast(`入库失败：${e?.message || e}`);

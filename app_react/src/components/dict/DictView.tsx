@@ -5,6 +5,7 @@ import {
 } from '../../lib/domain';
 import { canGoNext, PAGE_SIZE, pageCountOf } from '../../lib/pagination';
 import { invalidateList } from '../../lib/thumbs';
+import type { TagConflict } from '../../lib/tag-conflict';
 import { useLibrary } from '../../store/library';
 import type { DictItem, Tag } from '../../types';
 import { DictPanel } from './DictPanel';
@@ -169,9 +170,14 @@ export function DictView({ intent = null, onIntentDone, compact = false }: {
       isArtistPrefix: false
     }));
     try {
-      const result = await api?.promptCommit({ name: '', raw: '', entries, saveRaw: false, importEntries: true, skipDuplicates: true, mode: 'merge' });
+      const result = await api?.promptCommit({ name: '', raw: '', entries, saveRaw: false, importEntries: true, skipDuplicates: true, mode: 'merge', conflictMode: 'report' });
       await lib.reload();
-      toast(`已加入 ${result?.added || 0} 条${result?.skipped ? `（跳过重复 ${result.skipped} 条）` : ''}`);
+      const conflicts = (result?.conflicts || []).map(item => ({
+        key: String(item.key || `${item.group}\u0000${normKey(item.incoming?.text)}`),
+        group: item.group, existingIndex: item.existingIndex, existing: item.existing, incoming: item.incoming
+      })) as TagConflict[];
+      if (conflicts.length) await lib.askTagConflicts(conflicts);
+      toast(`已加入 ${result?.added || 0} 条${conflicts.length ? `，${conflicts.length} 条重名待选择` : result?.skipped ? `（跳过重复 ${result.skipped} 条）` : ''}`);
     } catch (e: any) { toast(`加入失败：${e?.message || e}`); }
   };
 

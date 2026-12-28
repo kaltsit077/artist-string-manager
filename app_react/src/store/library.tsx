@@ -8,6 +8,8 @@ import {
 import { getApi } from '../lib/api';
 import { clearThumb, invalidateList } from '../lib/thumbs';
 import { groupLabel, isDescendantGroup, dedupeTags, dissolveGroup as planDissolve, groupSubtree, tagIndexOf, removeTagsByIdentity } from '../lib/domain';
+import { applyConflictDecisions, makeIncomingTag, splitIncoming, type ConflictDecision, type IncomingTag, type TagConflict } from '../lib/tag-conflict';
+import { TagConflictDialog } from '../components/library/TagConflictDialog';
 import type { ComboRecord, Entry, Groups, Section, Tag } from '../types';
 import { COMIC_GROUP, COMIC_PRESETS } from '../lib/comic-presets';
 
@@ -42,6 +44,11 @@ type LibraryContextValue = {
   assignSection: (name: string, sectionKey: string) => Promise<void>;
   saveSections: (next: Section[]) => Promise<boolean>;
   importImages: (entry: Entry) => Promise<void>;
+  clearTagImages: (entry: Entry) => Promise<void>;
+  /** 统一的词条入库：同组重名不静默跳过，弹冲突窗口逐条决定保留哪一个。 */
+  commitTagEntries: (entries: IncomingTag[]) => Promise<{ added: number; conflicts: TagConflict[] }>;
+  /** 供走主进程 prompt:commit 的入口交回冲突列表，共用同一个冲突窗口。 */
+  askTagConflicts: (conflicts: TagConflict[]) => Promise<ConflictDecision[]>;
   setPreviewImage: (entry: Entry, file: string) => Promise<void>;
   importPreviewImages: (entry: Entry) => Promise<void>;
   importHistoryPreview: (entry: Entry, source: string) => Promise<void>;
@@ -95,6 +102,10 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [toastMessage, setToastMessage] = useState('');
   const [undoStack, setUndoStack] = useState<Array<{ label: string; run: () => Promise<void> }>>([]);
+  const [conflictState, setConflictState] = useState<{
+    conflicts: TagConflict[];
+    resolve: (decisions: ConflictDecision[]) => void;
+  } | null>(null);
 
   const groupsRef = useRef<Groups>({});
   const sectionsRef = useRef<Section[]>([]);
@@ -458,6 +469,56 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     toast(`已导入 ${result.count} 张图片`);
   }, [api, mutate, toast]);
 
+  const clearTagImages = useCallback(async (entry: Entry) => {
+    if (!api) return;
+    await api.clearImages(entry.tag.folder || '');
+    await mutate(draft => {
+      const list = draft[entry.group]?.tags || [];
+      const at = tagIndexOf(list, entry);
+      if (at >= 0) list[at].folder = '';
+    });
+    clearThumb(entry.tag.folder);
+    toast('已清除图片');
+  }, [api, mutate, toast]);
+
+  // ===== 入库重名冲突：四个入口共用一个窗口、一份写回规则 =====
+  const askTagConflicts = useCallback((conflicts: TagConflict[]) => {
+    if (!conflicts.length) return Promise.resolve<ConflictDecision[]>([]);
+    return new Promise<ConflictDecision[]>(resolve => setConflictState({ conflicts, resolve }));
+  }, []);
+
+  const finishConflicts = useCallback(async (decisions: ConflictDecision[]) => {
+    const current = conflictState;
+    setConflictState(null);
+    if (!current) return;
+    let changed = 0;
+    await mutate(draft => { changed = applyConflictDecisions(draft, decisions); });
+    if (changed) toast(`已按选择处理 ${changed} 条重名词条`);
+    current.resolve(decisions);
+  }, [conflictState, mutate, toast]);
+
+  const cancelConflicts = useCallback(() => {
+    const current = conflictState;
+    setConflictState(null);
+    current?.resolve([]);
+  }, [conflictState]);
+
+  const commitTagEntries = useCallback(async (entries: IncomingTag[]) => {
+    const { clean, conflicts } = splitIncoming(groupsRef.current, entries);
+    if (clean.length) {
+      await mutate(draft => {
+        for (const item of clean) {
+          const target = draft[item.group];
+          if (!target) continue;
+          target.tags = target.tags || [];
+          target.tags.push(makeIncomingTag(item));
+        }
+      });
+    }
+    if (conflicts.length) await askTagConflicts(conflicts);
+    return { added: clean.length, conflicts };
+  }, [askTagConflicts, mutate]);
+
   // 把词条目录里已有的某张图设为首选预览（写 preview_file + 失效缩略图缓存）。
   const setPreviewImage = useCallback(async (entry: Entry, file: string) => {
     if (!api) return;
@@ -642,7 +703,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     ready, groups, sections, current, history, items, separator, selecting, selected, toastMessage,
     setCurrent, setSeparator, setSelecting, toast, copyText, reload, reloadIfChanged, mutate,
     createGroup, renameGroup, deleteGroup, dissolveGroup, moveGroup, assignSection, saveSections,
-    importImages, setPreviewImage, importPreviewImages, importHistoryPreview, moveEntries, removeEntries, dedupeGroup, toggleFavorite, bumpUses,
+    importImages, clearTagImages, commitTagEntries, askTagConflicts, setPreviewImage, importPreviewImages, importHistoryPreview, moveEntries, removeEntries, dedupeGroup, toggleFavorite, bumpUses,
     addCombo, removeComboAt, clearCombo, moveCombo, setComboItems: setItems,
     addHistory, deleteHistory, toggleSelected, clearSelected,
     pushUndo, undoLast, undoLabel: undoStack[undoStack.length - 1]?.label || ''
@@ -650,12 +711,26 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     ready, groups, sections, current, history, items, separator, selecting, selected, toastMessage,
     setCurrent, setSeparator, setSelecting, toast, copyText, reload, reloadIfChanged, mutate,
     createGroup, renameGroup, deleteGroup, dissolveGroup, moveGroup, assignSection, saveSections,
-    importImages, setPreviewImage, importPreviewImages, importHistoryPreview, moveEntries, removeEntries, dedupeGroup, toggleFavorite, bumpUses,
+    importImages, clearTagImages, commitTagEntries, askTagConflicts, setPreviewImage, importPreviewImages, importHistoryPreview, moveEntries, removeEntries, dedupeGroup, toggleFavorite, bumpUses,
     addCombo, removeComboAt, clearCombo, moveCombo,
     addHistory, deleteHistory, toggleSelected, clearSelected, pushUndo, undoLast, undoStack
   ]);
 
-  return <LibraryContext.Provider value={value}>{children}</LibraryContext.Provider>;
+  return (
+    <LibraryContext.Provider value={value}>
+      {children}
+      <TagConflictDialog
+        open={Boolean(conflictState)}
+        conflicts={conflictState?.conflicts || []}
+        groups={groups}
+        sections={sections}
+        onClose={cancelConflicts}
+        onResolve={decisions => { void finishConflicts(decisions); }}
+        onImportImages={entry => { void importImages(entry); }}
+        onClearImages={entry => { void clearTagImages(entry); }}
+      />
+    </LibraryContext.Provider>
+  );
 }
 
 export function useSnapshotInfo(): { rootDir: string } {

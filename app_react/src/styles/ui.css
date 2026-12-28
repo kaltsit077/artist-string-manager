@@ -235,3 +235,31 @@
 .name-suggest-save span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .name-suggest-pop .ss-opt.name-suggest-row:hover { background: var(--accent-softer); }
 .name-suggest-pop .ss-opt.name-suggest-row.is-active { background: var(--accent-soft); }
+
+/* 词库重名冲突窗口：逐条对照并决定保留哪一个 */
+.tc-list { display: flex; flex-direction: column; gap: var(--gap-3); }
+.tc-item {
+  display: flex; flex-direction: column; gap: var(--gap-2);
+  padding: var(--gap-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel-2);
+}
+.tc-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--fs-xs); }
+.tc-index {
+  flex: 0 0 18px; height: 18px; display: grid; place-items: center;
+  border-radius: 4px; background: var(--accent-soft); color: var(--accent-down); font: 10px/1 var(--font-mono);
+}
+.tc-path { color: var(--muted); }
+.tc-name { margin-left: auto; color: var(--text); font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
+.tc-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap-2); }
+.tc-side {
+  display: flex; flex-direction: column; gap: 3px; min-width: 0;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface);
+}
+.tc-side-label { color: var(--muted); font-size: var(--fs-xs); }
+.tc-text { color: var(--text); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.tc-sub, .tc-meta { color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.tc-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.tc-actions .is-on { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-down); }
+.tc-edit {
+  display: flex; flex-direction: column; gap: var(--gap-2);
+  padding-top: var(--gap-2); border-top: 1px dashed var(--border);
+}

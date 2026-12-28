@@ -2212,6 +2212,9 @@ ipcMain.handle('prompt:commit', (_e, payload) => {
   const raw = String(data.raw || '');
   const name = String(data.name || '').trim();
   const skipDuplicates = Boolean(data.skipDuplicates);
+  // 'report'：同组重名交回渲染层统一弹窗，由用户决定保留哪条或编辑词库那条。
+  const reportConflicts = data.conflictMode === 'report';
+  const conflicts: any[] = [];
   // 跨分组去重：粘贴到新分组时，库中别的分组已有的同名词条默认按重复跳过；
   // 只有调用方显式标了 move 才把原词条（连图片）搬进目标分组。
   const dedupeAcross = Boolean(data.dedupeAcross);
@@ -2239,6 +2242,22 @@ ipcMain.handle('prompt:commit', (_e, payload) => {
     const normKey = parser.normalizeTextKey(text);
     const existing = (g.tags || []).find((t: any) => parser.normalizeTextKey(t.text) === normKey);
     if (skipDuplicates && existing) {
+      if (reportConflicts) {
+        conflicts.push({
+          key: `${target}\u0000${normKey}`,
+          group: target,
+          existingIndex: g.tags.indexOf(existing),
+          existing,
+          incoming: {
+            group: target,
+            text,
+            weight: item.weight != null && Number.isFinite(Number(item.weight)) ? w : (Number(existing.weight) || 1),
+            display_name: String(item.name || data.name || '').trim(),
+            note: String(item.zh || '').trim()
+          }
+        });
+        continue;
+      }
       if (!existing.note && item.zh && !target.startsWith('画师')) existing.note = String(item.zh).trim();
       skipped++;
       continue;
@@ -2315,7 +2334,7 @@ ipcMain.handle('prompt:commit', (_e, payload) => {
     imports.unshift(record);
     writeJsonFile(importsPath(), imports.slice(0, 200));
   }
-  return { added, skipped, moved, created, mergeSaved, rawTarget: rawSavedTo, breakdown: record.breakdown };
+  return { added, skipped, moved, created, mergeSaved, rawTarget: rawSavedTo, breakdown: record.breakdown, ...(reportConflicts ? { conflicts } : {}) };
 });
 ipcMain.handle('prompt:imports', () => readImports());
 

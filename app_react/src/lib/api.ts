@@ -307,6 +307,8 @@ export type PromptCommitPayload = {
   skipDuplicates?: boolean;
   /** 跨分组去重：库中其他分组已有同名词条时按重复处理。 */
   dedupeAcross?: boolean;
+  /** 'report'：同组重名时不写入也不静默跳过，把冲突条目回传给渲染层统一弹窗决定。 */
+  conflictMode?: 'report';
   /** 整串存到哪个分组；不传则退回「整合串」。 */
   rawTarget?: string;
 };
@@ -320,6 +322,7 @@ export type CommitResult = {
   /** 整串实际落到的分组（rawTarget 非法时会退回「整合串」）。 */
   rawTarget?: string;
   breakdown: Record<string, number>;
+  conflicts?: Array<{ key?: string; group: string; existingIndex: number; existing: any; incoming: any }>;
 };
 
 export function getApi(): ArtistApi | null {
