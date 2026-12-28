@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Crop, Download, ImagePlus, RotateCcw, X } from 'lucide-react';
 import {
   CARD_WIDTH, FRAME_FADE_H, FRAME_H_MAX, FRAME_H_MIN, TEXT_CARD_IMAGE,
@@ -31,10 +31,9 @@ import {
   useComicPeople, useComicHistory, useHistoryThumbMenu, useComicDrop,
   readImage, blobToDataUrl, downloadUrl, historyImageDataUrl
 } from './useComicShared';
-import type { ComicPreview } from './useComicShared';
 import { useComicLayout } from './ComicLayoutEditor';
 import { PictureStrip } from './PictureStrip';
-import { freeDefaultBox, transformBox, transformFromBox, type PictureTransform } from './picture-transform';
+import { freeDefaultBox, pictureBounds, transformBox, transformFromBox, type PictureTransform } from './picture-transform';
 import './comic.css';
 
 /**
@@ -70,6 +69,62 @@ function loadExportNaming(): ExportNaming {
   } catch { /* 损坏值按默认处理 */ }
   return { base: DEFAULT_EXPORT_BASE, seq: 1 };
 }
+
+/**
+ * 导出版本：勾选几个版本，导出时就一次生成几张 PNG。
+ * 每个版本只是给 `render.ts#ExportExclude` 不同的排除组合（画面层，不改编辑态）。
+ * 单勾默认版沿用原来的「名称-序号.png」；其余情况在序号后加版本后缀，方便同批文件区分。
+ */
+type ExportVersionKey = 'normal' | 'noText' | 'noMarks' | 'bare';
+type ExportVersion = { key: ExportVersionKey; label: string; fileTag: string; exclude: ExportExclude };
+const EXPORT_VERSIONS: ExportVersion[] = [
+  { key: 'normal', label: '码+文字', fileTag: '码+文字', exclude: {} },
+  { key: 'noText', label: '无文字', fileTag: '无文字', exclude: { text: true } },
+  { key: 'noMarks', label: '无码', fileTag: '无码', exclude: { marks: true } },
+  { key: 'bare', label: '全无', fileTag: '全无', exclude: { text: true, marks: true } }
+];
+const EXPORT_VERSIONS_KEY = 'image-tool-export-versions';
+const DEFAULT_EXPORT_VERSIONS: ExportVersionKey[] = ['normal'];
+const orderExportVersions = (keys: ExportVersionKey[]) =>
+  EXPORT_VERSIONS.map(item => item.key).filter(key => keys.includes(key));
+function loadExportVersions(): ExportVersionKey[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(EXPORT_VERSIONS_KEY) || 'null');
+    if (Array.isArray(raw)) {
+      const keys = orderExportVersions(raw.filter((item): item is ExportVersionKey =>
+        EXPORT_VERSIONS.some(version => version.key === item)));
+      if (keys.length) return keys;
+    }
+  } catch { /* 损坏值按默认处理 */ }
+  return DEFAULT_EXPORT_VERSIONS;
+}
+const saveExportVersions = (keys: ExportVersionKey[]) => {
+  try { localStorage.setItem(EXPORT_VERSIONS_KEY, JSON.stringify(keys)); } catch { /* 存不下也不影响本次导出 */ }
+};
+/** 导出文件名：单勾「码+文字」保持 名称-序号.png；多选或勾了其它版本时追加「-版本」后缀。 */
+const exportVersionFileName = (naming: ExportNaming, version: ExportVersion, multiple: boolean) =>
+  version.key === 'normal' && !multiple
+    ? exportFileNameOf(naming)
+    : `${cleanExportBase(naming.base)}-${exportSeqText(naming.seq)}-${version.fileTag}.png`;
+
+/** 导出预览里的一个版本：同一批里的文件名与序号一致，只靠版本后缀区分。 */
+type ExportPreviewItem = {
+  key: ExportVersionKey;
+  label: string;
+  src: string;
+  blob: Blob;
+  fileName: string;
+  width: number;
+  height: number;
+};
+
+/** 图片工具画布尺寸范围：宽高输入与底边拖动共用。 */
+const CANVAS_MIN = 64;
+const CANVAS_MAX = 16384;
+const clampCanvasHeight = (value: number) => Math.max(CANVAS_MIN, Math.min(CANVAS_MAX, Math.round(value)));
+
+/** 拖动画布底边时的临时状态：松手才写入画布，拖动中只画压暗区与吸附读数，画板不重排。 */
+type CanvasResizeDrag = { startY: number; startHeight: number; scale: number; height: number; snapLabel: string };
 
 /** 预览里一次只开一个就地编辑：字段决定写回 card 的位置（评论的就地编辑由 ComicComments 自管）。 */
 type InlineEdit =
@@ -114,12 +169,20 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     src: string; label: string; commit: (avatar: string) => void;
   } | null>(null);
   const [multiplier, setMultiplier] = useState<1 | 2 | 4>(2);
-  /** 导出时可多选排除图片上的文字图层与打码；只影响导出渲染，不改动编辑态。 */
-  const [exportExclude, setExportExclude] = useState<ExportExclude>({ text: false, marks: false });
-  const toggleExportExclude = (key: 'text' | 'marks') =>
-    setExportExclude(prev => ({ ...prev, [key]: !prev[key] }));
-  const exportExcludeLabel = [exportExclude.text ? '不带文字' : '', exportExclude.marks ? '不带打码' : ''].filter(Boolean).join('、');
-  const [preview, setPreview] = useState<ComicPreview | null>(null);
+  /** 导出时勾选的版本（可多选）：一次导出按选中的每个版本各渲染一张 PNG；只影响导出，不改编辑态。 */
+  const [exportVersions, setExportVersions] = useState<ExportVersionKey[]>(loadExportVersions);
+  const selectedVersions = useMemo(() => EXPORT_VERSIONS.filter(item => exportVersions.includes(item.key)), [exportVersions]);
+  const toggleExportVersion = (key: ExportVersionKey) => setExportVersions(prev => {
+    const next = orderExportVersions(prev.includes(key) ? prev.filter(item => item !== key) : [...prev, key]);
+    saveExportVersions(next);
+    return next;
+  });
+  /** 导出预览：选中一个或多个版本，一次预览、一次下载。 */
+  const [previews, setPreviews] = useState<ExportPreviewItem[]>([]);
+  const [previewKey, setPreviewKey] = useState<ExportVersionKey | null>(null);
+  /** 正在渲染导出预览（多版本时逐张渲染，按钮给进度避免连点）。 */
+  const [renderingExport, setRenderingExport] = useState(false);
+  const activePreview = previews.find(item => item.key === previewKey) ?? previews[0] ?? null;
   const [exportNaming, setExportNaming] = useState<ExportNaming>(loadExportNaming);
   /** 序号输入框正在编辑时保留原始数字串（失焦才补齐三位并写回）。 */
   const [seqDraft, setSeqDraft] = useState<string | null>(null);
@@ -218,6 +281,63 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     live: liveHook.live
   }) : null, [imageCanvas, pictures, textLayers.layers, marksHook.marks, liveHook.live]);
 
+  // ===== 图片工具：画布底边收放（投影、吸附与拖动状态） =====
+  const imageStageRef = useRef<HTMLDivElement>(null);
+  const [imageStageBox, setImageStageBox] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = imageStageRef.current;
+    if (tool !== 'image' || !el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      setImageStageBox(prev => (Math.abs(prev.w - rect.width) < 0.5 && Math.abs(prev.h - rect.height) < 0.5
+        ? prev : { w: rect.width, h: rect.height }));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [tool]);
+
+  /** 画布在画板里的投影：底边把手与吸附读数都按它换算，视图缩放 / 平移后仍贴着真实画布边界。 */
+  const canvasProjection = useMemo(() => {
+    if (tool !== 'image' || !imageCanvas || !imageStageBox.w || !imageStageBox.h) return null;
+    const base = Math.min(imageStageBox.w / Math.max(1, imageCanvas.w), imageStageBox.h / Math.max(1, imageCanvas.h));
+    const scale = Math.max(0.0001, base * stageView.view.zoom);
+    const left = imageStageBox.w / 2 + stageView.view.panX - imageCanvas.w * scale / 2;
+    const top = imageStageBox.h / 2 + stageView.view.panY - imageCanvas.h * scale / 2;
+    return { scale, left, top, width: imageCanvas.w * scale, height: imageCanvas.h * scale };
+  }, [tool, imageCanvas, imageStageBox, stageView.view]);
+
+  /** 画布吸附目标：各层图片外接底边（含旋转）与内容最低边，拖动与「贴合内容底部」共用一份几何。 */
+  const canvasContentEdges = useMemo(() => {
+    if (tool !== 'image' || !imageCanvas) return null;
+    const bottoms: Array<{ height: number; index: number }> = [];
+    pictures.forEach((picture, index) => {
+      if (!picture.transform) return;
+      const box = pictureBounds(picture.transform, imageCanvas.w, imageCanvas.h);
+      bottoms.push({ height: box.y + box.h, index });
+    });
+    if (!bottoms.length) return null;
+    const contentHeight = Math.max(...bottoms.map(item => item.height));
+    const edges: Array<{ height: number; label: string }> = [];
+    for (const item of bottoms) {
+      const height = Math.round(item.height);
+      if (edges.some(edge => edge.height === height)) continue;
+      edges.push({
+        height,
+        label: Math.abs(item.height - contentHeight) < 1 ? '贴合内容底部' : `第 ${item.index + 1} 层底边`
+      });
+    }
+    return { contentHeight: clampCanvasHeight(contentHeight), edges };
+  }, [tool, imageCanvas, pictures]);
+
+  const [canvasResize, setCanvasResize] = useState<CanvasResizeDrag | null>(null);
+  const canvasResizeRef = useRef<CanvasResizeDrag | null>(null);
+  const setCanvasResizeDrag = (next: CanvasResizeDrag | null) => {
+    canvasResizeRef.current = next;
+    setCanvasResize(next);
+  };
+
   /** 进入图片工具（或从卡片切过来）时：定画布、把每层缺失的摆放框固化成显式 transform，之后排序不跳。 */
   useEffect(() => {
     if (tool !== 'image') return;
@@ -237,7 +357,10 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     }
   }, [tool, pictures, sizes, canvasSize]);
 
-  /** 改画布尺寸只换取景范围：把各层当前像素框按新画布重算百分比，图片不跟着缩放或拉伸。 */
+  /**
+   * 改画布尺寸只换取景范围：各层图片按像素位置重算百分比（不缩放、不拉伸）；
+   * 文字图层与打码是画幅百分比，按同样比例换算回原像素位置，换画布高后不会跟着漂。
+   */
   const changeCanvasSize = (next: { w: number; h: number } | null) => {
     if (!imageCanvas || !imageScene || sizes.length !== pictures.length) {
       setCanvasSize(next);
@@ -252,6 +375,19 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     setPictures(prev => prev.map((picture, index) => boxes[index]
       ? { ...picture, transform: transformFromBox(boxes[index], target.w, target.h, picture.transform?.rotate ?? 0) }
       : picture));
+    const ratioX = imageCanvas.w / Math.max(1, target.w);
+    const ratioY = imageCanvas.h / Math.max(1, target.h);
+    if (ratioX !== 1 || ratioY !== 1) {
+      textLayers.setLayers(prev => prev.length
+        ? prev.map(layer => ({ ...layer, x: layer.x * ratioX, y: layer.y * ratioY }))
+        : prev);
+      marksHook.setMarks(prev => prev.length
+        ? prev.map(mark => ({
+            ...mark,
+            points: mark.points.map(point => ({ x: point.x * ratioX, y: point.y * ratioY }))
+          }))
+        : prev);
+    }
     setCanvasSize(target);
   };
   /** 「画布 = 首图」：用首图当前的取景尺寸重置画布，各层像素位置不变。 */
@@ -259,6 +395,50 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     if (!sizes[0] || !pictures[0]) return;
     const base = pictureSourceSize(sizes[0], pictures[0].crop);
     if (base.w > 0 && base.h > 0) changeCanvasSize({ w: base.w, h: base.h });
+  };
+  /** 「贴合内容底部」：把画布高收到图层内容最低边（去掉下方空白；内容比画布高则一起露出）。 */
+  const fitCanvasToContent = () => {
+    if (!imageCanvas || !canvasContentEdges) return;
+    changeCanvasSize({ w: imageCanvas.w, h: canvasContentEdges.contentHeight });
+  };
+  /** 拖动画面底边：只改画布高，接近内容 / 某层底边时自动吸附；松手才真正写入画布。 */
+  const startCanvasResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || !imageCanvas || !canvasProjection) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setCanvasResizeDrag({
+      startY: event.clientY, startHeight: imageCanvas.h, scale: canvasProjection.scale,
+      height: imageCanvas.h, snapLabel: ''
+    });
+  };
+  const moveCanvasResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = canvasResizeRef.current;
+    if (!drag) return;
+    event.preventDefault();
+    let height = clampCanvasHeight(drag.startHeight + (event.clientY - drag.startY) / drag.scale);
+    let snapLabel = '';
+    let best = 9 / Math.max(0.0001, drag.scale);
+    for (const edge of canvasContentEdges?.edges ?? []) {
+      const distance = Math.abs(height - edge.height);
+      if (distance <= best) {
+        best = distance;
+        height = clampCanvasHeight(edge.height);
+        snapLabel = edge.label;
+      }
+    }
+    setCanvasResizeDrag({ ...drag, height, snapLabel });
+  };
+  const endCanvasResize = (event: ReactPointerEvent<HTMLDivElement>, cancelled = false) => {
+    const drag = canvasResizeRef.current;
+    if (!drag) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setCanvasResizeDrag(null);
+    if (!cancelled && imageCanvas && drag.height !== imageCanvas.h) {
+      changeCanvasSize({ w: imageCanvas.w, h: drag.height });
+    }
   };
 
   /** 自动排列：把当前图层按顺序拼成一列或一行，并把画布设成拼好的像素尺寸；之后仍可逐层自由微调。 */
@@ -595,7 +775,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const applyPublisher = (person: ComicPerson) => { patchCard({ username: person.name, avatar: person.avatar }); upsertPerson(person); };
 
   /** 导出内容就是卡片本身：圆角外透明，不带预览页的灰底。 */
-  const buildComicCard = (images: ComicPicture[] = pictures, factor = multiplier, exclude = exportExclude) => renderComicCard({
+  const buildComicCard = (images: ComicPicture[] = pictures, factor = multiplier, exclude?: ExportExclude) => renderComicCard({
     ...card, images, textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live
   }, factor, exclude);
   /** 就地编辑收口：回车或失焦存回，Esc 丢弃（先置取消标记，避免卸载时 blur 又存一遍）。 */
@@ -677,52 +857,73 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
       setSending('');
     }
   };
-  // ===== 共用：导出预览与下载（三个模板同一套命名与序号） =====
-  const openPreview = async () => {
-    if (!exportReady) return;
-    const base = cleanExportBase(exportNaming.base);
-    const seq = seqDraft !== null ? Math.max(1, Math.floor(Number(seqDraft) || 1)) : exportNaming.seq;
-    if (seqDraft !== null) setSeqDraft(null);
-    if (base !== exportNaming.base || seq !== exportNaming.seq) patchExportNaming({ base, seq });
-    const fileName = exportFileNameOf({ base, seq });
-    let rendered: { blob: Blob; width: number; height: number };
-    if (tool === 'comic') {
-      rendered = await buildComicCard(pictures, multiplier, exportExclude);
-    } else if (tool === 'image') {
-      rendered = await renderImageScene(imageSceneData(true), multiplier, exportExclude);
-    } else {
-      rendered = await renderTextCard({
-        image: textImage, pictures, fit: textFit, scale: textScale, x: textPos.x, y: textPos.y,
-        textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live,
-        avatar: card.avatar, username: card.username, title: card.title, body: card.body, likedBy: likers,
-        comments: liveHook.live.enabled ? [] : card.comments
-      }, multiplier, exportExclude);
-    }
-    setPreview({ src: await blobToDataUrl(rendered.blob), blob: rendered.blob, fileName, width: rendered.width, height: rendered.height });
+  // ===== 共用：导出预览与下载（三个模板同一套命名、序号与版本勾选） =====
+  /** 按当前模板与排除组合渲染一张导出图：三个模板共用这一条入口，openPreview / 批量合成同源。 */
+  const renderExportImage = (exclude: ExportExclude) => {
+    if (tool === 'comic') return buildComicCard(pictures, multiplier, exclude);
+    if (tool === 'image') return renderImageScene(imageSceneData(true), multiplier, exclude);
+    return renderTextCard({
+      image: textImage, pictures, fit: textFit, scale: textScale, x: textPos.x, y: textPos.y,
+      textLayers: textLayers.layers, marks: marksHook.marks, live: liveHook.live,
+      avatar: card.avatar, username: card.username, title: card.title, body: card.body, likedBy: likers,
+      comments: liveHook.live.enabled ? [] : card.comments
+    }, multiplier, exclude);
   };
-  const downloadPreview = () => {
-    if (!preview) return;
-    const url = URL.createObjectURL(preview.blob);
-    downloadUrl(url, preview.fileName);
+  const triggerDownload = (blob: Blob, fileName: string) => {
+    const url = URL.createObjectURL(blob);
+    downloadUrl(url, fileName);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const openPreview = async () => {
+    if (!exportReady || !selectedVersions.length || renderingExport) return;
+    setRenderingExport(true);
+    try {
+      const base = cleanExportBase(exportNaming.base);
+      const seq = seqDraft !== null ? Math.max(1, Math.floor(Number(seqDraft) || 1)) : exportNaming.seq;
+      if (seqDraft !== null) setSeqDraft(null);
+      if (base !== exportNaming.base || seq !== exportNaming.seq) patchExportNaming({ base, seq });
+      const multiple = selectedVersions.length > 1;
+      const items: ExportPreviewItem[] = [];
+      for (const version of selectedVersions) {
+        const rendered = await renderExportImage(version.exclude);
+        items.push({
+          key: version.key, label: version.label, src: await blobToDataUrl(rendered.blob),
+          blob: rendered.blob, fileName: exportVersionFileName({ base, seq }, version, multiple),
+          width: rendered.width, height: rendered.height
+        });
+      }
+      setPreviews(items);
+      setPreviewKey(items[0]?.key ?? null);
+    } finally {
+      setRenderingExport(false);
+    }
+  };
+  /** 一次下载当前选中的全部版本；同一组的多个版本共用这次序号，下一组序号加一。 */
+  const downloadPreviews = async () => {
+    if (!previews.length) return;
+    for (let i = 0; i < previews.length; i++) {
+      triggerDownload(previews[i].blob, previews[i].fileName);
+      if (i < previews.length - 1) await new Promise(resolve => setTimeout(resolve, 180));
+    }
     advanceExportSeq();
   };
-  /** 漫画卡「批量合成」：逐张按当前文件名与序号导出，每张实际下载后序号加一。 */
+  /** 漫画卡「批量合成」：每张图按勾选的每个版本各导出一张，同一张图的版本共用序号、下一张加一。 */
   const exportBatch = async () => {
-    if (!batch.length) return;
+    if (!batch.length || !selectedVersions.length) return;
+    const multiple = selectedVersions.length > 1;
     const base = cleanExportBase(exportNaming.base);
     let seq = seqDraft !== null ? Math.max(1, Math.floor(Number(seqDraft) || 1)) : exportNaming.seq;
     setSeqDraft(null);
     if (base !== exportNaming.base) patchExportNaming({ base });
     for (let i = 0; i < batch.length; i++) {
-      const { blob } = await buildComicCard([{ src: batch[i] }], multiplier, exportExclude);
-      const url = URL.createObjectURL(blob);
-      downloadUrl(url, exportFileNameOf({ base, seq }));
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      for (const version of selectedVersions) {
+        const { blob } = await buildComicCard([{ src: batch[i] }], multiplier, version.exclude);
+        triggerDownload(blob, exportVersionFileName({ base, seq }, version, multiple));
+        await new Promise(resolve => setTimeout(resolve, 180));
+      }
       seq += 1;
       setExportNaming({ base, seq });
       saveExportNaming({ base, seq });
-      await new Promise(resolve => setTimeout(resolve, 180));
     }
   };
 
@@ -887,11 +1088,18 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
           {imageCanvas ? <>
             <div className="comic-inline">
               {(['w', 'h'] as const).map(key => <label key={key}>{key === 'w' ? '画布宽' : '画布高'}
-                <NumberInput min={64} max={8192} value={imageCanvas[key]}
+                <NumberInput min={CANVAS_MIN} max={CANVAS_MAX} value={imageCanvas[key]}
                   onChange={value => changeCanvasSize({ ...imageCanvas, [key]: Math.round(value) })}/></label>)}
               <button type="button" className="ghost small" onClick={resetCanvasToBase}>适应首图尺寸</button>
             </div>
-            <p className="comic-hint">画布就是导出范围；改宽高只换取景范围，各图层保持原来的像素位置与大小，不跟着拉伸。首图 / 切换图片或「自动排列」会重定画布尺寸。</p>
+            <div className="comic-inline">
+              <button type="button" className="ghost small" disabled={!imageReady || !canvasContentEdges
+                || canvasContentEdges.contentHeight === imageCanvas.h}
+                title="把画布高收到最下层图片的底边，去掉下方空白；之后还能继续拖动画面底边微调"
+                onClick={fitCanvasToContent}>贴合内容底部</button>
+              {canvasContentEdges && <span className="comic-canvas-content-h">内容底边 {canvasContentEdges.contentHeight} px</span>}
+            </div>
+            <p className="comic-hint">画布就是导出范围；直接上下拖动画面底边可收放画布高，靠近内容 / 图层底边会自动吸附，双击底边把手等同于「贴合内容底部」。改宽高只换取景范围，各图层、文字与打码都保持原来的像素位置与大小，不跟着拉伸。首图 / 切换图片或「自动排列」会重定画布尺寸。</p>
           </> : <p className="comic-hint">导入图片后这里显示画布尺寸。</p>}
         </section>
         <section className="comic-fields">
@@ -981,8 +1189,10 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
         {tool === 'comic' && <section className="comic-fields">
           <h2>批量合成</h2>
           <label className={`comic-file-dropzone${drop.target === 'batch' ? ' is-drag-over' : ''}`} onDragOver={e => drop.over(e, 'batch')} onDragLeave={e => drop.leave(e, 'batch')} onDrop={e => void drop.drop(e, 'batch', async files => setBatch(await Promise.all(files.map(readImage))))}><span>{batch.length ? `已选择 ${batch.length} 张 · 点击更换或拖入图片` : '点击选择多张图片，或直接拖入多张'}</span><input type="file" accept="image/*" multiple onChange={async e => setBatch(await Promise.all(Array.from(e.target.files || []).map(readImage)))}/></label>
-          <p className="comic-hint">{batch.length ? `已选择 ${batch.length} 张。批量导出会逐张下载 PNG。` : '使用同一套文字和评论，为多张漫画分别导出。'}</p>
-          <button type="button" className="ghost" disabled={!batch.length} onClick={() => void exportBatch()}><Download size={15}/> 导出全部</button>
+          <p className="comic-hint">{batch.length
+            ? `已选择 ${batch.length} 张${selectedVersions.length ? `，按勾选的 ${selectedVersions.length} 个导出用版本导出（共 ${batch.length * selectedVersions.length} 张 PNG）` : '；请先在底部勾选至少一个导出版本'}。`
+            : '使用同一套文字和评论，为多张漫画分别导出；每张都会按底部勾选的版本分别出图。'}</p>
+          <button type="button" className="ghost" disabled={!batch.length || !selectedVersions.length} onClick={() => void exportBatch()}><Download size={15}/> 导出全部</button>
         </section>}
       </> }] : [])
   ];
@@ -1079,19 +1289,19 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             </select>
             {tool === 'image' && <span className="comic-bench-export-size">{imageCanvas ? `${imageCanvas.w * multiplier} × ${imageCanvas.h * multiplier} px` : '尚未载入图片'}</span>}
           </label>
-          <div className="comic-export-exclude" role="group" aria-label="导出时排除的画面内容"
-            title="可多选，只影响本次导出的画面；编辑区里的文字与打码仍保留。勾选「不带打码」时正文 ||…|| 会露出原文">
-            <span className="comic-export-exclude-label">导出排除</span>
-            <label className={`comic-export-check${exportExclude.text ? ' is-on' : ''}`}>
-              <input type="checkbox" checked={exportExclude.text} onChange={() => toggleExportExclude('text')}/>
-              不带文字
-            </label>
-            <label className={`comic-export-check${exportExclude.marks ? ' is-on' : ''}`}>
-              <input type="checkbox" checked={exportExclude.marks} onChange={() => toggleExportExclude('marks')}/>
-              不带打码
-            </label>
+          <div className="comic-export-versions" role="group" aria-label="选择要导出的版本"
+            title="可多选：勾几个版本，导出时就一次生成几张 PNG（同一序号，文件名带版本后缀）；只影响导出，编辑区里的文字与打码仍保留，无码时正文 ||…|| 会露出原文">
+            <span className="comic-export-versions-label">导出版本</span>
+            {EXPORT_VERSIONS.map(version => <label key={version.key}
+              className={`comic-export-check${exportVersions.includes(version.key) ? ' is-on' : ''}`}>
+              <input type="checkbox" checked={exportVersions.includes(version.key)}
+                onChange={() => toggleExportVersion(version.key)}/>
+              {version.label}
+            </label>)}
           </div>
-          <button type="button" className="primary" disabled={!exportReady} onClick={() => void openPreview()}><Download size={15}/> 导出 PNG</button>
+          <button type="button" className="primary" disabled={!exportReady || !selectedVersions.length || renderingExport}
+            onClick={() => void openPreview()}><Download size={15}/>
+            {renderingExport ? '正在生成预览…' : `导出 PNG${selectedVersions.length > 1 ? ` · ${selectedVersions.length} 版` : ''}`}</button>
           {tool === 'image' && <div className="comic-bench-footer-row">
             <button type="button" className="ghost" disabled={!imageReady || Boolean(sending)} title="按当前画布把这一帧烘成一张新图，替换为卡片主图（各层取景与摆放都保留在合成结果里）"
               onClick={() => void sendTo('comic')}>{sending === 'comic' ? '正在生成…' : '用作漫画主图'}</button>
@@ -1205,7 +1415,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             ? `min(100%, 980px, calc(${(imageCanvas.w / imageCanvas.h).toFixed(4)} * (100vh - 220px)))`
             : 'min(100%, 360px)'
         }}>
-          <div className={`image-stage${!pictures.length ? ' is-empty' : ''}${drop.target === 'image' ? ' is-drag-over' : ''}`}
+          <div ref={imageStageRef} className={`image-stage${!pictures.length ? ' is-empty' : ''}${drop.target === 'image' ? ' is-drag-over' : ''}${canvasResize ? ' is-resizing' : ''}`}
             style={imageCanvas ? { aspectRatio: `${imageCanvas.w} / ${imageCanvas.h}` } : { aspectRatio: '3 / 4' }}
             onDragOver={e => drop.over(e, 'image')}
             onDragLeave={e => drop.leave(e, 'image')}
@@ -1233,6 +1443,39 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
               onEditText={id => { selectText(id); textLayers.setEditingId(id); }}
               onTextChange={(id, text) => textLayers.patch(id, { text })}
               onEndEdit={() => textLayers.setEditingId(null)} />}
+            {imageReady && imageCanvas && canvasProjection && !marksHook.brushing && <>
+              <div className={`canvas-resize-handle${canvasResize ? ' is-dragging' : ''}`}
+                role="separator" aria-orientation="horizontal" aria-label="拖动调整画布高度，自动吸附内容底边"
+                title="上下拖动调整画布高，靠近内容 / 图层底边自动吸附；双击贴合内容底部"
+                style={{
+                  left: canvasProjection.left,
+                  top: Math.max(0, canvasProjection.top + (canvasResize ? canvasResize.height * canvasProjection.scale : canvasProjection.height) - 12),
+                  width: Math.max(24, canvasProjection.width)
+                }}
+                onPointerDown={startCanvasResize} onPointerMove={moveCanvasResize}
+                onPointerUp={event => endCanvasResize(event)}
+                onPointerCancel={event => endCanvasResize(event, true)}
+                onDoubleClick={fitCanvasToContent}>
+                <span className="canvas-resize-grip" aria-hidden="true"/>
+              </div>
+              {canvasResize && (() => {
+                const scale = canvasProjection.scale;
+                const lineTop = canvasProjection.top + canvasResize.height * scale;
+                const bottom = canvasProjection.top + canvasProjection.height;
+                return <>
+                  {lineTop < bottom && <div className="canvas-resize-shade" style={{
+                    left: canvasProjection.left, top: lineTop,
+                    width: canvasProjection.width, height: bottom - lineTop
+                  }}/>}
+                  <div className="canvas-resize-guide" data-snap={canvasResize.snapLabel ? 'on' : undefined}
+                    style={{ left: canvasProjection.left, top: lineTop, width: canvasProjection.width }}>
+                    <span className="canvas-resize-readout" style={{ top: lineTop < 48 ? 8 : -30 }}>
+                      {canvasResize.snapLabel ? `${canvasResize.snapLabel} · ${canvasResize.height} px` : `画布高 ${canvasResize.height} px`}
+                    </span>
+                  </div>
+                </>;
+              })()}
+            </>}
           </div>
         </div>}
 
@@ -1331,16 +1574,24 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
       </ComicWorkbench>
     </div>
 
-    <Modal open={Boolean(preview)} title="导出预览"
+    <Modal open={previews.length > 0} title="导出预览"
       subtitle={`${tool === 'image'
-        ? `${croppedCount ? '含裁剪取景' : '完整画面'}${pictures.length > 1 ? ` · ${pictures.length} 张图层` : ''} · ${preview?.width ?? 0} × ${preview?.height ?? 0} px${preview?.fileName ? ` · ${preview.fileName}` : ''}`
-        : `只导出卡片本身 · ${preview?.width ?? 0} × ${preview?.height ?? 0} px${preview?.fileName ? ` · ${preview.fileName}` : ''}`}${exportExcludeLabel ? ` · 已排除：${exportExcludeLabel}` : ''}`}
-      onClose={() => setPreview(null)} size="md"
+        ? `${croppedCount ? '含裁剪取景' : '完整画面'}${pictures.length > 1 ? ` · ${pictures.length} 张图层` : ''} · ${activePreview?.width ?? 0} × ${activePreview?.height ?? 0} px${activePreview ? ` · ${activePreview.label} · ${activePreview.fileName}` : ''}`
+        : `只导出卡片本身 · ${activePreview?.width ?? 0} × ${activePreview?.height ?? 0} px${activePreview ? ` · ${activePreview.label} · ${activePreview.fileName}` : ''}`}${previews.length > 1 ? ` · 共 ${previews.length} 个版本` : ''}`}
+      onClose={() => { setPreviews([]); setPreviewKey(null); }} size="md"
       footer={<>
-        <button type="button" className="ghost" onClick={() => setPreview(null)}>关闭</button>
-        <button type="button" className="primary" disabled={!preview} onClick={downloadPreview}><Download size={15}/> 下载 PNG</button>
+        <button type="button" className="ghost" onClick={() => { setPreviews([]); setPreviewKey(null); }}>关闭</button>
+        <button type="button" className="primary" disabled={!previews.length} onClick={() => void downloadPreviews()}><Download size={15}/>
+          {previews.length > 1 ? `下载全部（${previews.length} 张 PNG）` : '下载 PNG'}</button>
       </>}>
-      {preview && <div className={`comic-export-preview${tool === 'image' ? ' image-export' : ''}`}><img src={preview.src} alt="导出预览"/></div>}
+      {previews.length > 1 && <div className="comic-export-tabs" role="tablist" aria-label="切换预览版本">
+        {previews.map(item => <button key={item.key} type="button" role="tab" aria-selected={activePreview?.key === item.key}
+          className={`comic-export-tab${activePreview?.key === item.key ? ' is-on' : ''}`}
+          onClick={() => setPreviewKey(item.key)}>{item.label}</button>)}
+      </div>}
+      {activePreview && <div className={`comic-export-preview${tool === 'image' ? ' image-export' : ''}`}>
+        <img src={activePreview.src} alt={`导出预览：${activePreview.label}`}/>
+      </div>}
     </Modal>
 
     <ImageCropDialog open={cropTarget != null}

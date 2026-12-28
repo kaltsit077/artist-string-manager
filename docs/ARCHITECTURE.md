@@ -279,13 +279,23 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 
 `ComicCardView` 的漫画卡预览 `.comic-caption` 里，标题 `<strong>` 与正文 `<p>` 由「双击进入 `startInline`」改为**单击直接编辑**（仍共用 `inlineEdit` / `commitEdit`：标题 Enter、正文 Ctrl/⌘+Enter 或失焦存回，Esc 丢弃）。标题或正文清空时显示「点击添加标题 / 点击添加正文」占位，保证不再依赖右栏也能重新写回；占位只在预览 DOM，不进 `card` 数据与导出。右栏「内容」页签移除「动态内容」的标题 / 正文输入框，正文 `||…||` 纸面马赛克说明挪到「打码」页签；发布者、点赞者、收藏 / 点赞数量仍留在「内容」页签。
 
-## 导出排除层：不带文字 / 不带打码（2026-12-25）
+## 导出版本：一次勾选多版本并批量导出（2026-12-29）
 
-右栏底部导出区（`.comic-export-exclude`）提供「不带文字」「不带打码」两个可多选复选，三模板统一；只影响本次导出的渲染，编辑区里的文字图层与涂抹打码仍保留可继续编辑。
+右栏底部导出区（`.comic-export-versions`）把原来的「导出排除」两项复选升级为「导出版本」四个复选：`码+文字`（默认）、`无文字`（排除图片文字图层）、`无码`（排除涂抹打码与正文 `||…||`）、`全无`（两者都排除），可多选，三模板统一；只影响本次导出的渲染，编辑区里的文字与打码仍保留。勾选状态存 `localStorage['image-tool-export-versions']`（清空时不持久化，下次回默认）。
 
-- **唯一实现在 `render.ts`**：`ExportExclude` + `filterExportData` 把 `textLayers` / `marks` 置空，三个导出函数 `renderComicCard` / `renderTextCard` / `renderImageScene` 都接第三参 `exclude`，因此 `openPreview`（三模板）与漫画卡 `exportBatch` 共用同一过滤口径，预览与下载、批量导出一致；`paintScene` 与 `CanvasStage` 不变，不新增第二套绘制链路。
-- **「不带打码」同时让正文 `||…||` 露出原文**：三个导出函数内共 5 处 `paperMosaic`（漫画卡标题/正文/评论、文字卡正文）以 `if (!exclude?.marks)` 门控；`plainText` 排版本就去掉 `||` 标记、只决定盖码位置，故不盖即显示原文。
+- **唯一实现在 `render.ts`**：`ExportExclude` + `filterExportData` 把 `textLayers` / `marks` 置空，三个导出函数 `renderComicCard` / `renderTextCard` / `renderImageScene` 都接第三参 `exclude`；四个版本只是 `exportVersions` 的四种组合。`ComicCardView#renderExportImage` 是唯一渲染入口，`openPreview`（三模板）与漫画卡 `exportBatch` 共用同一过滤口径。
+- **「无码」同时让正文 `||…||` 露出原文**：三个导出函数内共 5 处 `paperMosaic`（漫画卡标题/正文/评论、文字卡正文）以 `if (!exclude?.marks)` 门控；`plainText` 排版本就去掉 `||` 标记、只决定盖码位置，故不盖即显示原文。
+- **预览与下载**：`openPreview` 按选中版本顺序逐张渲染成 `ExportPreviewItem[]`；预览弹窗多版本时顶部 `.comic-export-tabs` 切换要看哪一版，底部按钮变成「下载全部（N 张 PNG）」；`downloadPreviews` 逐张触发下载（间隔 180ms），整组下载完序号加一。
+- **命名**：`exportVersionFileName`：只勾 `码+文字` 时沿用 `名称-序号.png`；勾了其它版本或多选时在序号后加 `-版本`（`名称-011-无文字.png`、`名称-011-全无.png`），同组多版本共用同一序号。漫画卡「批量合成」每张图按选中版本集各导一张、同一张图共用序号、下一张序号加一。
 - **覆盖范围**：只排除图片上的文字图层与涂抹打码；漫画卡/文字卡的发布者名、标题、正文、评论、点赞名单与直播外观照常导出。`sendTo`（图片工具传到卡片）属编辑态传递，不走排除参数。
+
+## 图片工具：画布底边拖动吸附与「贴合内容底部」（2026-12-29）
+
+图片工具画布不再是纯数字输入：画布下沿有一条 `.canvas-resize-handle` 把手，上下拖动可收放画布高，靠近图层 / 内容底边自动吸附；右栏「画布」显示「内容底边 N px」与「贴合内容底部」按钮。解决的是「裁完几张图后不知道拼起来多高、画布下方留一大段空白」的问题（拖到内容底边附近会吸住，双击把手等同「贴合内容底部」）。
+
+- **几何唯一**：`picture-transform.ts#pictureBounds(transform, w, h)` 算含旋转的外接矩形（之前 `pictureRects` 在 freeLayout 下只算未旋转框）；`ComicCardView#canvasContentEdges` 汇总各层底边与内容最低边，拖动吸附、按钮「贴合内容底部」、读数共用这一份。
+- **拖动不重排画板**：`.image-stage` 的宽高比跟着画布尺寸走，改画布中途会触发整个画板重排；因此拖动只更新 `canvasResize`（压暗将被裁掉的区域 + 吸附读数 `.canvas-resize-guide`），松手才调 `changeCanvasSize` 一次写入。把手位置由 `canvasProjection` 按 `.image-stage` 实测尺寸与 `StageView` 换算（缩放 / 平移视图下也贴真实画布边界），吸附阈值 9 CSS px；打码涂抹时隐藏把手避免抢指针。
+- **`changeCanvasSize` 保持像素位置**：除各层图片外，文字图层与打码的点位是画幅百分比，现在按 `旧尺寸 / 新尺寸` 同步换算，换画布高后不会跟着漂。画布尺寸范围 `CANVAS_MIN 64` / `CANVAS_MAX 16384`（宽高输入与底边拖动共用）。
 
 ## 直播外观（图片创作可选覆层）
 

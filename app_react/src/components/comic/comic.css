@@ -448,9 +448,9 @@
 }
 .comic-bench-export select { width: 100%; }
 .comic-bench-export-size { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
-/* 导出排除：两项可任意多选，只影响本次导出渲染，不改编辑态 */
-.comic-export-exclude { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-2); font-size: var(--fs-sm); color: var(--text-2); }
-.comic-export-exclude-label { flex: none; color: var(--muted); font-size: var(--fs-xs); }
+/* 导出版本：勾几个版本就一次导出几张 PNG，只影响导出渲染，不改编辑态 */
+.comic-export-versions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-2); font-size: var(--fs-sm); color: var(--text-2); }
+.comic-export-versions-label { flex: none; color: var(--muted); font-size: var(--fs-xs); }
 .comic-export-check {
   display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto;
   height: var(--h-sm); padding: 0 9px; border: 1px solid var(--border); border-radius: var(--r-sm);
@@ -460,6 +460,14 @@
 .comic-export-check.is-on { border-color: var(--accent-line); background: var(--accent-softer); color: var(--accent-down); }
 .comic-export-check input { width: 13px; height: 13px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .comic-bench-footer > .primary, .comic-bench-footer > .ghost { width: 100%; }
+/* 导出预览：多版本时顶部切换要看哪一版，底部一次下载全部 */
+.comic-export-tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--gap-2); margin-bottom: var(--gap-3); }
+.comic-export-tab {
+  height: var(--h-sm); padding: 0 12px; border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--surface-2); color: var(--text-2); font: inherit; font-size: var(--fs-sm); cursor: pointer;
+}
+.comic-export-tab:hover { border-color: var(--border-strong); }
+.comic-export-tab.is-on { border-color: var(--accent-line); background: var(--accent-softer); color: var(--accent-down); }
 .comic-bench-footer-row { display: flex; flex-wrap: wrap; gap: var(--gap-2); }
 .comic-bench-footer-row > button { flex: 1 1 110px; height: var(--h-sm); padding: 0 10px; font-size: var(--fs-sm); }
 
@@ -478,6 +486,39 @@
   position: absolute; inset: 0; display: grid; place-items: center;
   color: var(--muted); font-size: var(--fs-sm);
 }
+/* 画布底边把手：贴在画布下沿，上下拖动收放画布高；拖时压暗将被裁掉的区域并显示吸附读数。
+   位置由 ComicCardView 按视图缩放换算后内联给出，缩放视图下也贴着真实画布底边。 */
+.canvas-resize-handle {
+  position: absolute; z-index: 6; height: 12px; display: flex; align-items: flex-end; justify-content: center;
+  cursor: ns-resize; touch-action: none;
+}
+.canvas-resize-handle::before {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+  background: color-mix(in srgb, var(--accent) 62%, transparent); opacity: .55; transition: opacity .12s ease;
+}
+.canvas-resize-handle:hover::before, .canvas-resize-handle.is-dragging::before { opacity: 1; height: 3px; }
+.canvas-resize-grip {
+  position: relative; width: 42px; max-width: 72%; height: 7px; margin-bottom: 2px;
+  border-radius: 999px; background: var(--surface); border: 1px solid var(--accent-line);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .28);
+}
+.canvas-resize-grip::after {
+  content: ''; position: absolute; left: 50%; top: 50%; width: 18px; height: 2px; margin: -1px 0 0 -9px;
+  border-radius: 2px; background: var(--accent);
+}
+.canvas-resize-handle.is-dragging .canvas-resize-grip { background: var(--accent); border-color: var(--accent); }
+.canvas-resize-handle.is-dragging .canvas-resize-grip::after { background: var(--on-accent); }
+.canvas-resize-shade { position: absolute; z-index: 4; background: rgba(20, 17, 13, .42); pointer-events: none; }
+.canvas-resize-guide { position: absolute; z-index: 5; height: 0; border-top: 2px dashed var(--accent); pointer-events: none; }
+.canvas-resize-guide[data-snap="on"] { border-top-style: solid; border-top-color: var(--accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--on-accent) 70%, transparent); }
+.canvas-resize-readout {
+  position: absolute; left: 50%; transform: translateX(-50%); padding: 3px 8px; border-radius: 999px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border);
+  font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .22);
+}
+.canvas-resize-guide[data-snap="on"] .canvas-resize-readout { border-color: var(--accent-line); color: var(--accent-down); background: var(--accent-softer); }
+.comic-canvas-content-h { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 
 /* 裁剪框：框外一层压暗由超大的 box-shadow 完成，只需要一个元素，不额外铺四块遮罩。 */
 .image-crop-box {

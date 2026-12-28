@@ -19,6 +19,14 @@ export function transformBox(t: PictureTransform, width: number, height: number)
   const w = width * t.w / 100, h = height * t.h / 100;
   return { x: width * t.x / 100 - w / 2, y: height * t.y / 100 - h / 2, w, h };
 }
+/** 一层在画布上实际占用的外接矩形（含旋转）：画布收放 / 贴合内容底边按它算，不用未旋转的摆放框。 */
+export function pictureBounds(t: PictureTransform, width: number, height: number): Box {
+  const cx = width * t.x / 100, cy = height * t.y / 100;
+  const r = t.rotate * Math.PI / 180, c = Math.abs(Math.cos(r)), s = Math.abs(Math.sin(r));
+  const w = width * t.w / 100, h = height * t.h / 100;
+  const bw = w * c + h * s, bh = w * s + h * c;
+  return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
+}
 export function localPicturePoint(p: Point, box: Box, angle: number): Point {
   const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
   const r = -angle * Math.PI / 180, dx = p.x - cx, dy = p.y - cy;
