@@ -77,6 +77,7 @@
 
 ## 7. 最近重要变更
 
+- 2026-12-29：**中文对照删到空不再被缓存顶回**。`PromptZhView#zhOf/enOf` 改为有草稿即用草稿（含空串），无草稿才回退缓存译文/原文——修复右侧把中文或英文删空后又被恢复成原文的「输入框锁死」问题。
 - 2026-12-29：**中文对照随左侧选区只显示选中部分**。`TagSuggestTextarea` 加 `onSelectRange`，`PromptSegments#reportZhSelection` 上抛选区作用域；`GenParams` 新增 `zhSelection`，有效作用域 `zhSelection ?? zhScope`——选中一段文字右侧只列出相交词条、取消选中回到整篇/原作用域；段头翻译/右键翻译/切页签/全部/开关面板都会清空选区作用域；右侧定位的 200ms 程序化选中不触发过滤。
 - 2026-12-29：**提示词：拼接顺序条合并分段导航 + 窗口自动适配**。用户指出「最终拼接顺序」和原分段标签条两行重复、中文对照与左右双栏都要手动放大窗口：① 删除 `.pseg-navigation`，`.pseg-order` 一条 bar 兼导航——单击跳到该段、按住拖动排序（`useRowDrag` 新增 `axis: 'any'` 适配折行）、右键菜单选「放到左栏 / 放到右栏」；顺序条 sticky，实测条高写 `--pseg-bar-h`，`.pzh` 的 `top` 跟随。② `GenView#fitPromptsWidth` 自动调宽提示词窗：读回布局后不足 600 自动加到 600；打开中文对照加到 740、关闭还原（`GenParams#onZhOpenChange`）；`CANVAS_MODULES.prompts` 600×460，三套预设左栏下限 600。
 - 2026-12-29：**文字样式跟随人物 + 右栏四段面板**。按两张设计图重构：① `ComicPerson` 加 `text?: ComicTextStyle`（`comic-characters`）存该人物的全套文字样式；`scene.ts#SceneText` 补不透明度 / 字距 / 行高 / 阴影 / 渐变字 / 块内四种对齐 / `person` 归属，`textStyleOf / TEXT_STYLE_DEFAULTS / BUBBLE_PRESETS / TEXT_ALIGN_OPTIONS` 为唯一默认值与预设；`textRowWidth / textLineHeight / textLetterSpacing` 让量字与 `paint.ts#paintTextGlyphs`（描边、填充阴影、渐变、逐行对齐）同源。② `TextLayers.tsx#useTextPersonStyles` 是唯一实现（改一人样式同步其全部文字框、绑定 / 解绑、新建 / 删除人物、同人物加框、画布把手回写），`ComicCardView` 三模板与 `ComicLayoutEditor` 共用。③ `TextLayerPanel` 按人物分组，每框可横/竖排、块内对齐、复制、删除、选人物；选中有「字体与排版 / 外观与效果 / 漫画气泡预设（6 张）」三段。

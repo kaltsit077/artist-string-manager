@@ -395,6 +395,7 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 - **翻译与定位**：`lib/translate.ts#parseTranslateRows` 拆行；`fillTranslations` 离线词典优先、缺的走 Google，结果进模块级缓存；面板只对当前作用域内缺失词条发请求。搜索按中文/英文过滤；点词条 `onLocate` 跳回左侧 textarea 对应英文词条，经 `PromptSegments#locateFromZh` 展开折叠段并选中。
 - **归组与编辑的旧实现**：`format.ts#groupPromptTags` 仍被 `GenView` 等处复用；`reweightTag` / `dedupeTag` / `removeTag` / `movePromptTagGroup` 随词条清单下线后暂无界面调用方，保留为 lib 工具（右键加权与提示词解析仍共用 `mapPromptTags` 切分）。
 - **右键翻译浮层保留**：`ui/TranslateCard` 仍由 `InputContextMenu`（右键「翻译选中内容 / 翻译这一段」）使用，是上面两行样式的来源；段头翻译按钮不再打开浮层。
+- **草稿优先（含空串）**：`PromptZhView#zhOf/enOf` 只要有草稿就返回草稿值（即使为空串），没有草稿才回退 `cachedZh` / 原文；不能用 `||` 兜底，否则在右侧把中文或英文删到空会被缓存译文/原文顶回来（表现为「删掉后自动恢复全部」）。空白草稿失焦/600ms 不触发重翻（`blurCell` 见空源直接返回），「应用」跳过英文为空的词条。
 - **守住「不吞词条」**：`verify:segments` 仍断言归组顺序、计数、位置、权重保留；如无 `PromptTagList`，`verify-ptags.cjs` 已不再适用。
 
 ### 提示词区域的功能整合（2026-12）

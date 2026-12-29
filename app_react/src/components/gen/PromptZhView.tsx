@@ -171,8 +171,16 @@ export function PromptZhView(props: {
     return () => { alive = false; window.clearTimeout(timer); };
   }, [api, flatRows, retry]);
 
-  const zhOf = (row: ZhRow) => draftsRef.current[row.draftKey]?.zh || cachedZh(row.text)?.zh || row.zh || '';
-  const enOf = (row: ZhRow) => draftsRef.current[row.draftKey]?.en || row.en;
+  // 有草稿就以草稿为准（包括空串）：不能用 || 兜底，否则删到空会被译文缓存顶回来，看起来像「删除后自动恢复全部」。
+  const zhOf = (row: ZhRow) => {
+    const draft = draftsRef.current[row.draftKey];
+    if (draft) return draft.zh;
+    return cachedZh(row.text)?.zh || row.zh || '';
+  };
+  const enOf = (row: ZhRow) => {
+    const draft = draftsRef.current[row.draftKey];
+    return draft ? draft.en : row.en;
+  };
   const totalRows = flatRows.length;
   const doneRows = useMemo(
     () => flatRows.filter(row => Boolean(zhOf(row))).length,
