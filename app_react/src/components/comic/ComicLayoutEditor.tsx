@@ -265,7 +265,16 @@ export function useComicLayout(active = false) {
       onPatchLayer={texts.patch} onPatchStyle={textStyles.patchStyle} people={characters}
       onBindPerson={textStyles.bindPerson} onCreatePerson={textStyles.createPerson}
       onRenamePerson={renameTextPerson} onRemovePerson={textStyles.removePerson}
-      onRemove={texts.remove} onDuplicate={texts.duplicate} onAdd={textStyles.addBox}/> }
+      onRemove={texts.remove} onDuplicate={texts.duplicate} onAdd={textStyles.addBox}
+      onReorderLayers={(fromId, toId) => texts.setLayers(old => {
+        const from = old.findIndex(layer => layer.id === fromId);
+        const to = old.findIndex(layer => layer.id === toId);
+        if (from < 0 || to < 0 || from === to) return old;
+        const next = [...old];
+        const [item] = next.splice(from, 1);
+        next.splice(to, 0, item);
+        return next;
+      })}/> }
   ];
   return { assets, toolbar, tabs, stage, selected, uploadHistory,
     footer: <button type="button" className="primary" onClick={() => void save()}>导出 PNG</button> };

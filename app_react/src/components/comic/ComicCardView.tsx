@@ -229,6 +229,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const thumbMenu = useHistoryThumbMenu();
   const drop = useComicDrop();
   const uploadRef = useRef<HTMLInputElement>(null);
+  const overlayRef = useRef<HTMLInputElement>(null);
 
   // ===== 卡片内容：漫画动态卡片与文字卡片共用的唯一一份 =====
   const [card, setCard] = useState<ComicCardState>(initialCard);
@@ -284,7 +285,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     width: imageCanvas.w,
     height: imageCanvas.h,
     freeLayout: true,
-    pictures: pictures.map(picture => ({ src: picture.src, crop: picture.crop, transform: picture.transform })),
+    pictures: pictures.map(picture => ({ src: picture.src, crop: picture.crop, transform: picture.transform, hidden: picture.hidden })),
     texts: textLayers.layers,
     marks: marksHook.marks,
     live: liveHook.live
@@ -322,7 +323,7 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     if (tool !== 'image' || !imageCanvas) return null;
     const bottoms: Array<{ height: number; index: number }> = [];
     pictures.forEach((picture, index) => {
-      if (!picture.transform) return;
+      if (!picture.transform || picture.hidden) return;
       const box = pictureBounds(picture.transform, imageCanvas.w, imageCanvas.h);
       bottoms.push({ height: box.y + box.h, index });
     });
@@ -545,6 +546,27 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
       setSelectedImage(false);
     }
     setPictures(prev => prev.filter((_, i) => i !== index));
+  };
+  /** 图层条「置顶」：图片工具 = 最上层（列表末尾）；卡片拼接 = 第 1 张（列表开头）。 */
+  const movePictureTop = (index: number) => {
+    if (index < 0 || index >= pictures.length) return;
+    const to = tool === 'image' ? pictures.length - 1 : 0;
+    if (to === index) return;
+    setPictures(prev => moveItem(prev, index, to));
+    if (tool === 'image') setFreeIndex(to);
+  };
+  /** 图片工具图层显示 / 隐藏：只改可见性，几何与取景保留；隐藏层不绘制也不导出。 */
+  const togglePictureHidden = (index: number) => {
+    setPictures(prev => prev.map((item, i) => (i === index ? { ...item, hidden: !item.hidden } : item)));
+  };
+  /** 图层条「重置位置」：这一层回到适配画布、居中、无旋转的默认摆放（保留取景框）。 */
+  const resetPictureTransform = (index: number) => {
+    if (!imageCanvas || !pictures[index]) return;
+    const size = pictureSourceSize(sizes[index] ?? sizes[0], pictures[index].crop);
+    if (!size.w || !size.h) return;
+    const box = freeDefaultBox(size, imageCanvas, 0);
+    const next = transformFromBox(box, imageCanvas.w, imageCanvas.h, 0);
+    setPictures(prev => prev.map((item, i) => (i === index ? { ...item, transform: next } : item)));
   };
   /**
    * 裁剪只记这一层的取景框（原图像素），src 始终是原图：
@@ -816,6 +838,15 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const createTextPerson = textStyles.createPerson;
   const removeTextPerson = textStyles.removePerson;
   const addTextBox = textStyles.addBox;
+  /** 同角色内拖动改文本框顺序：按 id 把整条图层挪到目标位置（其它角色的相对顺序不变）。 */
+  const reorderTextLayers = (fromId: string, toId: string) => {
+    textLayers.setLayers(old => {
+      const from = old.findIndex(layer => layer.id === fromId);
+      const to = old.findIndex(layer => layer.id === toId);
+      if (from < 0 || to < 0 || from === to) return old;
+      return moveItem(old, from, to);
+    });
+  };
   const resizeText = textStyles.resize;
   /** 点赞两态由这个列表决定：空 = 未点赞，有名字 = 「甲，乙，丙 点赞了此帖」。 */
   const likers = likerNames(card.likedBy);
@@ -986,6 +1017,8 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     setSelectedImage(false);
     setInlineEdit(null);
     textLayers.setEditingId(null);
+    // 隐藏只是图片工具的图层视图状态：换模板时清掉，卡片拼接 / 文字卡不带着隐藏层走。
+    setPictures(prev => (prev.some(item => item.hidden) ? prev.map(item => ({ ...item, hidden: undefined })) : prev));
   };
 
   const uploadDropId = tool === 'comic' ? 'main' : 'upload';
@@ -1019,16 +1052,17 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     onAdd={addTextBox}
     onDuplicate={textLayers.duplicate}
     onRemove={textLayers.remove}
+    onReorderLayers={reorderTextLayers}
     addDisabled={tool === 'comic' ? undefined : tool === 'image' ? !imageReady : !textImage}
     emptyHint={tool === 'comic'
-      ? '添加文字后，可直接在卡片上拖动定位，拖四角缩放、拖上方圆点旋转。'
+      ? '点右上角「新建角色」创建角色与第一个文本框；文字可直接在卡片上拖动定位，拖四角缩放、拖上方圆点旋转。'
       : tool === 'image'
         ? (imageReady
-            ? '还没有文字图层，点右上角「添加文字」；文字可直接在画面上拖动 / 缩放 / 旋转。'
-            : '导入图片后可以添加文字（竖排、描边、旋转均可直接在画面上操作）。')
+            ? '还没有文字图层，点右上角「新建角色」；文字可直接在画面上拖动 / 缩放 / 旋转。'
+            : '导入图片后可以新建角色加文字（竖排、描边、旋转均可直接在画面上操作）。')
         : (textImage
-            ? '还没有文字图层，点右上角「添加文字」；文字可直接在配图上拖动 / 缩放 / 旋转。'
-            : '上传配图后可以添加图上文字（竖排、描边、旋转均可直接在画面上操作）。')}
+            ? '还没有文字图层，点右上角「新建角色」；文字可直接在配图上拖动 / 缩放 / 旋转。'
+            : '上传配图后可以新建角色加图上文字（竖排、描边、旋转均可直接在画面上操作）。')}
     optionsHint={tool === 'comic' ? '可直接在卡片上拖动' : '可直接在画面上拖动'}
   />;
 
@@ -1088,7 +1122,12 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     onSelect={i => { setFreeIndex(i); if (freeLayout) selectImage(true); }}
     onCrop={i => { setFreeIndex(i); setCropTarget(i); }}
     onMove={movePicture}
+    onTop={movePictureTop}
     onRemove={removePicture}
+    onToggleHidden={freeLayout ? togglePictureHidden : undefined}
+    onResetTransform={freeLayout ? resetPictureTransform : undefined}
+    onAddOverlay={freeLayout ? () => overlayRef.current?.click() : undefined}
+    onTopEdge={freeLayout ? 'last' : 'first'}
     onReorder={(from, to) => {
       if (freeLayout) setFreeIndex(current => (current === from ? to : current === to ? from : current));
       setPictures(prev => moveItem(prev, from, to));
@@ -1274,6 +1313,15 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
   const toolbar = tool === 'layout' ? layout.toolbar : templateToolbar;
 
   return <div className="comic-studio" style={active ? undefined : { display: 'none' }}>
+    {/* 「+ 叠加」专用：选图即追加为叠加层，不改左栏「切换 / 叠加图片」模式 */}
+    <input ref={overlayRef} type="file" accept="image/*" multiple hidden
+      onChange={async e => {
+        const files = Array.from(e.target.files || []);
+        e.target.value = '';
+        if (!files.length) return;
+        const list = (await Promise.all(files.map(readImage))).filter((data): data is string => Boolean(data));
+        if (list.length) await appendImagePictures(list.map(data => ({ data })));
+      }}/>
     <div className={`comic-page${tool === 'image' ? ' image-tool-page' : tool === 'textcard' ? ' text-card-page' : ''}${tool === 'layout' ? ' comic-layout-workbench' : ''}`}>
       <ComicWorkbench
         assets={<>

@@ -863,3 +863,14 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 - **头部**：`ArtistDraw.tsx` 顶部 `.artist-draw-head`：标题「画师串抽卡 · 推荐搭配」+ `候选组数`、`权重范围`（最低–最高，两个 `NumberInput` 并排）、`开始抽卡` 主按钮（`.artist-draw-quick`）；画师串输入保留在主区，固定提示词 / 对照 Seed / 保留手写权重 / 顺序随机 / 模型宽高步数 CFG 采样器收进 `<details class="artist-draw-more">` 更多设置（原字段一个不少，仅折叠）。
 - **结果**：`.artist-draw-list` 自适应网格（默认窗口为两列），每张 `.artist-draw-card` 是 `3:4` 图位（`.artist-draw-shot`：无图时显示等待 / 生成中 / 失败状态胶囊，序号角标）→ 画师词与权重胶囊（取 `candidate.tags`，权重用 `Math.round(w*100)/100` 显示，hover 给完整词 + 权重）→ 底部 `应用到 N 画师串`（N = 这组候选的 Tag 数，仍调 `onApply` 放回原串画师串位置）+ 复制 / 重试 / 收藏小按钮。批量「生成这一批（N 张）」与「停止」仍在结果上方。
 - 抽卡逻辑、`lib/artist-draw.ts`、`onGenerate` 参数与 IPC 全部不变；`gen.css` 对应块同步重写（`.artist-draw-head / quick / num / range / more / shot / tags / tag / apply`）。`typecheck` + `build` 通过，待用户目检。
+
+### 图片创作：图层条改版 + 图层显隐（2026-12-29）
+
+- **图层条**（`PictureStrip.tsx`，三工具共用）：头行「已选图片 + N 层·拖拽调整顺序」+ 选中层操作组（上移 / 下移 / 置顶 / 裁剪图标 / 显示隐藏（仅图片工具）/ 删除）+ 折叠按钮；图层卡改为 `L1..Ln` 角标缩略图 + 右上角 × 移除，图片工具末尾多一张虚线「+ 叠加」卡（专用 `overlayRef` 文件框，直接走 `appendImagePictures` 追加，不改左栏 addMode）。图片工具参数行 `X / Y / W / H / 旋转 + 宽高比锁（localStorage 记住）+ 重置位置`；漫画卡多图仍是左右偏移滑杆。图片工具上移 = 数组下标 +1（盖到更上层），置顶 = 最上层（列表末尾）；卡片拼接上移 = 下标 -1（顺序前移），置顶 = 第 1 张。
+- **显隐**：`ScenePicture.hidden`（缺省可见）；`paint.ts` 绘制循环与选中把手跳过隐藏层，`renderImageScene` 把 `hidden` 传进场景，`CanvasStage` 命中 / 缩放手柄 / 滚轮缩放跳过隐藏层；`canvasContentEdges` 不算隐藏层。`switchTool` 换模板时清掉 `hidden`（它只是图片工具的图层视图状态）。`IPC`、导出格式不变。
+
+### 右栏「文字」页签改版（2026-12-29）
+
+- **头部 + 筛选**：`TextLayers.tsx#TextLayerPanel` 标题 `文字图层 (N)` + 「+ 新建角色」（新建角色后宿主 `onCreatePerson` + `onAdd` 自动落一个文本框）；下方筛选胶囊「全部 / 各角色（色点 + 数量）/ 未归属」+「+ 添加筛选」（小菜单列所有人物，可选到暂时没文本框的角色，给空组直接加框）。
+- **角色组卡**：`TextGroupCard`（按人物分组，左侧色条 + 色点由名字哈希取固定色板 `personColor`，不落盘）可折叠；组头「角色名 + N 个文本框 + 文本框 + 改名 / 删除」。文本框卡「台词 N（组内序号）」可折叠：展开态显示横排 / 竖排、对齐、复制、删除与折起箭头、文本框、底部「同步样式到「X」全部 N 个文本框」（复用 `onPatchStyle(layer.id, textStyleOf(layer))`，样式本就随角色同步）+ 角色归属 select；收起态显示标题 + 内容预览。同角色内用 `useRowDrag`（`RowDragHandle`）改文本框顺序：`onReorderLayers(fromId, toId)` 由宿主 `moveItem` 整条移动。原先选中态与 `selectedId` 双向同步：外部选中会自动展开该框并展开所属组。
+- `useTextLayers` / `useTextPersonStyles` 的数据规则未改；字体 / 外观 / 气泡字段沿用原有三个 section。

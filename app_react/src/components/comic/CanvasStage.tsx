@@ -241,7 +241,7 @@ export function CanvasStage(props: {
       }
       if (current.scene.freeLayout && current.onTransformPicture && !current.lockPictures) {
         const box = rectsRef.current[current.pictureIndex];
-        if (!box) return;
+        if (!box || current.scene.pictures[current.pictureIndex]?.hidden) return;
         const t = current.scene.pictures[current.pictureIndex]?.transform
           ?? transformFromBox(box, current.scene.width, current.scene.height);
         event.preventDefault();
@@ -363,7 +363,7 @@ export function CanvasStage(props: {
         transform: transforms[index], others: transforms.filter((_, i) => i !== index) };
       event.currentTarget.setPointerCapture(event.pointerId);
     };
-    if (scene.freeLayout && props.onTransformPicture && selectedImage && !lockPictures) {
+    if (scene.freeLayout && props.onTransformPicture && selectedImage && !lockPictures && !scene.pictures[pictureIndex]?.hidden) {
       const box = rectsRef.current[pictureIndex];
       if (box) {
         const local = localPicturePoint(point, box, scene.pictures[pictureIndex]?.transform?.rotate || 0);
@@ -406,6 +406,7 @@ export function CanvasStage(props: {
       const hasPictures = scene.pictures.length > 0 && rectsRef.current.length > 0;
       if (scene.freeLayout && props.onTransformPicture && hasPictures) {
         for (let i = rectsRef.current.length - 1; i >= 0; i--) {
+          if (scene.pictures[i]?.hidden) continue;
           if (pictureContains(point, rectsRef.current[i], scene.pictures[i]?.transform?.rotate || 0)) {
             startFree(i, 'move'); return;
           }

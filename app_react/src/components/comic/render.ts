@@ -16,6 +16,8 @@ export type ComicPicture = {
   crop?: CropRect;
   transform?: PictureTransform;
   offsetX?: number; offsetY?: number; overlay?: PictureOverlay | null;
+  /** 图片工具图层的显示状态：true = 画布与导出都不画这一层（几何保留）。 */
+  hidden?: boolean;
 };
 
 export type ComicCardData = {
@@ -803,7 +805,7 @@ export async function renderImageScene(data: ImageSceneData, multiplier = 1, exc
     freeLayout: true,
     pictures: (eff.pictures || [])
       .filter(picture => picture && picture.src)
-      .map(picture => ({ src: picture.src, crop: picture.crop, transform: picture.transform })),
+      .map(picture => ({ src: picture.src, crop: picture.crop, transform: picture.transform, hidden: picture.hidden })),
     texts: (eff.textLayers || []).map(layer => ({ ...layer })),
     marks: (eff.marks || []).map(mark => ({ ...(mark.kind ? { kind: mark.kind } : {}), width: mark.width, points: mark.points.map(point => ({ ...point })) })),
     live: eff.live ?? null

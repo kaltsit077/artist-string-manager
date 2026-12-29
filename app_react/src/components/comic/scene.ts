@@ -133,6 +133,8 @@ export function textLineHeight(text: Partial<ComicTextStyle>): number {
 export type ScenePicture = {
   src: string;
   transform?: PictureTransform;
+  /** 图片工具图层条「显示/隐藏」：隐藏后不绘制、不导出，几何与取景仍保留；缺省可见。 */
+  hidden?: boolean;
   /**
    * 取景框（原图像素）：只显示 src 里的这一块，缺省 = 整张。
    * 裁剪是非破坏的，src 始终是原图；几何里按取景框宽高算比例，绘制时按源矩形出图。

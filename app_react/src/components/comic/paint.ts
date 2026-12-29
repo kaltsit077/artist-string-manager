@@ -66,6 +66,8 @@ export async function paintScene(
   rects.forEach((box, index) => {
     const im = images[index];
     if (!im) return;
+    // 隐藏层保留几何与取景，只是不画：预览与导出同一处过滤。
+    if (scene.pictures[index]?.hidden) return;
     const angle = scene.freeLayout ? scene.pictures[index]?.transform?.rotate || 0 : 0;
     ctx.save();
     if (angle) {
@@ -145,7 +147,8 @@ export async function paintScene(
   if (options.showHandles && options.selectedImage) {
     if (scene.freeLayout && options.selectedPictureIndex != null) {
       const box = rects[options.selectedPictureIndex];
-      if (box) {
+      // 隐藏的选中层不画把手，避免看不到图却能拖框。
+      if (box && !scene.pictures[options.selectedPictureIndex]?.hidden) {
         const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
         ctx.save();
         ctx.translate(cx, cy);
