@@ -99,10 +99,13 @@ export function GenParams(props: {
   // 正面 / 负面两个分段区共用同一个状态，null = 整篇。
   const [showZh, setShowZh] = useState(false);
   const [zhScope, setZhScope] = useState<TranslateScope | null>(null);
-  const closeZh = () => { setShowZh(false); setZhScope(null); };
+  // 左侧正文框里选中的一部分：始终优先于 zhScope，右侧只显示这部分；取消选中即清空回到整篇 / 当前作用域。
+  const [zhSelection, setZhSelection] = useState<TranslateScope | null>(null);
+  const clearZh = () => { setZhScope(null); setZhSelection(null); };
+  const closeZh = () => { setShowZh(false); clearZh(); };
   const toggleZh = () => {
     if (showZh) { closeZh(); return; }
-    setZhScope(null);
+    clearZh();
     setShowZh(true);
   };
   const zhSegment = (id: string) => {
@@ -110,9 +113,11 @@ export function GenParams(props: {
     const segment = (field === 'negative' ? negativeSegments : segments).find(item => item.id === id);
     if (!segment) return;
     const text = segment[field] || '';
+    setZhSelection(null);
     setZhScope({ kind: 'selection', segmentId: id, field, from: 0, to: text.length, text });
     setShowZh(true);
   };
+  const effectiveZhScope = zhSelection ?? zhScope;
   // 开关状态通知外面：画布提示词窗按它自动加宽 / 还原，不用手动拖窗口。
   const zhNotifyRef = useRef(onZhOpenChange);
   zhNotifyRef.current = onZhOpenChange;
@@ -121,6 +126,7 @@ export function GenParams(props: {
   useEffect(() => {
     registerSelectionTranslate(payload => {
       setPromptTab(payload.field === 'negative' ? 'negative' : 'positive');
+      setZhSelection(null);
       setZhScope({ kind: 'selection', ...payload });
       setShowZh(true);
     });
@@ -129,7 +135,7 @@ export function GenParams(props: {
   // 切正面 / 负面时，选中作用域属于另一侧：清掉作用域回到整篇，避免面板整块消失而开关还亮着。
   const switchPromptTab = (next: 'positive' | 'negative') => {
     setPromptTab(next);
-    if (zhScope) setZhScope(null);
+    if (zhScope || zhSelection) clearZh();
   };
 
   // V5 Effort 挡位：Medium 固定 14 步 / k_euler_ancestral / 无负向词（内置重 UC）。
@@ -269,8 +275,8 @@ export function GenParams(props: {
               onRemove={onSegmentRemove} onMerge={onSegmentMerge} onMove={onSegmentMove} onSplit={onSegmentSplit}
               onPick={onSegmentPick} onClear={onSegmentClear} dictSuggest={dictSuggest}
               onSavePreset={onSavePreset} onApplyPreset={onApplyPreset} onDeletePreset={onDeletePreset}
-              namePicker={segmentNamePicker} showZh={showZh} zhScope={zhScope}
-              onCloseZh={closeZh} onZhSegment={zhSegment} onZhAll={() => setZhScope(null)}
+              namePicker={segmentNamePicker} showZh={showZh} zhScope={effectiveZhScope}
+              onCloseZh={closeZh} onZhSegment={zhSegment} onZhAll={clearZh} onZhSelection={setZhSelection}
               columns={onlyModule === 'prompts'}
               onCopy={onCopyPrompt} copyLabel="复制正面" />
           ) : (
@@ -279,8 +285,8 @@ export function GenParams(props: {
               segments={negativeSegments} presets={[]}
               onChange={onNegativeChange} onAdd={onNegativeAdd}
               onRemove={onNegativeRemove} onMerge={onNegativeMerge} onMove={onNegativeMove} onSplit={onNegativeSplit}
-              onPick={onNegativePick} onClear={onNegativeClear} namePicker={segmentNamePicker} showZh={showZh} zhScope={zhScope}
-              onCloseZh={closeZh} onZhSegment={zhSegment} onZhAll={() => setZhScope(null)}
+              onPick={onNegativePick} onClear={onNegativeClear} namePicker={segmentNamePicker} showZh={showZh} zhScope={effectiveZhScope}
+              onCloseZh={closeZh} onZhSegment={zhSegment} onZhAll={clearZh} onZhSelection={setZhSelection}
               onSavePreset={() => {}} onApplyPreset={() => false} onDeletePreset={() => {}}
               columns={onlyModule === 'prompts'}
               onCopy={onCopyNegative} copyLabel="复制负面" />

@@ -390,7 +390,8 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 原先「词条清单」（`PromptTagList`，段头「N 词条」展开的 chips：跳定位 / 改权重 / 去重 / 删除 / 拖动）与右侧「中文对照」（`PromptZhView`）是两套派生视图；现合并为一套：只保留右侧「中文对照」，词条清单组件与样式（`.ptags*`）已删除，段头「N 词条」只报数、不可展开。
 
 - **样式沿用翻译浮层**：一个词条一块，上中文（`--accent-2`）、下英文（muted mono），权重 chip 在右，复用 `.xlate-lines` / `.xline xline-zh|xline-en` / `.xlate-weight`（`styles/ui.css`）；只读展示，不改提示词。
-- **分段作用域**：点段头翻译图标（Languages）打开右侧中文对照并传 `zhScope = 段 id`，面板只展示并只翻译这一段；面板头部「全部」或工具栏「中文对照」开关切回整篇。关闭时同时清空作用域。`PromptSegments` 只在 `showZh && (!zhScope || 本区含该段)` 时渲染面板。
+- **分段作用域**：点段头翻译图标（Languages）打开右侧中文对照并传 `zhScope = 段 id`，面板只展示并只翻译这一段；面板头部「全部」或工具栏「中文对照」开关切回整篇。关闭时同时清空作用域。`PromptSegments` 在作用域所指分段不存在时退回整篇。
+- **左侧选区实时驱动（2026-12-29）**：`TagSuggestTextarea` 新增 `onSelectRange(start,end)`（`onSelect` 时连同 `selectionStart/End` 一并上报）；`PromptSegments#reportZhSelection` 在 `showZh` 时把非空选区包成 `{ kind: 'selection', segmentId, field, from, to }` 经 `onZhSelection` 上抛；`GenParams` 存 `zhSelection`，**有效作用域 = `zhSelection ?? zhScope`**：在左侧提示词框里选中一部分，右侧只显示与选区相交的词条（半词自动纳整条，仍走 `parseTranslateRows` 过滤），取消选中即 `onZhSelection(null)` 回到整篇 / 原固定作用域。固定作用域动作（段头翻译、右键翻译选中、切正/负面、开/关面板、「全部」按钮 `clearZh`）都会清空 `zhSelection`，下一次选区才重新覆盖。右侧「定位」程序化选中左侧词条时 `PromptSegments#locateAt` 200ms 内忽略 select 事件，不会把右侧反过来缩成一个词条。不新增 IPC、不改翻译缓存与写回链路。
 - **翻译与定位**：`lib/translate.ts#parseTranslateRows` 拆行；`fillTranslations` 离线词典优先、缺的走 Google，结果进模块级缓存；面板只对当前作用域内缺失词条发请求。搜索按中文/英文过滤；点词条 `onLocate` 跳回左侧 textarea 对应英文词条，经 `PromptSegments#locateFromZh` 展开折叠段并选中。
 - **归组与编辑的旧实现**：`format.ts#groupPromptTags` 仍被 `GenView` 等处复用；`reweightTag` / `dedupeTag` / `removeTag` / `movePromptTagGroup` 随词条清单下线后暂无界面调用方，保留为 lib 工具（右键加权与提示词解析仍共用 `mapPromptTags` 切分）。
 - **右键翻译浮层保留**：`ui/TranslateCard` 仍由 `InputContextMenu`（右键「翻译选中内容 / 翻译这一段」）使用，是上面两行样式的来源；段头翻译按钮不再打开浮层。

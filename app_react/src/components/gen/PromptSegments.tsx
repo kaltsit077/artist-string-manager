@@ -89,11 +89,13 @@ export function PromptSegments(props: {
   onZhSegment?: (id: string) => void;
   /** 作用域内回到整篇。 */
   onZhAll?: () => void;
+  /** 左侧正文框选中了一部分（或取消选中）：右侧中文对照只显示选中的词条；null = 回到整篇 / 当前作用域。 */
+  onZhSelection?: (scope: TranslateScope | null) => void;
   /** 画布提示词窗口：视觉上分成左右两栏（每段可选左/右栏），拼接顺序仍按分段顺序。 */
   columns?: boolean;
 }) {
   const { segments, field = 'text', id, disabled, showPresets = true, presets, onChange, onAdd, onRemove, onMerge, onMove, onSplit, onPick, onClear,
-    onSavePreset, onApplyPreset, onDeletePreset, onCopy, copyLabel, dictSuggest = false, namePicker, showZh = false, zhScope = null, onCloseZh, onZhSegment, onZhAll, columns = false } = props;
+    onSavePreset, onApplyPreset, onDeletePreset, onCopy, copyLabel, dictSuggest = false, namePicker, showZh = false, zhScope = null, onCloseZh, onZhSegment, onZhAll, onZhSelection, columns = false } = props;
   const total = countSegmentsTags(segments);
   const deduped = useMemo(() => dedupePromptSegments(segments, field), [segments, field]);
   const hasDuplicates = deduped.some((segment, index) => segment !== segments[index]);
@@ -133,6 +135,8 @@ export function PromptSegments(props: {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   // 中文栏点词条：等被收起的分段展开、正文框挂上后再选中对应英文词条。
   const [pendingLocate, setPendingLocate] = useState<{ id: string; start: number; end: number } | null>(null);
+  // 右侧「定位」是程序化选中左侧词条，不应反过来把右侧作用域缩成一个词条：短时间内的 select 事件忽略。
+  const locateAt = useRef(0);
   // 中文栏「应用」：只把改过的词条写回对应分段，其余原文一字不动。
   const applyZh = (edits: ZhApplyEdit[]) => {
     const bySegment = new Map<string, ZhApplyEdit[]>();
@@ -193,6 +197,7 @@ export function PromptSegments(props: {
   const locateTag = (id: string, start: number, end: number) => {
     const el = areas.current[id];
     if (!el) return;
+    locateAt.current = Date.now();
     el.focus();
     el.setSelectionRange(start, end);
     const cs = window.getComputedStyle(el);
@@ -228,6 +233,21 @@ export function PromptSegments(props: {
     locateTag(pendingLocate.id, pendingLocate.start, pendingLocate.end);
     setPendingLocate(null);
   }, [pendingLocate, collapsed]);
+
+  /** 正文框选区变化：中文对照开着时，右侧只显示选中的那部分词条；取消选中回到整篇。 */
+  const reportZhSelection = (segment: PromptSegment, start: number, end: number) => {
+    if (!showZh || !onZhSelection) return;
+    if (Date.now() - locateAt.current < 200) return;
+    const text = segment[field] || '';
+    const from = Math.max(0, Math.min(start, text.length));
+    const to = Math.max(0, Math.min(end, text.length));
+    if (to <= from) { onZhSelection(null); return; }
+    onZhSelection({ kind: 'selection', segmentId: segment.id, field, from, to, text: text.slice(from, to) });
+  };
+
+  /** 作用域指向的分段被删掉时退回整篇，而不是让右侧面板整块消失。 */
+  const activeZhScope = zhScope && zhScope.kind === 'selection' && !segments.some(segment => segment.id === zhScope.segmentId)
+    ? null : zhScope;
 
   /** 点拼接顺序条上的一段：展开（若收起）并滚到那一张卡片。 */
   const jumpToSegment = (segmentId: string) => {
@@ -336,6 +356,7 @@ export function PromptSegments(props: {
                 segmentId={segment.id}
                 value={segment[field] || ''}
                 onChange={value => onChange(segment.id, { [field]: value })}
+                onSelectRange={(start, end) => reportZhSelection(segment, start, end)}
                 placeholder={dictSuggest
                   ? '直接打字：先联想自己的词库，再查离线词典（中英互查）；逗号或换行分隔'
                   : '直接打字即可从词库联想；逗号或换行分隔，这一段的词条按顺序拼进最终提示词'}
@@ -429,8 +450,8 @@ export function PromptSegments(props: {
           <p className="pseg-empty muted small-text">还没有分段。先加一段，再往里填提示词。</p>
         )}
       </div>
-      {showZh && (!zhScope || zhScope.kind === 'all' || segments.some(segment => segment.id === zhScope.segmentId)) && (
-        <PromptZhView segments={segments} field={field} scope={zhScope} onLocate={locateFromZh}
+      {showZh && (
+        <PromptZhView segments={segments} field={field} scope={activeZhScope} onLocate={locateFromZh}
           onApply={applyZh} onClose={onCloseZh} onShowAll={onZhAll} />
       )}
       </div>
