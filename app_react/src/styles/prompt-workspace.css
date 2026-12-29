@@ -148,7 +148,7 @@
   box-shadow: inset 3px 0 0 var(--accent);
 }
 .pseg-list { min-width: 0; }
-/* 两栏：左栏与右栏各一列卡片；右栏为空时给一句引导而不是塌掉 */
+/* 两栏：左右栏各一列卡片；只有一侧有段时组件不输出 .pseg-col，退成单列 */
 .pseg-list:has(> .pseg-col) {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--gap-3); align-items: start;
@@ -156,13 +156,9 @@
 .pseg-col { display: flex; flex-direction: column; gap: var(--gap-3); min-width: 0; }
 /* 中文对照开着时左侧还要留一列给译文，双栏就并排不下了：左右栏退成上下两段，不挤三列 */
 .pseg.is-split .pseg-list:has(> .pseg-col) { grid-template-columns: minmax(0, 1fr); }
-.pseg-col-empty {
-  margin: 0; padding: 10px 8px; border: 1px dashed var(--border); border-radius: var(--r-md);
-  text-align: center; line-height: 1.5;
-}
 @container (max-width: 360px) {
   .pseg-list:has(> .pseg-col) { grid-template-columns: minmax(0, 1fr); }
-  /* 叠排后左右两栏各自成段，靠右栏引导前的空行区分；不再额外画分隔线 */
+  /* 叠排后左右两栏各自成段，用虚线分隔 */
   .pseg-col + .pseg-col { border-top: 1px dashed var(--border); padding-top: var(--gap-3); }
 }
 /* 段头「左/右」栏位切换：和锁定/折叠一样的 18px 小方格，用汉字标当前栏位 */

@@ -256,6 +256,9 @@ export function PromptSegments(props: {
     scrollBodyTo(head, Math.max(40, barH + 12));
   };
 
+  // 没有右栏（或只有一侧有段）不分栏：单列按拼接顺序排，免得留一列空白加提示占地方。
+  const splitColumns = columns && segments.some(item => item.col === 'right') && segments.some(item => item.col !== 'right');
+
   /** 每段卡片：左右双栏与单栏共用同一份渲染（编号、拖排序、折叠、中文对照定位都按整段顺序）。 */
   const renderSegment = (segment: PromptSegment) => {
     const index = segments.indexOf(segment);
@@ -439,12 +442,9 @@ export function PromptSegments(props: {
 
       <div className="pseg-columns">
       <div className="pseg-list" ref={listRef}>
-        {columns && segments.length > 0 ? <>
+        {splitColumns ? <>
           <div className="pseg-col">{segments.filter(item => item.col !== 'right').map(renderSegment)}</div>
-          <div className="pseg-col">
-            {segments.filter(item => item.col === 'right').map(renderSegment)}
-            {!segments.some(item => item.col === 'right') && <p className="pseg-col-empty muted small-text">右栏还没有分段：点上面的拼接顺序条，或段头的「左 / 右」，把某一段换到右栏。</p>}
-          </div>
+          <div className="pseg-col">{segments.filter(item => item.col === 'right').map(renderSegment)}</div>
         </> : segments.map(renderSegment)}
         {!segments.length && (
           <p className="pseg-empty muted small-text">还没有分段。先加一段，再往里填提示词。</p>
