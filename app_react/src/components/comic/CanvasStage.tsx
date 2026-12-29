@@ -60,6 +60,8 @@ export function CanvasStage(props: {
   selectedId?: string | null;
   /** 图片图层是否被选中（画框四角显示缩放把手）。 */
   selectedImage?: boolean;
+  /** 锁定画面层：非「画面」页签（文字 / 打码等）时禁止拖动 / 缩放 / 旋转图片与滚轮缩放，文字仍可编辑。 */
+  lockPictures?: boolean;
   /** 关闭后不抢指针（例如宿主切到裁剪弹窗期间）。 */
   interactive?: boolean;
   /** 涂抹模式：按下拖动就画一笔，松手把这笔（画布百分比）交回宿主。 */
@@ -100,7 +102,7 @@ export function CanvasStage(props: {
   className?: string;
 }) {
   const {
-    scene, view = DEFAULT_STAGE_VIEW, onViewChange, selectedId, selectedImage = false,
+    scene, view = DEFAULT_STAGE_VIEW, onViewChange, selectedId, selectedImage = false, lockPictures = false,
     interactive = true, painting = false, brushWidth = 36, markKind = 'mosaic', onEndPainting, onStroke, onSelectText, onSelectImage,
     onMoveText, onResizeText, onRotateText, onScaleImage, onMoveImage, fadeBottom, className,
     editingId, onEditText, onTextChange, onEndEdit
@@ -128,9 +130,9 @@ export function CanvasStage(props: {
   const paintSeq = useRef(0);
 
   // 原生滚轮需要 latest 值（effect 只挂一次），用 ref 持有最新 props。
-  const latest = useRef({ scene, view, interactive, onViewChange, onScaleImage,
+  const latest = useRef({ scene, view, interactive, onViewChange, onScaleImage, lockPictures,
     onTransformPicture: props.onTransformPicture, pictureIndex });
-  latest.current = { scene, view, interactive, onViewChange, onScaleImage,
+  latest.current = { scene, view, interactive, onViewChange, onScaleImage, lockPictures,
     onTransformPicture: props.onTransformPicture, pictureIndex };
 
   // 图片解码：同一张图只解一次；换图/追加图时补解，解完重绘。
@@ -201,7 +203,7 @@ export function CanvasStage(props: {
       ctx.translate(-scene.width / 2, -scene.height / 2);
       const target = draft ? { ...scene, marks: [...scene.marks, draft] } : scene;
       void paintScene(ctx, target, imagesRef.current, {
-        selectedId, selectedImage, selectedPictureIndex: pictureIndex, guides, fadeBottom, showHandles, hiddenTextId: editingId
+        selectedId, selectedImage: selectedImage && !lockPictures, selectedPictureIndex: pictureIndex, guides, fadeBottom, showHandles, hiddenTextId: editingId
       }).then(result => {
         if (seq !== paintSeq.current) return;
         framesRef.current = result.frames;
@@ -212,7 +214,7 @@ export function CanvasStage(props: {
       if (paintFrame.current) cancelAnimationFrame(paintFrame.current);
       paintFrame.current = 0;
     };
-  }, [scene, size, view, selectedId, selectedImage, pictureIndex, guides, loaded, draft, fadeBottom, showHandles, editingId]);
+  }, [scene, size, view, selectedId, selectedImage, lockPictures, pictureIndex, guides, loaded, draft, fadeBottom, showHandles, editingId]);
 
   // 滚轮：Ctrl/⌘ + 滚轮缩放画布视图（围绕指针）；不带修饰键时缩放画面（写回 scale）。
   // 用原生监听 + passive:false，避免浏览器把滚轮当页面滚动抢走 preventDefault。
@@ -237,7 +239,7 @@ export function CanvasStage(props: {
         current.onViewChange({ zoom, panX: px - ratio * (px - prev.panX), panY: py - ratio * (py - prev.panY) });
         return;
       }
-      if (current.scene.freeLayout && current.onTransformPicture) {
+      if (current.scene.freeLayout && current.onTransformPicture && !current.lockPictures) {
         const box = rectsRef.current[current.pictureIndex];
         if (!box) return;
         const t = current.scene.pictures[current.pictureIndex]?.transform
@@ -247,7 +249,7 @@ export function CanvasStage(props: {
           w: Math.max(.5, t.w * factor), h: Math.max(.5, t.h * factor) });
         return;
       }
-      if (!current.onScaleImage) return;
+      if (!current.onScaleImage || current.lockPictures) return;
       event.preventDefault();
       const baseScale = Math.max(0.01, Number.isFinite(current.scene.scale) ? current.scene.scale : 1);
       current.onScaleImage(clampScale(baseScale * factor));
@@ -361,7 +363,7 @@ export function CanvasStage(props: {
         transform: transforms[index], others: transforms.filter((_, i) => i !== index) };
       event.currentTarget.setPointerCapture(event.pointerId);
     };
-    if (scene.freeLayout && props.onTransformPicture && selectedImage) {
+    if (scene.freeLayout && props.onTransformPicture && selectedImage && !lockPictures) {
       const box = rectsRef.current[pictureIndex];
       if (box) {
         const local = localPicturePoint(point, box, scene.pictures[pictureIndex]?.transform?.rotate || 0);
@@ -375,7 +377,7 @@ export function CanvasStage(props: {
       }
     }
     // 2) 旧拼接模式的画面缩放。
-    if (!scene.freeLayout && selectedImage && onScaleImage && scene.pictures.length > 0) {
+    if (!scene.freeLayout && selectedImage && onScaleImage && !lockPictures && scene.pictures.length > 0) {
       const hit = imageHandles(scene).some(handle => Math.hypot(handle.x - point.x, handle.y - point.y) <= radius);
       if (hit) {
         const center = { x: scene.width / 2, y: scene.height / 2 };
@@ -399,6 +401,8 @@ export function CanvasStage(props: {
       drag.current = { mode: 'move-text', id, start: point, origin: { x: text.x, y: text.y } };
     } else {
       onSelectText?.(null);
+      // 非「画面」页签锁定画面层：点空白只取消文字选中，不选中 / 不拖动图片。
+      if (lockPictures) { onSelectImage?.(false); return; }
       const hasPictures = scene.pictures.length > 0 && rectsRef.current.length > 0;
       if (scene.freeLayout && props.onTransformPicture && hasPictures) {
         for (let i = rectsRef.current.length - 1; i >= 0; i--) {
@@ -580,7 +584,7 @@ export function CanvasStage(props: {
       : undefined
   } : undefined;
 
-  return <div ref={wrapRef} className={`${className ?? ''}${painting ? ' is-painting' : ''}`.trim()}>
+  return <div ref={wrapRef} className={`${className ?? ''}${painting ? ' is-painting' : ''}${lockPictures ? ' is-picture-locked' : ''}`.trim()}>
     <canvas ref={canvasRef}
       className="scene-canvas"
       style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none' }}

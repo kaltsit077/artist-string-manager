@@ -138,6 +138,9 @@
 .comic-scene canvas, .image-tool-scene canvas { width: 100%; height: 100%; display: block; }
 .comic-scene canvas, .image-tool-scene canvas { cursor: grab; }
 .comic-scene canvas:active, .image-tool-scene canvas:active { cursor: grabbing; }
+/* 非「画面」页签锁定画面层（文字 / 打码等操作时图片不动）。 */
+.comic-scene.is-picture-locked canvas, .image-tool-scene.is-picture-locked canvas,
+.comic-scene.is-picture-locked canvas:active, .image-tool-scene.is-picture-locked canvas:active { cursor: default; }
 /* 双击文字后的原位编辑框：透明底无边框，宽高与画布文字框同一份测量；只叠在画布上、不进导出。
    选中框只由画布绘制（与把手的虚线框同一份），编辑框自己不再叠一圈虚线。 */
 .scene-text-editor {

@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 
 /**
  * 图片创作三个工具共用的三栏工作台外壳（左素材 · 中画布 · 右属性与导出）：
@@ -13,7 +13,7 @@ export type WorkbenchTab = {
   content: ReactNode;
 };
 
-export function ComicWorkbench({ assets, toolbar, tabs, footer, stageFooter, children }: {
+export function ComicWorkbench({ assets, toolbar, tabs, footer, stageFooter, children, onTabChange }: {
   /** 左栏：素材与生成历史。 */
   assets: ReactNode;
   /** 中栏顶部工具条（画面缩放 / 视图缩放）。 */
@@ -26,11 +26,14 @@ export function ComicWorkbench({ assets, toolbar, tabs, footer, stageFooter, chi
   stageFooter?: ReactNode;
   /** 中栏画板上的内容：漫画卡预览 / 图片工具画布 / 文字卡片预览。 */
   children: ReactNode;
+  /** 当前生效页签变化（含首个页签与回退）：宿主据此只允许在「画面」页签操作画面层。 */
+  onTabChange?: (key: string) => void;
 }) {
   const id = useId();
   const [active, setActive] = useState(tabs[0]?.key ?? '');
   // 页签集合变化时（不会发生在常驻工具里）回退到第一个，避免出现空白面板。
   const current = tabs.some(tab => tab.key === active) ? active : tabs[0]?.key ?? '';
+  useEffect(() => { onTabChange?.(current); }, [current, onTabChange]);
 
   return <div className="comic-bench">
     <aside className="comic-bench-assets" aria-label="素材与生成历史">{assets}</aside>

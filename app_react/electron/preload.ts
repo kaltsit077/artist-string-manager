@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('artistApp', {
   listImages: (p: any) => ipcRenderer.invoke('images:list', p),
   showInFolder: (p: any, f: any) => ipcRenderer.invoke('images:show-in-folder', p, f),
   exportData: () => ipcRenderer.invoke('dialog:export'), openFolder: (p: any) => ipcRenderer.invoke('dialog:open-folder', p),
+  comicExportStart: (names: any) => ipcRenderer.invoke('comic:export-start', names),
+  comicExportWrite: (payload: any) => ipcRenderer.invoke('comic:export-write', payload),
   openLink: (u: any) => ipcRenderer.invoke('dialog:open-link', u), copy: (t: any) => ipcRenderer.invoke('clipboard:write', t),
   readClipboard: () => ipcRenderer.invoke('clipboard:read'),
   topmost: (v: any) => ipcRenderer.invoke('window:topmost', v), openQuickPalette: () => ipcRenderer.invoke('window:quick-open'), root: () => ipcRenderer.invoke('store:root'),

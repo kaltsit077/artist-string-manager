@@ -121,6 +121,10 @@ export type AiActionResultResponse =
   | { ok: true; receipt: AiActionReceipt; session: AiSession }
   | AiFail;
 
+/** 图片创作导出目标：file = 单张另存为的具体路径；dir = 多张一次选中后写入的文件夹。 */
+export type ComicExportTarget = { kind: 'file' | 'dir'; path: string };
+export type ComicExportStartResult = { canceled: true } | { canceled: false; target: ComicExportTarget };
+
 export type ArtistApi = {
   snapshot: () => Promise<Snapshot>;
   /** 词库数据文件版本戳（mtime+size）；窗口聚焦时先比它，没变就不重读 snapshot。 */
@@ -145,6 +149,10 @@ export type ArtistApi = {
 
   importLegacy: () => Promise<{ canceled?: boolean }>;
   exportData: () => Promise<boolean>;
+  /** 图片创作导出第一步：只弹一次保存框（单张另存为文件 / 多张选文件夹并确认覆盖）。 */
+  comicExportStart: (names: string[]) => Promise<ComicExportStartResult>;
+  /** 图片创作导出第二步：把一张 PNG 字节写到刚才选定的目标。 */
+  comicExportWrite: (payload: { target: ComicExportTarget; name: string; data: Uint8Array }) => Promise<{ path: string }>;
   openFolder: (path: string) => Promise<unknown>;
   openLink: (url: string) => Promise<unknown>;
   copy: (text: string) => Promise<unknown>;

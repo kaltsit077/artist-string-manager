@@ -285,9 +285,13 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 
 - **唯一实现在 `render.ts`**：`ExportExclude` + `filterExportData` 把 `textLayers` / `marks` 置空，三个导出函数 `renderComicCard` / `renderTextCard` / `renderImageScene` 都接第三参 `exclude`；四个版本只是 `exportVersions` 的四种组合。`ComicCardView#renderExportImage` 是唯一渲染入口，`openPreview`（三模板）与漫画卡 `exportBatch` 共用同一过滤口径。
 - **「无码」同时让正文 `||…||` 露出原文**：三个导出函数内共 5 处 `paperMosaic`（漫画卡标题/正文/评论、文字卡正文）以 `if (!exclude?.marks)` 门控；`plainText` 排版本就去掉 `||` 标记、只决定盖码位置，故不盖即显示原文。
-- **预览与下载**：`openPreview` 按选中版本顺序逐张渲染成 `ExportPreviewItem[]`；预览弹窗多版本时顶部 `.comic-export-tabs` 切换要看哪一版，底部按钮变成「下载全部（N 张 PNG）」；`downloadPreviews` 逐张触发下载（间隔 180ms），整组下载完序号加一。
+- **预览与保存（一次操作）**：`openPreview` 按选中版本顺序逐张渲染成 `ExportPreviewItem[]`；预览弹窗多版本时顶部 `.comic-export-tabs` 切换要看哪一版，底部按钮「保存全部（N 张 PNG）」/「保存 PNG」。保存不再逐张触发浏览器下载（那样每个文件都会弹一次系统保存窗口），改走主进程两个 IPC：`comic:export-start` 只弹**一次**系统框（单张 → 另存为文件；多张 → 选文件夹，并在有同名文件时确认覆盖），`comic:export-write` 由渲染层逐张写出；整组成功后序号加一并收起预览，取消不计数。漫画卡「批量合成」共用同一条 `pickExportTarget` / `writeExportFile` 链路（先按全部文件名选一次文件夹，再逐张渲染写出），不再连弹多个保存窗口、也不把整批 PNG 同时堆在内存里。
 - **命名**：`exportVersionFileName`：只勾 `码+文字` 时沿用 `名称-序号.png`；勾了其它版本或多选时在序号后加 `-版本`（`名称-011-无文字.png`、`名称-011-全无.png`），同组多版本共用同一序号。漫画卡「批量合成」每张图按选中版本集各导一张、同一张图共用序号、下一张序号加一。
 - **覆盖范围**：只排除图片上的文字图层与涂抹打码；漫画卡/文字卡的发布者名、标题、正文、评论、点赞名单与直播外观照常导出。`sendTo`（图片工具传到卡片）属编辑态传递，不走排除参数。
+
+## 非「画面」页签锁定图片层（2026-12-29）
+
+右栏只有「画面」页签是操作图片本身的（拖动 / 缩放 / 旋转 / 滚轮缩放）；切到「文字」「打码」「内容」「直播」「模板」时画面层锁定，避免做文字或打码时误拖图片。`ComicWorkbench` 增加 `onTabChange` 上报当前生效页签，`ComicCardView#pictureLocked = benchTab !== 'picture'` 传给三处 `CanvasStage` 的 `lockPictures` 并禁用工具栏 `ScaleStepper`。`CanvasStage` 锁定态下：不画图片选中把手、不进入图片拖 / 缩 / 转与旧 `scale-image` / `move-image` 分支、滚轮不缩放图片，点空白只取消文字选中（不选图）；文字图层的选中 / 拖动 / 缩放 / 旋转 / 原位编辑与打码涂抹照常。中键平移、Ctrl+滚轮视图缩放仍可用（只改查看不改 Scene）。
 
 ## 图片工具：画布底边拖动吸附与「贴合内容底部」（2026-12-29）
 

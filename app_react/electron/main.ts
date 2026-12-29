@@ -896,6 +896,53 @@ ipcMain.handle('dialog:import', async () => {
   save(); return { addedGroups, addedTags, snapshot: snapshot() };
 });
 ipcMain.handle('dialog:export', async () => { const r = await dialog.showSaveDialog(win!, { defaultPath: 'artist_group_tags.json', filters: [{ name: 'JSON 数据', extensions: ['json'] }] }); if (r.canceled) return false; fs.writeFileSync(r.filePath, JSON.stringify(groups, null, 2), 'utf8'); return true; });
+// 图片创作导出：先只弹一次系统对话框（单张 → 另存为文件；多张 → 选文件夹并确认覆盖），
+// 之后渲染层逐张调 comic:export-write，避免多文件连弹多个保存窗口，也避免批量出图全堆在内存里。
+const cleanComicExportName = (value: unknown) => path.basename(String(value ?? '')).replace(/[\\/:*?"<>|]+/g, '').trim();
+ipcMain.handle('comic:export-start', async (_e, names = []) => {
+  const list = (Array.isArray(names) ? names : []).map(cleanComicExportName).filter(Boolean);
+  if (!list.length) throw new Error('没有可导出的图片');
+  if (list.length === 1) {
+    const result = await dialog.showSaveDialog(win!, {
+      defaultPath: list[0],
+      filters: [{ name: 'PNG 图片', extensions: ['png'] }]
+    });
+    if (result.canceled || !result.filePath) return { canceled: true };
+    return { canceled: false, target: { kind: 'file', path: result.filePath } };
+  }
+  const picked = await dialog.showOpenDialog(win!, {
+    title: `选择导出文件夹（共 ${list.length} 张 PNG）`,
+    properties: ['openDirectory', 'createDirectory']
+  });
+  const dir = picked.filePaths?.[0];
+  if (picked.canceled || !dir) return { canceled: true };
+  const clashes = Array.from(new Set(list)).filter(name => fs.existsSync(path.join(dir, name)));
+  if (clashes.length) {
+    const confirm = await dialog.showMessageBox(win!, {
+      type: 'warning', buttons: ['取消', '覆盖'], defaultId: 0, cancelId: 0,
+      title: '目标文件夹已有同名文件',
+      message: `目标文件夹已有 ${clashes.length} 个同名文件（如 ${clashes[0]}）`,
+      detail: '继续会覆盖这些同名 PNG；文件夹里的其他文件不受影响。'
+    });
+    if (confirm.response !== 1) return { canceled: true };
+  }
+  return { canceled: false, target: { kind: 'dir', path: dir } };
+});
+ipcMain.handle('comic:export-write', async (_e, payload = {}) => {
+  const target = payload?.target;
+  const name = cleanComicExportName(payload?.name);
+  const raw = payload?.data;
+  const data = raw instanceof Uint8Array ? Buffer.from(raw)
+    : raw instanceof ArrayBuffer ? Buffer.from(new Uint8Array(raw))
+    : Buffer.isBuffer(raw) ? raw : null;
+  if (!name || !data) throw new Error('导出数据无效');
+  const filePath = target?.kind === 'file' ? String(target.path || '')
+    : target?.kind === 'dir' ? path.join(String(target.path || ''), name) : '';
+  if (!filePath) throw new Error('导出位置无效');
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, data);
+  return { path: filePath };
+});
 ipcMain.handle('dialog:open-folder', (_e, rel) => { if (!rel) return false; const p = path.resolve(rootDir, rel); if (!p.startsWith(`${imageRoot()}${path.sep}`) || !fs.existsSync(p)) return false; return revealInExplorer(p); });
 ipcMain.handle('dialog:open-link', (_e, url) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); });
 ipcMain.handle('clipboard:write', (_e, text) => clipboard.writeText(text));
