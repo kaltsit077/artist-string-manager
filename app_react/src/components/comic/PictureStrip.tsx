@@ -1,4 +1,5 @@
-import { ArrowDown, ArrowUp, Crop, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Crop, Trash2 } from 'lucide-react';
 import { RowDragHandle, useRowDrag } from '../ui/useRowDrag';
 import { NumberInput } from '../ui/NumberInput';
 import { isCropped } from './usePictureEditor';
@@ -11,6 +12,12 @@ export type StripPicture = {
   offsetX?: number;
   crop?: unknown;
 };
+
+const STRIP_FOLD_KEY = 'image-tool-strip-collapsed';
+/** 折叠偏好读本机存储：损坏或不可用时按展开处理。 */
+function loadStripCollapsed() {
+  try { return localStorage.getItem(STRIP_FOLD_KEY) === '1'; } catch { return false; }
+}
 
 /**
  * 画布下方的横向图层条：原左栏「已选图片」的紧凑变体。
@@ -34,13 +41,30 @@ export function PictureStrip({ pictures, selected, onSelect, onCrop, onMove, onR
   const drag = useRowDrag<HTMLDivElement>(onReorder, undefined, { threshold: 4, axis: 'x' });
   const current = pictures[selected];
   const showParams = Boolean(current && ((showTransform && current.transform) || showOffset));
+  // 图层条折叠：只影响本机视图偏好，存 localStorage 跨会话保留；不因换图/切模板自动弹开。
+  const [collapsed, setCollapsed] = useState(loadStripCollapsed);
+  const toggleCollapsed = () => setCollapsed(prev => {
+    const next = !prev;
+    try { localStorage.setItem(STRIP_FOLD_KEY, next ? '1' : '0'); } catch { /* 存不下不影响折叠 */ }
+    return next;
+  });
 
-  return <div className="picture-strip">
-    <div className="picture-strip-head">
+  return <div className={`picture-strip${collapsed ? ' is-collapsed' : ''}`}>
+    <div className={`picture-strip-head${collapsed ? ' is-folded' : ''}`}
+      onClick={collapsed ? toggleCollapsed : undefined}>
       <span>已选图片</span>
-      <small>{pictures.length} 张 · 点选图层，拖动调整顺序</small>
+      <small>{pictures.length} 张{collapsed ? '' : ' · 点选图层，拖动调整顺序'}</small>
+      <button type="button" className="ghost small picture-strip-fold"
+        aria-expanded={!collapsed}
+        aria-label={collapsed ? '展开已选图片' : '折叠已选图片'}
+        title={collapsed ? '展开图层条' : '折叠图层条（给画布多留出高度）'}
+        onClick={event => { event.stopPropagation(); toggleCollapsed(); }}>
+        {collapsed ? <ChevronUp size={13}/> : <ChevronDown size={13}/>}
+        {collapsed ? '展开' : '收起'}
+      </button>
     </div>
-    <div className="picture-strip-list" ref={drag.listRef}>
+    {!collapsed && <>
+      <div className="picture-strip-list" ref={drag.listRef}>
       {pictures.map((picture, i) => {
         const isSelected = selected === i;
         return <div className={`picture-strip-item${isSelected ? ' is-selected' : ''}`}
@@ -80,5 +104,6 @@ export function PictureStrip({ pictures, selected, onSelect, onCrop, onMove, onR
           onChange={e => onOffset?.(selected, Number(e.target.value))} />
       </label>}
     </div>}
+    </>}
   </div>;
 }

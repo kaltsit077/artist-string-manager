@@ -684,9 +684,15 @@
 /* ===== 画布下方横向图层条（已选图片的紧凑变体，左栏专留给生成历史） ===== */
 .comic-bench-strip { flex: 0 0 auto; border-top: 1px solid var(--border); background: var(--surface); }
 .picture-strip { display: flex; flex-direction: column; gap: var(--gap-2); padding: var(--gap-2) var(--gap-3); }
-.picture-strip-head { display: flex; align-items: baseline; gap: var(--gap-2); font-size: var(--fs-xs); }
+.picture-strip.is-collapsed { gap: 0; padding-top: var(--gap-1); padding-bottom: var(--gap-1); }
+.picture-strip-head { display: flex; align-items: center; gap: var(--gap-2); font-size: var(--fs-xs); }
+.picture-strip-head.is-folded { cursor: pointer; }
 .picture-strip-head > span { font-weight: 600; color: var(--text-2); }
 .picture-strip-head > small { color: var(--faint); }
+button.ghost.small.picture-strip-fold {
+  margin-left: auto; height: 22px; padding: 0 6px; font-size: var(--fs-xs); color: var(--muted);
+}
+button.ghost.small.picture-strip-fold:hover:not(:disabled) { color: var(--text); }
 .picture-strip-list { display: flex; gap: var(--gap-2); overflow-x: auto; padding-bottom: 2px; }
 .picture-strip-item {
   flex: 0 0 112px; display: flex; flex-direction: column; gap: 4px; padding: 5px;
