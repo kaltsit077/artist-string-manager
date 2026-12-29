@@ -251,6 +251,22 @@ export function PromptSegments(props: {
     setPendingLocate(null);
   }, [pendingLocate, expandedId]);
 
+  // 收起的摘要行右键「全选这段」：展开该段并把整段正文全选上（等正文框挂上后由 pendingLocate 选中），
+  // 之后 Ctrl+V 就直接覆盖粘贴，不用先点开再按一次全选。
+  useEffect(() => {
+    const onSelectAll = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string; field?: string }>).detail;
+      if (!detail?.id || detail.field !== field) return;
+      const segment = segments.find(item => item.id === detail.id);
+      if (!segment) return;
+      const text = segment[field] || '';
+      setExpandedId(segment.id);
+      setPendingLocate({ id: segment.id, start: 0, end: text.length });
+    };
+    window.addEventListener('pseg:select-all', onSelectAll);
+    return () => window.removeEventListener('pseg:select-all', onSelectAll);
+  }, [segments, field]);
+
   /** 正文框选区变化：中文对照开着时，右侧只显示选中的那部分词条；取消选中回到整篇。 */
   const reportZhSelection = (segment: PromptSegment, start: number, end: number) => {
     if (!showZh || !onZhSelection) return;
@@ -379,7 +395,8 @@ export function PromptSegments(props: {
                   : '直接打字即可从词库联想；逗号或换行分隔，这一段的词条按顺序拼进最终提示词'}
               />
             ) : (
-              <p className={`pseg-preview${preview ? '' : ' is-empty'}`}>
+              <p className={`pseg-preview${preview ? '' : ' is-empty'}`}
+                data-pseg-select={segment.id} data-pseg-field={field}>
                 {preview || '空 — 点这里展开后粘贴或输入'}
               </p>
             )}

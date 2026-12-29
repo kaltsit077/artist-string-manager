@@ -270,7 +270,17 @@ export function useInputContextMenu(onToast: (message: string) => void) {
       }
       if (block) {
         const blockEl = block.el;
+        // 收起的提示词分段摘要：文字本身不可编辑，「全选这段」要做成展开这一段的正文框并全选整段，
+        // 这样可以直接 Ctrl+V 覆盖粘贴；由 PromptSegments 监听 pseg:select-all 展开并定位。
+        const segId = blockEl.dataset.psegSelect || '';
         actions.selectBlock = () => {
+          if (segId) {
+            window.dispatchEvent(new CustomEvent('pseg:select-all', {
+              detail: { id: segId, field: blockEl.dataset.psegField || 'text' }
+            }));
+            onToast('已全选这一段，Ctrl+V 可直接替换');
+            return;
+          }
           const range = document.createRange();
           range.selectNodeContents(blockEl);
           const current = window.getSelection();
