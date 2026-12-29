@@ -293,13 +293,13 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 
 右栏只有「画面」页签是操作图片本身的（拖动 / 缩放 / 旋转 / 滚轮缩放）；切到「文字」「打码」「内容」「直播」「模板」时画面层锁定，避免做文字或打码时误拖图片。`ComicWorkbench` 增加 `onTabChange` 上报当前生效页签，`ComicCardView#pictureLocked = benchTab !== 'picture'` 传给三处 `CanvasStage` 的 `lockPictures` 并禁用工具栏 `ScaleStepper`。`CanvasStage` 锁定态下：不画图片选中把手、不进入图片拖 / 缩 / 转与旧 `scale-image` / `move-image` 分支、滚轮不缩放图片，点空白只取消文字选中（不选图）；文字图层的选中 / 拖动 / 缩放 / 旋转 / 原位编辑与打码涂抹照常。中键平移、Ctrl+滚轮视图缩放仍可用（只改查看不改 Scene）。
 
-## 图片工具：画布底边拖动吸附与「贴合内容底部」（2026-12-29）
+## 图片工具：画布四边拖动吸附与「贴合内容」（2026-12-29）
 
-图片工具画布不再是纯数字输入：画布下沿有一条 `.canvas-resize-handle` 把手，上下拖动可收放画布高，靠近图层 / 内容底边自动吸附；右栏「画布」显示「内容底边 N px」与「贴合内容底部」按钮。解决的是「裁完几张图后不知道拼起来多高、画布下方留一大段空白」的问题（拖到内容底边附近会吸住，双击把手等同「贴合内容底部」）。
+图片工具画布不再是纯数字输入：画布上下左右四条边各有一条 `.canvas-resize-handle` 把手（`.is-top / .is-right / .is-bottom / .is-left`），上下边拖动收放画布高、左右边拖动收放画布宽，靠近图层 / 内容对应边界自动吸附；右栏「画布」显示「内容底边 N px · 右边 N px」，提供「贴合内容底部」「贴合内容右边」「贴合内容边界」（四边一次收紧到内容外接框）。解决的是「裁完几张图后不知道拼起来多高 / 右边留一大段空白」的问题（拖到内容边界附近会吸住，双击某条边把手等同贴合这一边）。
 
-- **几何唯一**：`picture-transform.ts#pictureBounds(transform, w, h)` 算含旋转的外接矩形（之前 `pictureRects` 在 freeLayout 下只算未旋转框）；`ComicCardView#canvasContentEdges` 汇总各层底边与内容最低边，拖动吸附、按钮「贴合内容底部」、读数共用这一份。
-- **拖动不重排画板**：`.image-stage` 的宽高比跟着画布尺寸走，改画布中途会触发整个画板重排；因此拖动只更新 `canvasResize`（压暗将被裁掉的区域 + 吸附读数 `.canvas-resize-guide`），松手才调 `changeCanvasSize` 一次写入。把手位置由 `canvasProjection` 按 `.image-stage` 实测尺寸与 `StageView` 换算（缩放 / 平移视图下也贴真实画布边界），吸附阈值 9 CSS px；打码涂抹时隐藏把手避免抢指针。
-- **`changeCanvasSize` 保持像素位置**：除各层图片外，文字图层与打码的点位是画幅百分比，现在按 `旧尺寸 / 新尺寸` 同步换算，换画布高后不会跟着漂。画布尺寸范围 `CANVAS_MIN 64` / `CANVAS_MAX 16384`（宽高输入与底边拖动共用）。
+- **几何唯一**：`picture-transform.ts#pictureBounds(transform, w, h)` 算含旋转的外接矩形（之前 `pictureRects` 在 freeLayout 下只算未旋转框）；`ComicCardView#canvasContentEdges` 汇总各层可见图片的外接框与内容四边（`left / top / right / bottom` + 每边吸附目标），四边拖动吸附、三个贴合按钮、读数共用这一份。
+- **拖动不重排画板**：`.image-stage` 的宽高比跟着画布尺寸走，改画布中途会触发整个画板重排；因此拖动只更新 `canvasResize`（压暗将被裁掉的区域 + 吸附读数 `.canvas-resize-guide`，左右边用 `.is-v` 竖向导引），松手才调 `changeCanvasSize` 一次写入。把手位置由 `canvasProjection` 按 `.image-stage` 实测尺寸与 `StageView` 换算（缩放 / 平移视图下也贴真实画布边界），吸附阈值 9 CSS px；打码涂抹时隐藏把手避免抢指针。
+- **拖左 / 上边时内容原地不动**：`canvasResize` 携带画布原点位移 `dx / dy`（拖左边 = 新原点在旧坐标的 `dx`）；`changeCanvasSize(next, shift)` 把各层图片框、文字图层与打码点位从旧画布像素减去位移后换算到新画布百分比，导出与预览共用同一份坐标，裁掉左边 / 上边空白时内容不会跟着跳。画布尺寸范围 `CANVAS_MIN 64` / `CANVAS_MAX 16384`（宽高输入与四边拖动共用）。
 
 ## 直播外观（图片创作可选覆层）
 

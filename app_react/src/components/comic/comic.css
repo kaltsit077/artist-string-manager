@@ -489,37 +489,70 @@
   position: absolute; inset: 0; display: grid; place-items: center;
   color: var(--muted); font-size: var(--fs-sm);
 }
-/* 画布底边把手：贴在画布下沿，上下拖动收放画布高；拖时压暗将被裁掉的区域并显示吸附读数。
-   位置由 ComicCardView 按视图缩放换算后内联给出，缩放视图下也贴着真实画布底边。 */
+/* 画布四边把手：上下拖动收放画布高、左右拖动收放画布宽；拖时压暗将被裁掉的区域并显示吸附读数。
+   位置由 ComicCardView 按视图缩放换算后内联给出，缩放视图下也贴着真实画布边界。 */
 .canvas-resize-handle {
-  position: absolute; z-index: 6; height: 12px; display: flex; align-items: flex-end; justify-content: center;
-  cursor: ns-resize; touch-action: none;
+  position: absolute; z-index: 6; display: flex; touch-action: none;
 }
+.canvas-resize-handle.is-top, .canvas-resize-handle.is-bottom {
+  height: 12px; align-items: flex-end; justify-content: center; cursor: ns-resize;
+}
+.canvas-resize-handle.is-top { align-items: flex-start; }
+.canvas-resize-handle.is-left, .canvas-resize-handle.is-right {
+  width: 12px; flex-direction: column; align-items: center; justify-content: center; cursor: ew-resize;
+}
+.canvas-resize-handle.is-left { align-items: flex-start; }
 .canvas-resize-handle::before {
-  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+  content: ''; position: absolute;
   background: color-mix(in srgb, var(--accent) 62%, transparent); opacity: .55; transition: opacity .12s ease;
 }
-.canvas-resize-handle:hover::before, .canvas-resize-handle.is-dragging::before { opacity: 1; height: 3px; }
+.canvas-resize-handle.is-bottom::before { left: 0; right: 0; bottom: 0; height: 2px; }
+.canvas-resize-handle.is-top::before { left: 0; right: 0; top: 0; height: 2px; }
+.canvas-resize-handle.is-left::before { top: 0; bottom: 0; left: 0; width: 2px; }
+.canvas-resize-handle.is-right::before { top: 0; bottom: 0; right: 0; width: 2px; }
+.canvas-resize-handle:hover::before, .canvas-resize-handle.is-dragging::before { opacity: 1; }
+.canvas-resize-handle.is-top:hover::before, .canvas-resize-handle.is-top.is-dragging::before,
+.canvas-resize-handle.is-bottom:hover::before, .canvas-resize-handle.is-bottom.is-dragging::before { height: 3px; }
+.canvas-resize-handle.is-left:hover::before, .canvas-resize-handle.is-left.is-dragging::before,
+.canvas-resize-handle.is-right:hover::before, .canvas-resize-handle.is-right.is-dragging::before { width: 3px; }
 .canvas-resize-grip {
-  position: relative; width: 42px; max-width: 72%; height: 7px; margin-bottom: 2px;
-  border-radius: 999px; background: var(--surface); border: 1px solid var(--accent-line);
+  position: relative; flex: none; border-radius: 999px; background: var(--surface); border: 1px solid var(--accent-line);
   box-shadow: 0 1px 4px rgba(0, 0, 0, .28);
 }
+.canvas-resize-handle.is-top .canvas-resize-grip, .canvas-resize-handle.is-bottom .canvas-resize-grip {
+  width: 42px; max-width: 72%; height: 7px;
+}
+.canvas-resize-handle.is-bottom .canvas-resize-grip { margin-bottom: 2px; }
+.canvas-resize-handle.is-top .canvas-resize-grip { margin-top: 2px; }
+.canvas-resize-handle.is-left .canvas-resize-grip, .canvas-resize-handle.is-right .canvas-resize-grip {
+  width: 7px; max-height: 72%; height: 42px;
+}
+.canvas-resize-handle.is-left .canvas-resize-grip { margin-left: 2px; }
+.canvas-resize-handle.is-right .canvas-resize-grip { margin-right: 2px; }
 .canvas-resize-grip::after {
-  content: ''; position: absolute; left: 50%; top: 50%; width: 18px; height: 2px; margin: -1px 0 0 -9px;
-  border-radius: 2px; background: var(--accent);
+  content: ''; position: absolute; left: 50%; top: 50%; border-radius: 2px; background: var(--accent);
+}
+.canvas-resize-handle.is-top .canvas-resize-grip::after, .canvas-resize-handle.is-bottom .canvas-resize-grip::after {
+  width: 18px; height: 2px; margin: -1px 0 0 -9px;
+}
+.canvas-resize-handle.is-left .canvas-resize-grip::after, .canvas-resize-handle.is-right .canvas-resize-grip::after {
+  width: 2px; height: 18px; margin: -9px 0 0 -1px;
 }
 .canvas-resize-handle.is-dragging .canvas-resize-grip { background: var(--accent); border-color: var(--accent); }
 .canvas-resize-handle.is-dragging .canvas-resize-grip::after { background: var(--on-accent); }
 .canvas-resize-shade { position: absolute; z-index: 4; background: rgba(20, 17, 13, .42); pointer-events: none; }
 .canvas-resize-guide { position: absolute; z-index: 5; height: 0; border-top: 2px dashed var(--accent); pointer-events: none; }
 .canvas-resize-guide[data-snap="on"] { border-top-style: solid; border-top-color: var(--accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--on-accent) 70%, transparent); }
+.canvas-resize-guide.is-v { width: 0; border-top: 0; border-left: 2px dashed var(--accent); }
+.canvas-resize-guide.is-v[data-snap="on"] { border-left-style: solid; border-left-color: var(--accent); }
 .canvas-resize-readout {
   position: absolute; left: 50%; transform: translateX(-50%); padding: 3px 8px; border-radius: 999px;
   background: var(--surface); color: var(--text); border: 1px solid var(--border);
   font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, .22);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .22); pointer-events: none;
 }
+.canvas-resize-guide.is-v .canvas-resize-readout { left: 12px; top: 50%; transform: translateY(-50%); }
+.canvas-resize-guide.is-v.is-flip .canvas-resize-readout { left: auto; right: 12px; }
 .canvas-resize-guide[data-snap="on"] .canvas-resize-readout { border-color: var(--accent-line); color: var(--accent-down); background: var(--accent-softer); }
 .comic-canvas-content-h { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 

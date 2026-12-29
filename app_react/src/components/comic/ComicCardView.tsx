@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { Crop, Download, ImagePlus, RotateCcw, X } from 'lucide-react';
 import {
   CARD_WIDTH, FRAME_FADE_H, FRAME_H_MAX, FRAME_H_MIN, TEXT_CARD_IMAGE,
@@ -120,13 +120,31 @@ type ExportPreviewItem = {
   height: number;
 };
 
-/** 图片工具画布尺寸范围：宽高输入与底边拖动共用。 */
+/** 图片工具画布尺寸范围：宽高输入与四边拖动共用。 */
 const CANVAS_MIN = 64;
 const CANVAS_MAX = 16384;
-const clampCanvasHeight = (value: number) => Math.max(CANVAS_MIN, Math.min(CANVAS_MAX, Math.round(value)));
+const clampCanvasSize = (value: number) => Math.max(CANVAS_MIN, Math.min(CANVAS_MAX, Math.round(value)));
 
-/** 拖动画布底边时的临时状态：松手才写入画布，拖动中只画压暗区与吸附读数，画板不重排。 */
-type CanvasResizeDrag = { startY: number; startHeight: number; scale: number; height: number; snapLabel: string };
+/** 画布四条可拖动的边。 */
+type CanvasEdge = 'top' | 'right' | 'bottom' | 'left';
+
+/** 拖动画布任一边时的临时状态：松手才写入画布，拖动中只画压暗区与吸附读数，画板不重排。
+ *  dx/dy 是画布原点在旧画布坐标里的位移（拖左边 / 上边时内容整体反向平移，保持像素位置不动）。 */
+type CanvasResizeDrag = {
+  edge: CanvasEdge;
+  startX: number; startY: number;
+  startW: number; startH: number;
+  scale: number;
+  width: number; height: number;
+  dx: number; dy: number;
+  snapLabel: string;
+};
+
+type CanvasSnapEdge = { value: number; label: string };
+type CanvasContentBounds = {
+  left: number; top: number; right: number; bottom: number;
+  edges: Record<CanvasEdge, CanvasSnapEdge[]>;
+};
 
 /** 预览里一次只开一个就地编辑：字段决定写回 card 的位置（评论的就地编辑由 ComicComments 自管）。 */
 type InlineEdit =
@@ -318,27 +336,43 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     return { scale, left, top, width: imageCanvas.w * scale, height: imageCanvas.h * scale };
   }, [tool, imageCanvas, imageStageBox, stageView.view]);
 
-  /** 画布吸附目标：各层图片外接底边（含旋转）与内容最低边，拖动与「贴合内容底部」共用一份几何。 */
-  const canvasContentEdges = useMemo(() => {
+  /** 画布吸附目标：各层可见图片的外接边界（含旋转）与内容四边；拖动任意一条边与「贴合内容」共用这一份几何。 */
+  const canvasContentEdges = useMemo<CanvasContentBounds | null>(() => {
     if (tool !== 'image' || !imageCanvas) return null;
-    const bottoms: Array<{ height: number; index: number }> = [];
+    const boxes: Array<{ box: { x: number; y: number; w: number; h: number }; index: number }> = [];
     pictures.forEach((picture, index) => {
       if (!picture.transform || picture.hidden) return;
-      const box = pictureBounds(picture.transform, imageCanvas.w, imageCanvas.h);
-      bottoms.push({ height: box.y + box.h, index });
+      boxes.push({ box: pictureBounds(picture.transform, imageCanvas.w, imageCanvas.h), index });
     });
-    if (!bottoms.length) return null;
-    const contentHeight = Math.max(...bottoms.map(item => item.height));
-    const edges: Array<{ height: number; label: string }> = [];
-    for (const item of bottoms) {
-      const height = Math.round(item.height);
-      if (edges.some(edge => edge.height === height)) continue;
-      edges.push({
-        height,
-        label: Math.abs(item.height - contentHeight) < 1 ? '贴合内容底部' : `第 ${item.index + 1} 层底边`
-      });
-    }
-    return { contentHeight: clampCanvasHeight(contentHeight), edges };
+    if (!boxes.length) return null;
+    const left = Math.min(...boxes.map(item => item.box.x));
+    const top = Math.min(...boxes.map(item => item.box.y));
+    const right = Math.max(...boxes.map(item => item.box.x + item.box.w));
+    const bottom = Math.max(...boxes.map(item => item.box.y + item.box.h));
+    const collect = (
+      values: Array<{ value: number; index: number }>,
+      content: number,
+      contentLabel: string,
+      layerLabel: string
+    ): CanvasSnapEdge[] => {
+      const out: CanvasSnapEdge[] = [];
+      for (const item of values) {
+        const value = Math.round(item.value);
+        if (out.some(edge => edge.value === value)) continue;
+        const isContent = Math.abs(item.value - content) < 1;
+        out.push({ value, label: isContent ? contentLabel : `第 ${item.index + 1} 层${layerLabel}` });
+      }
+      return out;
+    };
+    return {
+      left, top, right, bottom,
+      edges: {
+        left: collect(boxes.map(item => ({ value: item.box.x, index: item.index })), left, '贴合内容左边', '左边'),
+        top: collect(boxes.map(item => ({ value: item.box.y, index: item.index })), top, '贴合内容顶部', '顶边'),
+        right: collect(boxes.map(item => ({ value: item.box.x + item.box.w, index: item.index })), right, '贴合内容右边', '右边'),
+        bottom: collect(boxes.map(item => ({ value: item.box.y + item.box.h, index: item.index })), bottom, '贴合内容底部', '底边')
+      }
+    };
   }, [tool, imageCanvas, pictures]);
 
   const [canvasResize, setCanvasResize] = useState<CanvasResizeDrag | null>(null);
@@ -369,35 +403,45 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
 
   /**
    * 改画布尺寸只换取景范围：各层图片按像素位置重算百分比（不缩放、不拉伸）；
-   * 文字图层与打码是画幅百分比，按同样比例换算回原像素位置，换画布高后不会跟着漂。
+   * 文字图层与打码是画幅百分比，先还原成旧画布像素、减去画布原点位移，再换算到新画布，拖左 / 上边时内容原地不动。
    */
-  const changeCanvasSize = (next: { w: number; h: number } | null) => {
+  const changeCanvasSize = (
+    next: { w: number; h: number } | null,
+    shift: { dx?: number; dy?: number } = {}
+  ) => {
     if (!imageCanvas || !imageScene || sizes.length !== pictures.length) {
       setCanvasSize(next);
       return;
     }
     const target = next ?? (sizes[0] ? { w: sizes[0].w, h: sizes[0].h } : imageCanvas);
-    if (target.w === imageCanvas.w && target.h === imageCanvas.h) {
+    const dx = shift.dx ?? 0;
+    const dy = shift.dy ?? 0;
+    if (target.w === imageCanvas.w && target.h === imageCanvas.h && dx === 0 && dy === 0) {
       setCanvasSize(next);
       return;
     }
     const boxes = pictureRects(imageScene, sizes);
     setPictures(prev => prev.map((picture, index) => boxes[index]
-      ? { ...picture, transform: transformFromBox(boxes[index], target.w, target.h, picture.transform?.rotate ?? 0) }
+      ? { ...picture, transform: transformFromBox(
+          { x: boxes[index].x - dx, y: boxes[index].y - dy, w: boxes[index].w, h: boxes[index].h },
+          target.w, target.h, picture.transform?.rotate ?? 0) }
       : picture));
-    const ratioX = imageCanvas.w / Math.max(1, target.w);
-    const ratioY = imageCanvas.h / Math.max(1, target.h);
-    if (ratioX !== 1 || ratioY !== 1) {
-      textLayers.setLayers(prev => prev.length
-        ? prev.map(layer => ({ ...layer, x: layer.x * ratioX, y: layer.y * ratioY }))
-        : prev);
-      marksHook.setMarks(prev => prev.length
-        ? prev.map(mark => ({
-            ...mark,
-            points: mark.points.map(point => ({ x: point.x * ratioX, y: point.y * ratioY }))
+    textLayers.setLayers(prev => prev.length
+      ? prev.map(layer => ({
+          ...layer,
+          x: (layer.x / 100 * imageCanvas.w - dx) / target.w * 100,
+          y: (layer.y / 100 * imageCanvas.h - dy) / target.h * 100
+        }))
+      : prev);
+    marksHook.setMarks(prev => prev.length
+      ? prev.map(mark => ({
+          ...mark,
+          points: mark.points.map(point => ({
+            x: (point.x / 100 * imageCanvas.w - dx) / target.w * 100,
+            y: (point.y / 100 * imageCanvas.h - dy) / target.h * 100
           }))
-        : prev);
-    }
+        }))
+      : prev);
     setCanvasSize(target);
   };
   /** 「画布 = 首图」：用首图当前的取景尺寸重置画布，各层像素位置不变。 */
@@ -406,38 +450,110 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
     const base = pictureSourceSize(sizes[0], pictures[0].crop);
     if (base.w > 0 && base.h > 0) changeCanvasSize({ w: base.w, h: base.h });
   };
-  /** 「贴合内容底部」：把画布高收到图层内容最低边（去掉下方空白；内容比画布高则一起露出）。 */
-  const fitCanvasToContent = () => {
+  /** 把某一条边贴到内容边界：空白被裁掉，内容与文字 / 打码保持原像素位置。 */
+  const fitCanvasEdge = (edge: CanvasEdge) => {
     if (!imageCanvas || !canvasContentEdges) return;
-    changeCanvasSize({ w: imageCanvas.w, h: canvasContentEdges.contentHeight });
+    const content = canvasContentEdges;
+    if (edge === 'bottom') {
+      changeCanvasSize({ w: imageCanvas.w, h: clampCanvasSize(content.bottom) });
+    } else if (edge === 'right') {
+      changeCanvasSize({ w: clampCanvasSize(content.right), h: imageCanvas.h });
+    } else if (edge === 'left') {
+      const width = clampCanvasSize(imageCanvas.w - content.left);
+      changeCanvasSize({ w: width, h: imageCanvas.h }, { dx: imageCanvas.w - width });
+    } else {
+      const height = clampCanvasSize(imageCanvas.h - content.top);
+      changeCanvasSize({ w: imageCanvas.w, h: height }, { dy: imageCanvas.h - height });
+    }
   };
-  /** 拖动画面底边：只改画布高，接近内容 / 某层底边时自动吸附；松手才真正写入画布。 */
-  const startCanvasResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+  /** 「贴合内容边界」：把画布四边收紧到所有可见图片的外接边界，上下左右空白一次裁完。 */
+  const fitCanvasToBounds = () => {
+    if (!imageCanvas || !canvasContentEdges) return;
+    const content = canvasContentEdges;
+    changeCanvasSize(
+      { w: clampCanvasSize(content.right - content.left), h: clampCanvasSize(content.bottom - content.top) },
+      { dx: content.left, dy: content.top }
+    );
+  };
+  const snapToCanvasEdge = (value: number, candidates: CanvasSnapEdge[], threshold: number): CanvasSnapEdge | null => {
+    let best = threshold;
+    let found: CanvasSnapEdge | null = null;
+    for (const edge of candidates) {
+      const distance = Math.abs(value - edge.value);
+      if (distance <= best) { best = distance; found = edge; }
+    }
+    return found;
+  };
+  /** 拖动任一条边：上下边改画布高、左右边改画布宽，靠近内容 / 图层边界自动吸附；松手才真正写入画布。 */
+  const startCanvasResize = (edge: CanvasEdge, event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || !imageCanvas || !canvasProjection) return;
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     setCanvasResizeDrag({
-      startY: event.clientY, startHeight: imageCanvas.h, scale: canvasProjection.scale,
-      height: imageCanvas.h, snapLabel: ''
+      edge, startX: event.clientX, startY: event.clientY,
+      startW: imageCanvas.w, startH: imageCanvas.h, scale: canvasProjection.scale,
+      width: imageCanvas.w, height: imageCanvas.h, dx: 0, dy: 0, snapLabel: ''
     });
   };
   const moveCanvasResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = canvasResizeRef.current;
     if (!drag) return;
     event.preventDefault();
-    let height = clampCanvasHeight(drag.startHeight + (event.clientY - drag.startY) / drag.scale);
-    let snapLabel = '';
-    let best = 9 / Math.max(0.0001, drag.scale);
-    for (const edge of canvasContentEdges?.edges ?? []) {
-      const distance = Math.abs(height - edge.height);
-      if (distance <= best) {
-        best = distance;
-        height = clampCanvasHeight(edge.height);
-        snapLabel = edge.label;
+    const deltaX = (event.clientX - drag.startX) / Math.max(0.0001, drag.scale);
+    const deltaY = (event.clientY - drag.startY) / Math.max(0.0001, drag.scale);
+    const threshold = 9 / Math.max(0.0001, drag.scale);
+    let width = drag.width, height = drag.height, dx = drag.dx, dy = drag.dy, snapLabel = '';
+    if (drag.edge === 'right' || drag.edge === 'left') {
+      if (drag.edge === 'right') {
+        width = clampCanvasSize(drag.startW + deltaX);
+        dx = 0;
+        const snap = canvasContentEdges ? snapToCanvasEdge(width, canvasContentEdges.edges.right, threshold) : null;
+        if (snap && snap.value >= CANVAS_MIN && snap.value <= CANVAS_MAX) {
+          width = snap.value;
+          snapLabel = snap.label;
+        }
+      } else {
+        width = clampCanvasSize(drag.startW - deltaX);
+        dx = drag.startW - width;
+        const snap = canvasContentEdges ? snapToCanvasEdge(dx, canvasContentEdges.edges.left, threshold) : null;
+        if (snap) {
+          const nextWidth = drag.startW - snap.value;
+          if (nextWidth >= CANVAS_MIN && nextWidth <= CANVAS_MAX) {
+            width = nextWidth;
+            dx = snap.value;
+            snapLabel = snap.label;
+          }
+        }
       }
+      height = drag.startH;
+      dy = 0;
+    } else {
+      if (drag.edge === 'bottom') {
+        height = clampCanvasSize(drag.startH + deltaY);
+        dy = 0;
+        const snap = canvasContentEdges ? snapToCanvasEdge(height, canvasContentEdges.edges.bottom, threshold) : null;
+        if (snap && snap.value >= CANVAS_MIN && snap.value <= CANVAS_MAX) {
+          height = snap.value;
+          snapLabel = snap.label;
+        }
+      } else {
+        height = clampCanvasSize(drag.startH - deltaY);
+        dy = drag.startH - height;
+        const snap = canvasContentEdges ? snapToCanvasEdge(dy, canvasContentEdges.edges.top, threshold) : null;
+        if (snap) {
+          const nextHeight = drag.startH - snap.value;
+          if (nextHeight >= CANVAS_MIN && nextHeight <= CANVAS_MAX) {
+            height = nextHeight;
+            dy = snap.value;
+            snapLabel = snap.label;
+          }
+        }
+      }
+      width = drag.startW;
+      dx = 0;
     }
-    setCanvasResizeDrag({ ...drag, height, snapLabel });
+    setCanvasResizeDrag({ ...drag, width, height, dx, dy, snapLabel });
   };
   const endCanvasResize = (event: ReactPointerEvent<HTMLDivElement>, cancelled = false) => {
     const drag = canvasResizeRef.current;
@@ -446,8 +562,9 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
     setCanvasResizeDrag(null);
-    if (!cancelled && imageCanvas && drag.height !== imageCanvas.h) {
-      changeCanvasSize({ w: imageCanvas.w, h: drag.height });
+    if (!cancelled && imageCanvas
+      && (drag.width !== imageCanvas.w || drag.height !== imageCanvas.h || drag.dx !== 0 || drag.dy !== 0)) {
+      changeCanvasSize({ w: drag.width, h: drag.height }, { dx: drag.dx, dy: drag.dy });
     }
   };
 
@@ -1186,12 +1303,26 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
             </div>
             <div className="comic-inline">
               <button type="button" className="ghost small" disabled={!imageReady || !canvasContentEdges
-                || canvasContentEdges.contentHeight === imageCanvas.h}
+                || clampCanvasSize(canvasContentEdges.bottom) === imageCanvas.h}
                 title="把画布高收到最下层图片的底边，去掉下方空白；之后还能继续拖动画面底边微调"
-                onClick={fitCanvasToContent}>贴合内容底部</button>
-              {canvasContentEdges && <span className="comic-canvas-content-h">内容底边 {canvasContentEdges.contentHeight} px</span>}
+                onClick={() => fitCanvasEdge('bottom')}>贴合内容底部</button>
+              <button type="button" className="ghost small" disabled={!imageReady || !canvasContentEdges
+                || clampCanvasSize(canvasContentEdges.right) === imageCanvas.w}
+                title="把画布宽收到最右层图片的右边，去掉右侧空白；之后还能继续拖动画面右边微调"
+                onClick={() => fitCanvasEdge('right')}>贴合内容右边</button>
             </div>
-            <p className="comic-hint">画布就是导出范围；直接上下拖动画面底边可收放画布高，靠近内容 / 图层底边会自动吸附，双击底边把手等同于「贴合内容底部」。改宽高只换取景范围，各图层、文字与打码都保持原来的像素位置与大小，不跟着拉伸。首图 / 切换图片或「自动排列」会重定画布尺寸。</p>
+            <div className="comic-inline">
+              <button type="button" className="ghost small" disabled={!imageReady || !canvasContentEdges
+                || (Math.abs(canvasContentEdges.left) < 1 && Math.abs(canvasContentEdges.top) < 1
+                  && clampCanvasSize(canvasContentEdges.right - canvasContentEdges.left) === imageCanvas.w
+                  && clampCanvasSize(canvasContentEdges.bottom - canvasContentEdges.top) === imageCanvas.h)}
+                title="把画布四边收紧到所有可见图片的外接边界，上下左右空白一次裁完"
+                onClick={fitCanvasToBounds}>贴合内容边界</button>
+              {canvasContentEdges && <span className="comic-canvas-content-h">
+                内容底边 {clampCanvasSize(canvasContentEdges.bottom)} px · 右边 {clampCanvasSize(canvasContentEdges.right)} px
+              </span>}
+            </div>
+            <p className="comic-hint">画布就是导出范围；直接拖动上下左右四条边可收放画布，靠近内容 / 图层边界会自动吸附，双击某条边把手等同于贴合这一边。改宽高只换取景范围，各图层、文字与打码都保持原来的像素位置与大小，不跟着拉伸。首图 / 切换图片或「自动排列」会重定画布尺寸。</p>
           </> : <p className="comic-hint">导入图片后这里显示画布尺寸。</p>}
         </section>
         <section className="comic-fields">
@@ -1549,39 +1680,93 @@ export function ComicCardView({ active = true }: { active?: boolean }) {
               onEditText={id => { selectText(id); textLayers.setEditingId(id); }}
               onTextChange={(id, text) => textLayers.patch(id, { text })}
               onEndEdit={() => textLayers.setEditingId(null)} />}
-            {imageReady && imageCanvas && canvasProjection && !marksHook.brushing && !pictureLocked && <>
-              <div className={`canvas-resize-handle${canvasResize ? ' is-dragging' : ''}`}
-                role="separator" aria-orientation="horizontal" aria-label="拖动调整画布高度，自动吸附内容底边"
-                title="上下拖动调整画布高，靠近内容 / 图层底边自动吸附；双击贴合内容底部"
-                style={{
-                  left: canvasProjection.left,
-                  top: Math.max(0, canvasProjection.top + (canvasResize ? canvasResize.height * canvasProjection.scale : canvasProjection.height) - 12),
-                  width: Math.max(24, canvasProjection.width)
-                }}
-                onPointerDown={startCanvasResize} onPointerMove={moveCanvasResize}
-                onPointerUp={event => endCanvasResize(event)}
-                onPointerCancel={event => endCanvasResize(event, true)}
-                onDoubleClick={fitCanvasToContent}>
-                <span className="canvas-resize-grip" aria-hidden="true"/>
-              </div>
-              {canvasResize && (() => {
-                const scale = canvasProjection.scale;
-                const lineTop = canvasProjection.top + canvasResize.height * scale;
-                const bottom = canvasProjection.top + canvasProjection.height;
-                return <>
-                  {lineTop < bottom && <div className="canvas-resize-shade" style={{
-                    left: canvasProjection.left, top: lineTop,
-                    width: canvasProjection.width, height: bottom - lineTop
-                  }}/>}
-                  <div className="canvas-resize-guide" data-snap={canvasResize.snapLabel ? 'on' : undefined}
-                    style={{ left: canvasProjection.left, top: lineTop, width: canvasProjection.width }}>
-                    <span className="canvas-resize-readout" style={{ top: lineTop < 48 ? 8 : -30 }}>
-                      {canvasResize.snapLabel ? `${canvasResize.snapLabel} · ${canvasResize.height} px` : `画布高 ${canvasResize.height} px`}
-                    </span>
-                  </div>
-                </>;
-              })()}
-            </>}
+            {imageReady && imageCanvas && canvasProjection && !marksHook.brushing && !pictureLocked && (() => {
+              const p = canvasProjection;
+              const s = canvasResize;
+              const pxLeft = p.left + (s ? s.dx : 0) * p.scale;
+              const pxTop = p.top + (s ? s.dy : 0) * p.scale;
+              const pxRight = p.left + (s ? s.dx + s.width : imageCanvas.w) * p.scale;
+              const pxBottom = p.top + (s ? s.dy + s.height : imageCanvas.h) * p.scale;
+              const handles: Array<{
+                edge: CanvasEdge; orientation: 'horizontal' | 'vertical'; style: CSSProperties;
+                label: string; title: string;
+              }> = [
+                {
+                  edge: 'top', orientation: 'horizontal',
+                  style: { left: pxLeft, top: pxTop, width: Math.max(24, pxRight - pxLeft) },
+                  label: '拖动调整画布顶边与高度，自动吸附内容顶边',
+                  title: '上下拖动调整画布顶边与画布高，靠近内容 / 图层顶边自动吸附；双击贴合内容顶部'
+                },
+                {
+                  edge: 'bottom', orientation: 'horizontal',
+                  style: { left: pxLeft, top: Math.max(0, pxBottom - 12), width: Math.max(24, pxRight - pxLeft) },
+                  label: '拖动调整画布高度，自动吸附内容底边',
+                  title: '上下拖动调整画布高，靠近内容 / 图层底边自动吸附；双击贴合内容底部'
+                },
+                {
+                  edge: 'left', orientation: 'vertical',
+                  style: { left: pxLeft, top: pxTop, height: Math.max(24, pxBottom - pxTop) },
+                  label: '拖动调整画布左边与宽度，自动吸附内容左边',
+                  title: '左右拖动调整画布左边与画布宽，靠近内容 / 图层左边自动吸附；双击贴合内容左边'
+                },
+                {
+                  edge: 'right', orientation: 'vertical',
+                  style: { left: Math.max(0, pxRight - 12), top: pxTop, height: Math.max(24, pxBottom - pxTop) },
+                  label: '拖动调整画布宽度，自动吸附内容右边',
+                  title: '左右拖动调整画布宽，靠近内容 / 图层右边自动吸附；双击贴合内容右边'
+                }
+              ];
+              return <>
+                {handles.map(handle => <div key={handle.edge}
+                  className={`canvas-resize-handle is-${handle.edge}${s?.edge === handle.edge ? ' is-dragging' : ''}`}
+                  role="separator" aria-orientation={handle.orientation} aria-label={handle.label}
+                  title={handle.title} style={handle.style}
+                  onPointerDown={event => startCanvasResize(handle.edge, event)}
+                  onPointerMove={moveCanvasResize}
+                  onPointerUp={event => endCanvasResize(event)}
+                  onPointerCancel={event => endCanvasResize(event, true)}
+                  onDoubleClick={() => fitCanvasEdge(handle.edge)}>
+                  <span className="canvas-resize-grip" aria-hidden="true"/>
+                </div>)}
+                {s && (() => {
+                  const horizontal = s.edge === 'top' || s.edge === 'bottom';
+                  const readout = s.snapLabel
+                    ? `${s.snapLabel} · ${horizontal ? s.height : s.width} px`
+                    : `${horizontal ? '画布高' : '画布宽'} ${horizontal ? s.height : s.width} px`;
+                  if (horizontal) {
+                    const lineTop = p.top + (s.edge === 'top' ? s.dy : s.dy + s.height) * p.scale;
+                    const bottom = p.top + p.height;
+                    return <>
+                      {s.edge === 'bottom' && lineTop < bottom && <div className="canvas-resize-shade" style={{
+                        left: p.left, top: lineTop, width: p.width, height: bottom - lineTop
+                      }}/>}
+                      {s.edge === 'top' && lineTop > p.top && <div className="canvas-resize-shade" style={{
+                        left: p.left, top: p.top, width: p.width, height: lineTop - p.top
+                      }}/>}
+                      <div className="canvas-resize-guide" data-snap={s.snapLabel ? 'on' : undefined}
+                        style={{ left: p.left, top: lineTop, width: p.width }}>
+                        <span className="canvas-resize-readout" style={{ top: lineTop < 48 ? 8 : -30 }}>{readout}</span>
+                      </div>
+                    </>;
+                  }
+                  const lineLeft = p.left + (s.edge === 'left' ? s.dx : s.dx + s.width) * p.scale;
+                  const rightEdge = p.left + p.width;
+                  return <>
+                    {s.edge === 'right' && lineLeft < rightEdge && <div className="canvas-resize-shade" style={{
+                      left: lineLeft, top: p.top, width: rightEdge - lineLeft, height: p.height
+                    }}/>}
+                    {s.edge === 'left' && lineLeft > p.left && <div className="canvas-resize-shade" style={{
+                      left: p.left, top: p.top, width: lineLeft - p.left, height: p.height
+                    }}/>}
+                    <div className={`canvas-resize-guide is-v${lineLeft > rightEdge - 96 ? ' is-flip' : ''}`}
+                      data-snap={s.snapLabel ? 'on' : undefined}
+                      style={{ left: lineLeft, top: p.top, height: p.height }}>
+                      <span className="canvas-resize-readout">{readout}</span>
+                    </div>
+                  </>;
+                })()}
+              </>;
+            })()}
           </div>
         </div>}
 
