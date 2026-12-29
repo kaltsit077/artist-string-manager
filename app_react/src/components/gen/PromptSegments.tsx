@@ -6,7 +6,6 @@ import {
 } from '../../lib/format';
 import { TagSuggestTextarea } from '../ui/TagSuggestTextarea';
 import { NameSuggest, type NamePicker } from '../ui/NameSuggest';
-import { ContextMenu } from '../ui/Modal';
 import { useRowDrag } from '../ui/useRowDrag';
 import { applyZhEdits, PromptZhView, type TranslateScope, type ZhApplyEdit } from './PromptZhView';
 import '../../styles/prompt-workspace.css';
@@ -103,12 +102,11 @@ export function PromptSegments(props: {
   const areas = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const items = useRef<Record<string, HTMLElement | null>>({});
   const listRef = useRef<HTMLDivElement>(null);
-  // 顶部拼接顺序条：既是「最终拼接顺序」的展示，也是分段导航（点击跳回该段 / 按住拖动排序 / 右键换左右栏）。
+  // 顶部拼接顺序条：既是「最终拼接顺序」的展示，也是分段导航（点击跳回该段 / 按住拖动排序）；
+  // 左右栏切换用段头的「左 / 右」按钮点击，不另做右键菜单。
   const barRef = useRef<HTMLDivElement>(null);
   const flowRef = useRef<HTMLDivElement>(null);
   const [barH, setBarH] = useState(0);
-  // 右键菜单：当前只针对某一段的左右栏归属。
-  const [colMenu, setColMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   // 刚拖完松手会补发一次 click：短时间内的点击不再触发「回到分段」，避免拖完又跳走。
   const navDraggedAt = useRef(0);
   // 拼接顺序条横竖都会折行，拖动位移按任意方向判断（axis: 'any'）：移动超过阈值才算拖，单纯点击仍是跳回该段。
@@ -369,7 +367,6 @@ export function PromptSegments(props: {
     );
   };
 
-  const currentCol = colMenu ? segments.find(segment => segment.id === colMenu.id)?.col : undefined;
   return (
       <div className={`pseg${showZh ? ' is-split' : ''}`}
         style={{ '--pseg-bar-h': `${barH}px` } as CSSProperties}>
@@ -410,7 +407,7 @@ export function PromptSegments(props: {
         <div className="pseg-order" aria-label="最终拼接顺序（发给生图模型）" ref={barRef}>
           <div className="pseg-order-title">
             最终拼接顺序<small>（发给生图模型）</small>
-            <span className="pseg-order-hint">单击跳到该段 · 拖动调整顺序{columns ? ' · 右键换左/右栏' : ''}</span>
+            <span className="pseg-order-hint">单击跳到该段 · 拖动调整顺序{columns ? ' · 段头点「左 / 右」换栏' : ''}</span>
           </div>
           <div className="pseg-order-flow" ref={flowRef}>
             {segments.map((segment, index) => (
@@ -419,17 +416,12 @@ export function PromptSegments(props: {
                 <button type="button"
                   {...navDrag.rowProps(index)}
                   className={`pseg-order-item${segment.enabled === false ? ' is-off' : ''}${segment.col === 'right' ? ' is-right' : ''}`}
-                  title={`第 ${index + 1} 段${columns ? ` · ${segment.col === 'right' ? '右栏' : '左栏'}` : ''}；单击跳到这一段，按住拖动调整拼接顺序${columns ? '，右键换到左栏或右栏' : ''}`}
+                  title={`第 ${index + 1} 段${columns ? ` · ${segment.col === 'right' ? '右栏' : '左栏'}（点段头「左 / 右」可换栏）` : ''}；单击跳到这一段，按住拖动调整拼接顺序`}
                   onPointerDown={event => navDrag.start(event, index)}
                   onClick={() => {
                     if (Date.now() - navDraggedAt.current < 350) return;
                     jumpToSegment(segment.id);
-                  }}
-                  onContextMenu={columns ? event => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setColMenu({ id: segment.id, x: event.clientX, y: event.clientY });
-                  } : undefined}>
+                  }}>
                   <span className="pseg-index">{index + 1}</span>
                   <span>{segment.name || `分段 ${index + 1}`}</span>
                   {columns && <small>{segment.col === 'right' ? '右' : '左'}</small>}
@@ -481,17 +473,6 @@ export function PromptSegments(props: {
         {onCopy && <button type="button" className="linklike" onClick={onCopy}>{copyLabel || '复制提示词'}</button>}
         <span className="muted small-text">{segments.length} 段 · {total} 词条{offCount ? ` · ${offCount} 段未启用` : ''} · 从上到下合并</span>
       </footer>
-      <ContextMenu open={Boolean(colMenu)} x={colMenu?.x ?? 0} y={colMenu?.y ?? 0}
-        items={[
-          { key: 'left', label: '放到左栏', disabled: currentCol !== 'right' },
-          { key: 'right', label: '放到右栏', disabled: currentCol === 'right' }
-        ]}
-        onPick={key => {
-          if (!colMenu) return;
-          onChange(colMenu.id, { col: key === 'right' ? 'right' : 'left' });
-          setColMenu(null);
-        }}
-        onClose={() => setColMenu(null)} />
     </div>
   );
 }
