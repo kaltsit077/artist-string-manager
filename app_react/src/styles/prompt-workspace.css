@@ -6,42 +6,6 @@
   padding: 5px 0;
 }
 .pseg-settings[open] .pseg-presets { padding: 6px 0; }
-.pseg-navigation {
-  position: sticky;
-  top: 0;
-  z-index: 8;
-  display: flex;
-  gap: 5px;
-  overflow-x: auto;
-  padding: 5px 2px;
-  background: var(--surface);
-  scrollbar-width: thin;
-}
-.pseg-navigation button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: 0 0 auto;
-  max-width: 180px;
-  padding: 3px 7px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  color: var(--text-2);
-  background: var(--surface-2);
-  font-size: var(--fs-xs);
-  cursor: grab;
-  user-select: none;
-  touch-action: none;
-}
-.pseg-navigation button span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pseg-navigation button.is-off { opacity: .55; }
-.pseg-navigation button:hover { border-color: var(--accent-line); color: var(--accent-down); }
-/* 标签左右拖排序：拖动中的标签淡化，落点标签用朱砂左边线标出来（沿用全局 data-row-* 标记） */
-.pseg-navigation button[data-row-dragging] { opacity: .6; cursor: grabbing; border-style: dashed; }
-.pseg-navigation button[data-row-over] {
-  border-color: var(--accent-line); background: var(--accent-softer); color: var(--accent-down);
-  box-shadow: inset 3px 0 0 var(--accent);
-}
 .pseg .pseg-item { padding: 8px 10px 10px; background: var(--surface); border-color: var(--border); }
 .pseg .pseg-head { margin-bottom: 6px; }
 .pseg textarea { max-height: min(220px, 32vh); line-height: 1.6; padding: 9px 10px; background: var(--panel-2); }
@@ -62,7 +26,8 @@
 }
 .pzh {
   position: sticky;
-  top: 40px;
+  /* 顶部拼接顺序条是 sticky 的：留给译文栏的 top 由 PromptSegments 量出的条高（--pseg-bar-h）决定 */
+  top: calc(var(--pseg-bar-h, 40px) + 8px);
   align-self: start;
   display: flex;
   flex-direction: column;
@@ -147,31 +112,42 @@
 .prompt-zh-toggle { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 
 /* ===== 画布提示词窗口：视觉左右双栏 + 最终拼接顺序条 =====
-   分栏只改看点，不改拼接顺序：发给模型仍按 segments 数组顺序；拼接顺序条与段头「左/右」互相等价。
-   窄窗（<360px）退回单栏上下排，避免两列卡片挤成一条。 */
+   一条 bar 干三件事：展示最终拼接顺序、分段导航（单击跳到该段）、拖动调整顺序、右键换左右栏。
+   分栏只改看点，不改拼接顺序：发给模型仍按 segments 数组顺序。
+   窄窗（<360px）退回单栏上下排，避免两列卡片挤成一条；开中文对照时由 GenView 自动把窗加宽，不用手拖。 */
 .pseg-order {
+  position: sticky; top: 0; z-index: 8;
   display: flex; flex-direction: column; gap: 4px;
   margin: 0 0 var(--gap-1); padding: 6px 8px;
-  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--surface);
 }
-.pseg-order-title { color: var(--text-2); font-size: var(--fs-xs); font-weight: 600; }
+.pseg-order-title { display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; color: var(--text-2); font-size: var(--fs-xs); font-weight: 600; }
 .pseg-order-title small { color: var(--faint); font-weight: 400; }
+.pseg-order-hint { margin-left: auto; color: var(--faint); font-size: 10px; font-weight: 400; white-space: nowrap; }
 .pseg-order-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 0; }
 .pseg-order-step { display: inline-flex; align-items: center; }
 .pseg-order-arrow { flex: none; color: var(--faint); margin: 0 2px; }
 .pseg-order-item {
-  display: inline-flex; align-items: center; gap: 4px; max-width: 128px; padding: 2px 5px 2px 3px;
-  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface);
-  color: var(--text-2); font-size: var(--fs-xs); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 4px; max-width: 148px; padding: 2px 5px 2px 3px;
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2);
+  color: var(--text-2); font-size: var(--fs-xs); cursor: grab; user-select: none; touch-action: none;
 }
 .pseg-order-item > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pseg-order-item small {
-  flex: none; padding: 0 3px; border-radius: 3px; background: var(--surface-2);
+  flex: none; padding: 0 3px; border-radius: 3px; background: var(--surface);
   color: var(--muted); font-size: 10px; line-height: 14px;
 }
+.pseg-order-item.is-right small { background: var(--accent-soft); color: var(--accent-down); }
 .pseg-order-item:hover { border-color: var(--accent-line); color: var(--accent-down); }
-.pseg-order-item:hover small { background: var(--accent-soft); color: var(--accent-down); }
 .pseg-order-item.is-off { opacity: .55; border-style: dashed; }
+/* 拖动中的标签淡化，落点标签用朱砂线标出来（沿用全局 data-row-* 标记） */
+.pseg-order-item[data-row-dragging] { opacity: .6; cursor: grabbing; border-style: dashed; }
+.pseg-order-item[data-row-over] {
+  border-color: var(--accent-line); background: var(--accent-softer); color: var(--accent-down);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.pseg-list { min-width: 0; }
 /* 两栏：左栏与右栏各一列卡片；右栏为空时给一句引导而不是塌掉 */
 .pseg-list:has(> .pseg-col) {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

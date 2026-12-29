@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ArrowDownToLine, ArrowRight, ArrowUpToLine, ChevronDown, ChevronRight, Languages, Library, ListTree, Lock, LockOpen, Split, X } from 'lucide-react';
 import {
   SEGMENT_TEMPLATES, countSegmentsTags, countTags, dedupePromptSegments,
@@ -6,6 +6,7 @@ import {
 } from '../../lib/format';
 import { TagSuggestTextarea } from '../ui/TagSuggestTextarea';
 import { NameSuggest, type NamePicker } from '../ui/NameSuggest';
+import { ContextMenu } from '../ui/Modal';
 import { useRowDrag } from '../ui/useRowDrag';
 import { applyZhEdits, PromptZhView, type TranslateScope, type ZhApplyEdit } from './PromptZhView';
 import '../../styles/prompt-workspace.css';
@@ -100,17 +101,32 @@ export function PromptSegments(props: {
   const areas = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const items = useRef<Record<string, HTMLElement | null>>({});
   const listRef = useRef<HTMLDivElement>(null);
-  const navRef = useRef<HTMLDivElement>(null);
-  // 刚拖完标签松手会补发一次 click：短时间内的点击不再触发「回到分段」，避免拖完又跳走。
+  // 顶部拼接顺序条：既是「最终拼接顺序」的展示，也是分段导航（点击跳回该段 / 按住拖动排序 / 右键换左右栏）。
+  const barRef = useRef<HTMLDivElement>(null);
+  const flowRef = useRef<HTMLDivElement>(null);
+  const [barH, setBarH] = useState(0);
+  // 右键菜单：当前只针对某一段的左右栏归属。
+  const [colMenu, setColMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  // 刚拖完松手会补发一次 click：短时间内的点击不再触发「回到分段」，避免拖完又跳走。
   const navDraggedAt = useRef(0);
-  // 顶部导航标签左右拖排序（浏览器标签式）：移动超过阈值才算拖，单纯点击仍是跳回该段。
+  // 拼接顺序条横竖都会折行，拖动位移按任意方向判断（axis: 'any'）：移动超过阈值才算拖，单纯点击仍是跳回该段。
   const navDrag = useRowDrag((from, to) => {
     const draggedId = segments[from]?.id;
     if (!draggedId) return;
     navDraggedAt.current = Date.now();
     const step = to > from ? 1 : -1;
     for (let at = from; at !== to; at += step) onMove(draggedId, step);
-  }, navRef, { axis: 'x', threshold: 5 });
+  }, flowRef, { axis: 'any', threshold: 5 });
+  // 条高给 sticky 的中文对照栏当顶部偏移（否则滚起来译文栏会钻到顺序条底下）。
+  useLayoutEffect(() => {
+    const el = barRef.current;
+    if (!el) { setBarH(0); return; }
+    const measure = () => setBarH(Math.ceil(el.getBoundingClientRect().height));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [segments.length, columns]);
   const [presetName, setPresetName] = useState('');
   const [selected, setSelected] = useState('');
   // 收起只是当前会话的视觉状态：不进预设、不落盘。
@@ -212,6 +228,13 @@ export function PromptSegments(props: {
     locateTag(pendingLocate.id, pendingLocate.start, pendingLocate.end);
     setPendingLocate(null);
   }, [pendingLocate, collapsed]);
+
+  /** 点拼接顺序条上的一段：展开（若收起）并滚到那一张卡片。 */
+  const jumpToSegment = (segmentId: string) => {
+    const head = items.current[segmentId]?.querySelector('.pseg-head') as HTMLElement | null;
+    setCollapsed(prev => (prev[segmentId] ? { ...prev, [segmentId]: false } : prev));
+    scrollBodyTo(head, Math.max(40, barH + 12));
+  };
 
   /** 每段卡片：左右双栏与单栏共用同一份渲染（编号、拖排序、折叠、中文对照定位都按整段顺序）。 */
   const renderSegment = (segment: PromptSegment) => {
@@ -322,8 +345,10 @@ export function PromptSegments(props: {
     );
   };
 
+  const currentCol = colMenu ? segments.find(segment => segment.id === colMenu.id)?.col : undefined;
   return (
-      <div className={`pseg${showZh ? ' is-split' : ''}`}>
+      <div className={`pseg${showZh ? ' is-split' : ''}`}
+        style={{ '--pseg-bar-h': `${barH}px` } as CSSProperties}>
       {showPresets && (
         <details className="pseg-settings"><summary>分段预设</summary>
         <div className="pseg-presets">
@@ -357,38 +382,33 @@ export function PromptSegments(props: {
         </div></details>
       )}
 
-      {segments.length > 1 && <div className="pseg-navigation" aria-label="分段导航" ref={navRef}>
-        {segments.map((segment, index) => {
-          const id = segment.id;
-          return <button type="button" className={segment.enabled === false ? 'is-off' : ''} key={id}
-            {...navDrag.rowProps(index)}
-            title={`回到分段 ${index + 1}（按住左右拖动可调整分段顺序）`}
-            onPointerDown={event => navDrag.start(event, index)}
-            onClick={() => {
-              if (Date.now() - navDraggedAt.current < 350) return;
-              // 目标落在 sticky 行下面，别刚滚过去就被自己挡住。
-              const head = items.current[id]?.querySelector('.pseg-head') as HTMLElement | null;
-              setCollapsed(prev => ({ ...prev, [id]: false }));
-              scrollBodyTo(head, 40);
-            }}>
-            <span className="pseg-index">{index + 1}</span><span>{segment.name || `分段 ${index + 1}`}</span>
-          </button>;
-        })}
-      </div>}
-
-      {columns && segments.length > 0 && (
-        <div className="pseg-order" aria-label="最终拼接顺序（发给生图模型）">
-          <div className="pseg-order-title">最终拼接顺序<small>（发给生图模型）</small></div>
-          <div className="pseg-order-flow">
+      {(columns ? segments.length > 0 : segments.length > 1) && (
+        <div className="pseg-order" aria-label="最终拼接顺序（发给生图模型）" ref={barRef}>
+          <div className="pseg-order-title">
+            最终拼接顺序<small>（发给生图模型）</small>
+            <span className="pseg-order-hint">单击跳到该段 · 拖动调整顺序{columns ? ' · 右键换左/右栏' : ''}</span>
+          </div>
+          <div className="pseg-order-flow" ref={flowRef}>
             {segments.map((segment, index) => (
               <span className="pseg-order-step" key={segment.id}>
-                {index > 0 && <ArrowRight className="pseg-order-arrow" size={12} aria-hidden="true"/>}
-                <button type="button" className={`pseg-order-item${segment.enabled === false ? ' is-off' : ''}`}
-                  title={`第 ${index + 1} 段 · ${segment.col === 'right' ? '右栏' : '左栏'}；点一下换到${segment.col === 'right' ? '左栏' : '右栏'}（只改显示栏位，不改拼接顺序）`}
-                  onClick={() => onChange(segment.id, { col: segment.col === 'right' ? 'left' : 'right' })}>
+                {index > 0 && <ArrowRight className="pseg-order-arrow" size={12} aria-hidden="true" />}
+                <button type="button"
+                  {...navDrag.rowProps(index)}
+                  className={`pseg-order-item${segment.enabled === false ? ' is-off' : ''}${segment.col === 'right' ? ' is-right' : ''}`}
+                  title={`第 ${index + 1} 段${columns ? ` · ${segment.col === 'right' ? '右栏' : '左栏'}` : ''}；单击跳到这一段，按住拖动调整拼接顺序${columns ? '，右键换到左栏或右栏' : ''}`}
+                  onPointerDown={event => navDrag.start(event, index)}
+                  onClick={() => {
+                    if (Date.now() - navDraggedAt.current < 350) return;
+                    jumpToSegment(segment.id);
+                  }}
+                  onContextMenu={columns ? event => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setColMenu({ id: segment.id, x: event.clientX, y: event.clientY });
+                  } : undefined}>
                   <span className="pseg-index">{index + 1}</span>
                   <span>{segment.name || `分段 ${index + 1}`}</span>
-                  <small>{segment.col === 'right' ? '右' : '左'}</small>
+                  {columns && <small>{segment.col === 'right' ? '右' : '左'}</small>}
                 </button>
               </span>
             ))}
@@ -440,6 +460,17 @@ export function PromptSegments(props: {
         {onCopy && <button type="button" className="linklike" onClick={onCopy}>{copyLabel || '复制提示词'}</button>}
         <span className="muted small-text">{segments.length} 段 · {total} 词条{offCount ? ` · ${offCount} 段未启用` : ''} · 从上到下合并</span>
       </footer>
+      <ContextMenu open={Boolean(colMenu)} x={colMenu?.x ?? 0} y={colMenu?.y ?? 0}
+        items={[
+          { key: 'left', label: '放到左栏', disabled: currentCol !== 'right' },
+          { key: 'right', label: '放到右栏', disabled: currentCol === 'right' }
+        ]}
+        onPick={key => {
+          if (!colMenu) return;
+          onChange(colMenu.id, { col: key === 'right' ? 'right' : 'left' });
+          setColMenu(null);
+        }}
+        onClose={() => setColMenu(null)} />
     </div>
   );
 }

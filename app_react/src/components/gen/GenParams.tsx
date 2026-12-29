@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Languages } from 'lucide-react';
 import { PromptSegments } from './PromptSegments';
 import type { TranslateScope } from './PromptZhView';
@@ -80,6 +80,8 @@ export function GenParams(props: {
   segmentNamePicker?: NamePicker;
   /** 参考图模块读取文件/导入导出后的提示。 */
   onToast?: (message: string) => void;
+  /** 中文对照开关变化（画布提示词窗口据此自动调宽，保证译文栏并排而不是要用户手动拖窗口）。 */
+  onZhOpenChange?: (open: boolean) => void;
 }) {
   const { options, value, onChange, segments, presets, onSegmentChange, onSegmentAdd, onSegmentRemove, onSegmentMerge,
     onSegmentMove, onSegmentSplit, onSegmentPick, onSegmentClear, onSavePreset, onApplyPreset,
@@ -88,7 +90,7 @@ export function GenParams(props: {
     onDeletePreset, settings, onTest, busy,
     lastSeed, refImage, onPickRef, onPickHistory, onClearRef, onRefFiles, onOpenAccounts, onAccountChange, tab,
     onQuote, onDownloadTags, quote, onSaveStylePresets, onlyModule, onCopyPrompt, onCopyNegative,
-    dictSuggest = false, onToggleDictSuggest, segmentNamePicker, onToast } = props;
+    dictSuggest = false, onToggleDictSuggest, segmentNamePicker, onToast, onZhOpenChange } = props;
   const models = options?.models || [];
   const samplers = options?.samplers || [];
   const [promptTab, setPromptTab] = useState<'positive' | 'negative'>('positive');
@@ -111,6 +113,10 @@ export function GenParams(props: {
     setZhScope({ kind: 'selection', segmentId: id, field, from: 0, to: text.length, text });
     setShowZh(true);
   };
+  // 开关状态通知外面：画布提示词窗按它自动加宽 / 还原，不用手动拖窗口。
+  const zhNotifyRef = useRef(onZhOpenChange);
+  zhNotifyRef.current = onZhOpenChange;
+  useEffect(() => { zhNotifyRef.current?.(showZh); }, [showZh]);
   // 右键「翻译选中内容 / 翻译这一段」：打开右侧栏并限定到该范围，不再另弹浮层。
   useEffect(() => {
     registerSelectionTranslate(payload => {

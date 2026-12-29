@@ -25,8 +25,8 @@ export function useRowDrag<T extends HTMLElement = HTMLDivElement>(
   options?: {
     /** 需要同时保留点击/输入的横向标签（分段导航）：移动超过该像素才进入拖动，0 = 按下即拖。 */
     threshold?: number;
-    /** 判定进入拖动时只看哪个轴；默认横向（标签条），纵向列表不传 threshold 时不受影响。 */
-    axis?: 'x' | 'y';
+    /** 判定进入拖动时只看哪个轴；默认横向（标签条），any = 横竖都算（会折行的标签条），纵向列表不传 threshold 时不受影响。 */
+    axis?: 'x' | 'y' | 'any';
   }
 ) {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -76,7 +76,7 @@ export function useRowDrag<T extends HTMLElement = HTMLDivElement>(
       if (!activated) {
         const dx = Math.abs(e.clientX - origin.x);
         const dy = Math.abs(e.clientY - origin.y);
-        const moved = axis === 'y' ? dy : dx;
+        const moved = axis === 'y' ? dy : axis === 'any' ? Math.max(dx, dy) : dx;
         if (moved < threshold) return;
         activate();
       }

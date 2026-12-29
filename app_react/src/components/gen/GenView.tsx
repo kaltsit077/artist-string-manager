@@ -40,13 +40,16 @@ import { HistoryImagePicker } from '../ui/HistoryImagePicker';
 import { CanvasWorkbench } from '../canvas/CanvasWorkbench';
 import { ArchiveDialog } from '../archive/ArchiveDialog';
 import {
-  addModule, buildPreset, clampWorldRect, closeTab, findWindowByModule, focusModule, getModuleMin, normalizeCanvas,
+  addModule, buildPreset, clampWorldRect, closeTab, CANVAS_WORLD_LIMIT, findWindowByModule, focusModule, getModuleMin, normalizeCanvas,
   type CanvasLayout, type CanvasModuleId
 } from '../../lib/canvas-layout';
 import { MAX_REFERENCE_IMAGES, createReference, probeReferenceSize, type ReferenceKind } from '../../lib/reference';
 import { metaParamPatch, metaSourceLabel, metaSummaryRows, type ImageMetaReport } from '../../lib/image-meta';
 
 const EMPTY_SEGMENTS = (): PromptSegment[] => DEFAULT_SEGMENTS.map(item => ({ ...item }));
+/** 画布提示词窗口按内容自动适配的宽度：左右双栏要两列卡片都舒展（≥600）；开中文对照时
+ *  「分段列 + 译文栏」并排要 ≥740（prompt-workspace.css 的容器断点是 560，窗口两侧内边距各 8 再加边框）。 */
+const PROMPTS_FIT_W = { columns: 600, zh: 740 } as const;
 /** 工具条按真实像素面积显示 MP，避免尺寸手改后档位仍停在旧值。 */
 function resolutionLabel(width: any, height: any): string {
   const mp = Number(width) * Number(height) / 1048576;
@@ -198,6 +201,9 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   // 提示词框选中文字右键抽卡：记下这次选中的画师串，重复触发时重开模块并刷新输入。
   const [artistDrawSeed, setArtistDrawSeed] = useState<{ text: string; at: number } | null>(null);
   const [canvasLayout, setCanvasLayout] = useState<CanvasLayout>(() => normalizeCanvas(null, { w: 1100, h: 700 }));
+  // 自动加宽记录：{ 加宽前宽, 加宽后宽 }；关掉中文对照时只在用户没再手动改过宽度的情况下还原。
+  const promptsFit = useRef<{ winId: string; before: number; after: number } | null>(null);
+  const promptsFitted = useRef(false);
   // 画布里的词库模块要用到导入弹窗和「去词典查」，与页签版同一个实现。
   const segmentsLoaded = useRef(false);
   // 已经消费过的一次性投递时间戳：同一个 prefill / 拖入图片只处理一次，重新挂载也不会重放。
@@ -643,6 +649,32 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     setCanvasLayout(next);
     void saveSettings({ canvasLayout: next });
   };
+  /** 提示词窗按内容自动调宽（只改宽度不挪位置）：width 给数字就加到至少那么宽；
+   *  width = null 还原上次自动加宽前的宽度（仅当用户没再手动拖过）。 */
+  const fitPromptsWidth = (width: number | null) => {
+    const target = findWindowByModule(canvasLayout, 'prompts');
+    if (!target) return;
+    if (width == null) {
+      const saved = promptsFit.current;
+      if (!saved || saved.winId !== target.id) return;
+      promptsFit.current = null;
+      if (target.w !== saved.after) return;
+      changeCanvas({ ...canvasLayout, windows: canvasLayout.windows.map(win => win.id === target.id ? { ...win, w: saved.before } : win) });
+      return;
+    }
+    if (target.w >= width) return;
+    const rect = clampWorldRect({ x: target.x, y: target.y, w: width, h: target.h },
+      { w: CANVAS_WORLD_LIMIT, h: CANVAS_WORLD_LIMIT }, 'prompts');
+    promptsFit.current = { winId: target.id, before: target.w, after: rect.w };
+    changeCanvas({ ...canvasLayout, windows: canvasLayout.windows.map(win => win.id === target.id ? { ...win, ...rect } : win) });
+  };
+  // 旧布局里提示词窗可能还是窄的：设置读回后首次出现提示词窗就自动加宽到双栏并排；之后尊重用户手动拖动。
+  useEffect(() => {
+    if (!booted || textView !== 'canvas' || promptsFitted.current) return;
+    if (!findWindowByModule(canvasLayout, 'prompts')) return;
+    promptsFitted.current = true;
+    fitPromptsWidth(PROMPTS_FIT_W.columns);
+  }, [booted, canvasLayout, textView]);
   // 文生图视图切换：固定工作台是默认，自由画布作为「画布模式」保留，偏好写进设置。
   const switchTextView = (next: 'bench' | 'canvas') => {
     if (textView === next) return;
@@ -1597,6 +1629,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       onCopyPrompt={copyPrompt}
       onCopyNegative={copyNegative}
       onToast={toast}
+      onZhOpenChange={open => fitPromptsWidth(open ? PROMPTS_FIT_W.zh : null)}
       onlyModule={id} />
     </>
   );
