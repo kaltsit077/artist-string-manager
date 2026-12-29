@@ -77,6 +77,7 @@
 
 ## 7. 最近重要变更
 
+- 2026-12-29：**提示词头部单行 + 折叠箭头三态方格条**。① `.pseg-head` 强制不折行，词条数/启用/工具与名称同行，删除收起态 `.pseg-preview` 内容预览；收起卡片 `data-pseg-select/field/text` 让右键「复制这一段」给正文、「全选这段」展开并全选整段。② `PromptSegments#railMode` 三态：展开 ∨ → 收起 ﹥ → 再点 ﹥ 进入方格条（左侧竖排编号小方格 + 细连接线 + 返回箭头，右侧只显示当前段编辑框）；点方格切换/展开，点已选中方格、返回箭头或 ∨ 退出；方格条下隐藏顶部顺序条但保留 `useRowDrag#axis:y` 拖动排序。③ `prompt-workspace.css` 追加 `.pseg-main / .pseg-rail*` 与窄容器文字让位，`@container` 380/300px 断点。
 - 2026-12-29：**收起分段的摘要行右键「全选这段」= 展开并全选整段**。摘要 `.pseg-preview` 带 `data-pseg-select` / `data-pseg-field`；`InputContextMenu` 的 `selectBlock` 命中提示词摘要时不选 DOM 文字，而是派发 `pseg:select-all`；`PromptSegments` 监听后展开该段并复用 `pendingLocate` 全选正文（`locateTag`），随后 Ctrl+V 直接覆盖粘贴。
 - 2026-12-29：**提示词面板改为单列手风琴（撤掉左右双栏）**。按用户反馈「固定提示词多、每次只往对应格子贴场景，分栏后更麻烦」：① 删掉 `PromptSegment.col`、`columns` 属性、段头「左/右」按钮、顺序条左右小标与全部 `.pseg-col` 样式（`format.ts`/`main.ts`/`GenView`/`GenParams`/`PromptSegments`/`prompt-workspace.css` 同步清理）。② `PromptSegments` 改用 `expandedId`，一次只展开一段：默认全部收成一行摘要（`.pseg-preview` 单行内容预览，空段给引导），点哪个收起的格子就原位展开编辑框，折叠箭头切换；点标题区不误收起；「＋ 添加分段」的空段自动展开；顺序条单击=展开并跳段、拖动=排序。③ 页脚「全部展开/全部收起」删除。④ 自动适配只保留中文对照：`PROMPTS_ZH_FIT_W = 740`，去掉启动加宽 600；`canvas-layout.ts` prompts 恢复 320×360、三套预设左栏恢复原比例（0.26 / 0.22 / 等分）。
 - 2026-12-29：**提示词双栏：没有右栏时不分栏**。`PromptSegments#splitColumns` 仅在左右两栏都有分段时渲染两列，否则单列按拼接顺序排；删除 `.pseg-col-empty` 空栏提示。

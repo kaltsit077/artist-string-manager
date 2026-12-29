@@ -111,9 +111,13 @@
 /* 提示词页签行的「中文对照」开关 */
 .prompt-zh-toggle { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 
-/* ===== 提示词分段面板：顶部最终拼接顺序条 + 单列手风琴卡片 =====
+/* ===== 提示词分段面板：最终拼接顺序条 / 方格条 + 单行头手风琴卡片 =====
    一条 bar 干三件事：展示最终拼接顺序、分段导航（单击展开并跳到该段）、拖动调整顺序。
-   分段卡片默认收成一行摘要、一次只展开一段（点哪格展开哪格），固定提示词多时不用滚动找格子。 */
+   折叠箭头三态：展开 ∨ → 收起 ﹥ → 再点 ﹥ 进入方格条（左侧竖排编号小方格、右侧只显示当前段）。
+   头部永远一行：箭头 + 编号 + 名称 + 词条数 + 启用 + 工具；收起态不再显示内容预览。 */
+.pseg-main { display: flex; flex-direction: column; gap: var(--gap-2); min-height: 0; }
+.pseg.is-rail .pseg-main { flex-direction: row; align-items: flex-start; gap: var(--gap-2); }
+.pseg.is-rail .pseg-columns { flex: 1 1 auto; min-width: 0; }
 .pseg-order {
   position: sticky; top: 0; z-index: 8;
   display: flex; flex-direction: column; gap: 4px;
@@ -141,13 +145,50 @@
   border-color: var(--accent-line); background: var(--accent-softer); color: var(--accent-down);
   box-shadow: inset 3px 0 0 var(--accent);
 }
-.pseg-list { min-width: 0; }
-/* 收起的段：头部（编号 + 名称 + 词条数）+ 一行内容预览；整张卡片可点展开 */
-.pseg-preview {
-  margin: 0; overflow: hidden;
-  color: var(--muted); font-size: var(--fs-sm); line-height: 1.5;
-  text-overflow: ellipsis; white-space: nowrap;
+/* 方格条：竖排编号小方格 + 细连接线；当前段朱砂框高亮，点已选中方格或顶部返回箭头退出 */
+.pseg-rail { flex: 0 0 28px; display: flex; flex-direction: column; align-items: center; gap: var(--gap-2); }
+.pseg-rail-back {
+  width: 26px; height: 26px; flex: none; display: grid; place-items: center; padding: 0;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface);
+  color: var(--muted); cursor: pointer;
 }
-.pseg-preview.is-empty { color: var(--faint); }
-.pseg-item.is-collapsed { cursor: pointer; }
-.pseg-item.is-collapsed:hover { border-color: var(--accent-line); }
+.pseg-rail-back:hover { border-color: var(--accent-line); color: var(--accent-down); }
+.pseg-rail-cells { display: flex; flex-direction: column; align-items: center; gap: var(--gap-2); }
+.pseg-rail-cell {
+  position: relative; width: 26px; height: 26px; flex: 0 0 26px; display: grid; place-items: center;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2);
+  color: var(--muted); font: 11px/1 var(--font-mono); cursor: pointer; user-select: none; touch-action: none;
+}
+.pseg-rail-cell:not(:last-child)::after {
+  content: ''; position: absolute; left: 50%; top: 100%; width: 1px; height: var(--gap-2);
+  background: var(--border); transform: translateX(-50%); pointer-events: none;
+}
+.pseg-rail-cell:hover { border-color: var(--accent-line); color: var(--accent-down); }
+.pseg-rail-cell.is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-down); font-weight: 700; }
+.pseg-rail-cell.is-off { opacity: .5; border-style: dashed; }
+.pseg-rail-cell[data-row-dragging] { opacity: .6; cursor: grabbing; border-style: dashed; }
+.pseg-rail-cell[data-row-over] {
+  border-color: var(--accent-line); background: var(--accent-softer); color: var(--accent-down);
+  box-shadow: inset 0 3px 0 var(--accent);
+}
+/* 头部与名称强制同行：词条数 / 启用 / 工具不再折到第二行；窄窗靠压缩与隐藏文字让位 */
+.pseg .pseg-head { flex-wrap: nowrap; gap: 3px; margin-bottom: 0; }
+.pseg .pseg-item { padding: 6px 8px 7px; }
+.pseg .pseg-item.is-collapsed { padding-block: 5px; cursor: pointer; }
+.pseg .pseg-item.is-collapsed:hover { border-color: var(--accent-line); }
+.pseg .pseg-name-wrap { flex: 0 1 auto; min-width: 36px; max-width: 180px; }
+.pseg .pseg-name { padding-right: 14px; }
+.pseg .pseg-name-wrap .name-suggest-caret { right: 1px; }
+.pseg .pseg-meta { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; margin-left: auto; gap: 3px; }
+.pseg .pseg-count { padding: 0 3px; gap: 2px; }
+.pseg .pseg-count > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pseg .pseg-tools { flex: 0 0 auto; gap: 0; }
+.pseg .pseg-tool { width: 16px; height: 16px; }
+.pseg-list { flex: 1 1 auto; min-width: 0; }
+/* 方格条模式下左侧占 28px + 间距，窄容器里收起词条数与启用的文字标签，保住整行不溢出 */
+@container (max-width: 380px) {
+  .pseg.is-rail .pseg-count > span, .pseg.is-rail .pseg-enable span { display: none; }
+}
+@container (max-width: 300px) {
+  .pseg .pseg-count > span, .pseg .pseg-enable span { display: none; }
+}

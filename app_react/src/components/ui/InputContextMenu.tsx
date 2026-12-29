@@ -257,12 +257,14 @@ export function useInputContextMenu(onToast: (message: string) => void) {
       const block = textBlockAt(target);
       if (!hasSelection && !block) return;
       event.preventDefault();
-      const copySource = hasSelection ? selected : block!.text;
+      // 收起的提示词卡片把本段全文挂在 data-pseg-text：复制时给正文，不复制头部 UI 文字。
+      const segEl = (block?.el.closest('[data-pseg-select]') as HTMLElement | null) || null;
+      const copySource = hasSelection ? selected : (segEl?.dataset.psegText ?? block!.text);
       const actions: Record<string, () => void> = {
         copy: () => { api?.copy(copySource); onToast('已复制'); }
       };
       const items: MenuItem[] = [
-        { key: 'copy', label: hasSelection ? '复制' : '复制这段文字' }
+        { key: 'copy', label: hasSelection ? '复制' : segEl ? '复制这一段' : '复制这段文字' }
       ];
       if (block && hasSelection && block.text !== selected) {
         actions.copyBlock = () => { api?.copy(block.text); onToast('已复制'); };
@@ -270,13 +272,13 @@ export function useInputContextMenu(onToast: (message: string) => void) {
       }
       if (block) {
         const blockEl = block.el;
-        // 收起的提示词分段摘要：文字本身不可编辑，「全选这段」要做成展开这一段的正文框并全选整段，
+        // 收起的提示词卡片：文字本身不可编辑，「全选这段」要做成展开这一段的正文框并全选整段，
         // 这样可以直接 Ctrl+V 覆盖粘贴；由 PromptSegments 监听 pseg:select-all 展开并定位。
-        const segId = blockEl.dataset.psegSelect || '';
+        const segId = segEl?.dataset.psegSelect || '';
         actions.selectBlock = () => {
           if (segId) {
             window.dispatchEvent(new CustomEvent('pseg:select-all', {
-              detail: { id: segId, field: blockEl.dataset.psegField || 'text' }
+              detail: { id: segId, field: segEl?.dataset.psegField || 'text' }
             }));
             onToast('已全选这一段，Ctrl+V 可直接替换');
             return;
