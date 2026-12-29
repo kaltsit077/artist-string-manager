@@ -47,9 +47,9 @@ import { MAX_REFERENCE_IMAGES, createReference, probeReferenceSize, type Referen
 import { metaParamPatch, metaSourceLabel, metaSummaryRows, type ImageMetaReport } from '../../lib/image-meta';
 
 const EMPTY_SEGMENTS = (): PromptSegment[] => DEFAULT_SEGMENTS.map(item => ({ ...item }));
-/** 画布提示词窗口按内容自动适配的宽度：左右双栏要两列卡片都舒展（≥600）；开中文对照时
- *  「分段列 + 译文栏」并排要 ≥740（prompt-workspace.css 的容器断点是 560，窗口两侧内边距各 8 再加边框）。 */
-const PROMPTS_FIT_W = { columns: 600, zh: 740 } as const;
+/** 开中文对照时提示词窗口自动加宽的宽度：「分段列 + 译文栏」并排要 ≥740
+ *  （prompt-workspace.css 的容器断点是 560，窗口两侧内边距各 8 再加边框）。 */
+const PROMPTS_ZH_FIT_W = 740;
 /** 工具条按真实像素面积显示 MP，避免尺寸手改后档位仍停在旧值。 */
 function resolutionLabel(width: any, height: any): string {
   const mp = Number(width) * Number(height) / 1048576;
@@ -203,7 +203,6 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   const [canvasLayout, setCanvasLayout] = useState<CanvasLayout>(() => normalizeCanvas(null, { w: 1100, h: 700 }));
   // 自动加宽记录：{ 加宽前宽, 加宽后宽 }；关掉中文对照时只在用户没再手动改过宽度的情况下还原。
   const promptsFit = useRef<{ winId: string; before: number; after: number } | null>(null);
-  const promptsFitted = useRef(false);
   // 画布里的词库模块要用到导入弹窗和「去词典查」，与页签版同一个实现。
   const segmentsLoaded = useRef(false);
   // 已经消费过的一次性投递时间戳：同一个 prefill / 拖入图片只处理一次，重新挂载也不会重放。
@@ -529,8 +528,6 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       created[field] = value.slice(cut).trimStart();
       // 从停用的段里拆出来的新段也停用，避免拆完突然多出一段被发出去。
       created.enabled = source.enabled;
-      // 拆出来的新段留在原来的栏位（左/右栏），不因为拆分换列。
-      if (source.col) created.col = source.col;
       const next = [...prev];
       next[at] = { ...source, [field]: value.slice(0, cut).trimEnd() };
       next.splice(at + 1, 0, created);
@@ -668,13 +665,6 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     promptsFit.current = { winId: target.id, before: target.w, after: rect.w };
     changeCanvas({ ...canvasLayout, windows: canvasLayout.windows.map(win => win.id === target.id ? { ...win, ...rect } : win) });
   };
-  // 旧布局里提示词窗可能还是窄的：设置读回后首次出现提示词窗就自动加宽到双栏并排；之后尊重用户手动拖动。
-  useEffect(() => {
-    if (!booted || textView !== 'canvas' || promptsFitted.current) return;
-    if (!findWindowByModule(canvasLayout, 'prompts')) return;
-    promptsFitted.current = true;
-    fitPromptsWidth(PROMPTS_FIT_W.columns);
-  }, [booted, canvasLayout, textView]);
   // 文生图视图切换：固定工作台是默认，自由画布作为「画布模式」保留，偏好写进设置。
   const switchTextView = (next: 'bench' | 'canvas') => {
     if (textView === next) return;
@@ -1629,7 +1619,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       onCopyPrompt={copyPrompt}
       onCopyNegative={copyNegative}
       onToast={toast}
-      onZhOpenChange={open => fitPromptsWidth(open ? PROMPTS_FIT_W.zh : null)}
+      onZhOpenChange={open => fitPromptsWidth(open ? PROMPTS_ZH_FIT_W : null)}
       onlyModule={id} />
     </>
   );

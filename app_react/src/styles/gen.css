@@ -180,7 +180,6 @@ button.net-chip:disabled { cursor: default; }
 .pseg-fold { width: 16px; height: 16px; flex: 0 0 16px; display: grid; place-items: center; padding: 0; color: var(--muted); border-radius: 4px; }
 .pseg-fold svg { display: block; }
 .pseg-fold:hover { background: var(--surface-2); color: var(--text); }
-.pseg-item.is-collapsed .pseg-head { margin-bottom: 0; }
 .pseg-index {
   flex: 0 0 16px; height: 16px; display: grid; place-items: center;
   border-radius: 4px; background: var(--surface-2); color: var(--faint);

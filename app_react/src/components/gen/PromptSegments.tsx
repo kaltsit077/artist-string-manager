@@ -90,11 +90,9 @@ export function PromptSegments(props: {
   onZhAll?: () => void;
   /** 左侧正文框选中了一部分（或取消选中）：右侧中文对照只显示选中的词条；null = 回到整篇 / 当前作用域。 */
   onZhSelection?: (scope: TranslateScope | null) => void;
-  /** 画布提示词窗口：视觉上分成左右两栏（每段可选左/右栏），拼接顺序仍按分段顺序。 */
-  columns?: boolean;
 }) {
   const { segments, field = 'text', id, disabled, showPresets = true, presets, onChange, onAdd, onRemove, onMerge, onMove, onSplit, onPick, onClear,
-    onSavePreset, onApplyPreset, onDeletePreset, onCopy, copyLabel, dictSuggest = false, namePicker, showZh = false, zhScope = null, onCloseZh, onZhSegment, onZhAll, onZhSelection, columns = false } = props;
+    onSavePreset, onApplyPreset, onDeletePreset, onCopy, copyLabel, dictSuggest = false, namePicker, showZh = false, zhScope = null, onCloseZh, onZhSegment, onZhAll, onZhSelection } = props;
   const total = countSegmentsTags(segments);
   const deduped = useMemo(() => dedupePromptSegments(segments, field), [segments, field]);
   const hasDuplicates = deduped.some((segment, index) => segment !== segments[index]);
@@ -102,8 +100,7 @@ export function PromptSegments(props: {
   const areas = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const items = useRef<Record<string, HTMLElement | null>>({});
   const listRef = useRef<HTMLDivElement>(null);
-  // 顶部拼接顺序条：既是「最终拼接顺序」的展示，也是分段导航（点击跳回该段 / 按住拖动排序）；
-  // 左右栏切换用段头的「左 / 右」按钮点击，不另做右键菜单。
+  // 顶部拼接顺序条：既是「最终拼接顺序」的展示，也是分段导航（点击跳回并展开该段 / 按住拖动排序）。
   const barRef = useRef<HTMLDivElement>(null);
   const flowRef = useRef<HTMLDivElement>(null);
   const [barH, setBarH] = useState(0);
@@ -126,11 +123,14 @@ export function PromptSegments(props: {
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [segments.length, columns]);
+  }, [segments.length]);
   const [presetName, setPresetName] = useState('');
   const [selected, setSelected] = useState('');
-  // 收起只是当前会话的视觉状态：不进预设、不落盘。
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // 一次只展开一段（手风琴）：默认全部收成一行摘要，点哪一格就在原位展开编辑框。
+  // 展开只是当前会话的视觉状态：不进预设、不落盘。
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  // 手动点开某一格后把光标放进它的正文框末尾（直接可粘贴 / 打字）；中文栏定位与顺序条跳段不抢焦点。
+  const focusOnOpen = useRef<string | null>(null);
   // 中文栏点词条：等被收起的分段展开、正文框挂上后再选中对应英文词条。
   const [pendingLocate, setPendingLocate] = useState<{ id: string; start: number; end: number } | null>(null);
   // 右侧「定位」是程序化选中左侧词条，不应反过来把右侧作用域缩成一个词条：短时间内的 select 事件忽略。
@@ -157,7 +157,20 @@ export function PromptSegments(props: {
   const deleteId = selectedId || presets[0]?.id || '';
   const deleteName = presets.find(item => item.id === deleteId)?.name || '';
   const [applying, setApplying] = useState(false);
-  const toggleCollapse = (id: string) => setCollapsed(prev => ({ ...prev, [id]: !prev[id] }));
+  const toggleOpen = (id: string) => {
+    if (expandedId === id) { setExpandedId(null); return; }
+    focusOnOpen.current = id;
+    setExpandedId(id);
+  };
+  useEffect(() => {
+    const target = focusOnOpen.current;
+    if (!target || target !== expandedId) return;
+    const el = areas.current[target];
+    if (!el) return;
+    focusOnOpen.current = null;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [expandedId]);
   /** 应用选中的预设：把分段改成预设的段数与段名，现有文字按顺序放进这些格子。
    *  预设已被删掉时返回 false —— 保持当前内容与选择不动。 */
   const applySelected = async () => {
@@ -168,7 +181,13 @@ export function PromptSegments(props: {
     if (ok === false) setSelected(prev => (presets.some(item => item.id === prev) ? prev : ''));
   };
 
-  const allCollapsed = segments.length > 0 && segments.every(item => collapsed[item.id]);
+  // 「＋ 添加分段」新增的空段自动展开成编辑框；拆分出来的新段有内容，不动当前展开。
+  const knownIds = useRef<Set<string>>(new Set(segments.map(item => item.id)));
+  useEffect(() => {
+    const added = segments.filter(item => !knownIds.current.has(item.id));
+    knownIds.current = new Set(segments.map(item => item.id));
+    if (added.length === 1 && !(added[0][field] || '').trim()) setExpandedId(added[0].id);
+  }, [segments, field]);
 
   /** 窗口体是本模块唯一该滚的东西：窗口外的祖先（壳 / 画布）只要被动滚一下，
    *  看起来就是「整块画布重定位」，所以这里一律手算 scrollTop，不用 scrollIntoView。 */
@@ -219,9 +238,9 @@ export function PromptSegments(props: {
     revealInBody(el);
   };
 
-  /** 中文栏点词条：先展开对应分段（若收起），等正文框挂上后再选中英文词条并滚到视野内。 */
+  /** 中文栏点词条：先展开对应分段，等正文框挂上后再选中英文词条并滚到视野内。 */
   const locateFromZh = (segmentId: string, start: number, end: number) => {
-    setCollapsed(prev => (prev[segmentId] ? { ...prev, [segmentId]: false } : prev));
+    setExpandedId(segmentId);
     setPendingLocate({ id: segmentId, start, end });
   };
   useEffect(() => {
@@ -230,7 +249,7 @@ export function PromptSegments(props: {
     if (!el) return;
     locateTag(pendingLocate.id, pendingLocate.start, pendingLocate.end);
     setPendingLocate(null);
-  }, [pendingLocate, collapsed]);
+  }, [pendingLocate, expandedId]);
 
   /** 正文框选区变化：中文对照开着时，右侧只显示选中的那部分词条；取消选中回到整篇。 */
   const reportZhSelection = (segment: PromptSegment, start: number, end: number) => {
@@ -247,28 +266,34 @@ export function PromptSegments(props: {
   const activeZhScope = zhScope && zhScope.kind === 'selection' && !segments.some(segment => segment.id === zhScope.segmentId)
     ? null : zhScope;
 
-  /** 点拼接顺序条上的一段：展开（若收起）并滚到那一张卡片。 */
+  /** 点拼接顺序条上的一段：展开这一段并滚到那一张卡片。 */
   const jumpToSegment = (segmentId: string) => {
     const head = items.current[segmentId]?.querySelector('.pseg-head') as HTMLElement | null;
-    setCollapsed(prev => (prev[segmentId] ? { ...prev, [segmentId]: false } : prev));
+    setExpandedId(segmentId);
     scrollBodyTo(head, Math.max(40, barH + 12));
   };
 
-  // 没有右栏（或只有一侧有段）不分栏：单列按拼接顺序排，免得留一列空白加提示占地方。
-  const splitColumns = columns && segments.some(item => item.col === 'right') && segments.some(item => item.col !== 'right');
-
-  /** 每段卡片：左右双栏与单栏共用同一份渲染（编号、拖排序、折叠、中文对照定位都按整段顺序）。 */
+  /** 每段卡片：收成一行摘要（编号 + 名称 + 词条数 + 内容预览）或展开成编辑框；一次只展开一段。 */
   const renderSegment = (segment: PromptSegment) => {
     const index = segments.indexOf(segment);
+    const open = expandedId === segment.id;
+    const preview = (segment[field] || '').replace(/\s+/g, ' ').trim();
     return (
           <section ref={node => { items.current[segment.id] = node; }}
-            className={`pseg-item${collapsed[segment.id] ? ' is-collapsed' : ''}${segment.enabled === false ? ' is-off' : ''}${segment.locked ? ' is-locked' : ''}`} key={segment.id}>
+            className={`pseg-item${open ? '' : ' is-collapsed'}${segment.enabled === false ? ' is-off' : ''}${segment.locked ? ' is-locked' : ''}`} key={segment.id}
+            onClick={event => {
+              // 点收起的格子（空白、摘要、标题区）就展开它并把光标放进正文；点里面的按钮 / 输入框照旧走各自动作。
+              if (open) return;
+              if ((event.target as HTMLElement).closest('button, input, textarea, select, a, label')) return;
+              focusOnOpen.current = segment.id;
+              setExpandedId(segment.id);
+            }}>
             <header className="pseg-head">
               <button type="button" className="pseg-fold"
-                aria-label={collapsed[segment.id] ? `展开第 ${index + 1} 段` : `收起第 ${index + 1} 段`}
-                aria-expanded={!collapsed[segment.id]}
-                onClick={() => toggleCollapse(segment.id)}>
-                {collapsed[segment.id] ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                aria-label={open ? `收起第 ${index + 1} 段` : `展开第 ${index + 1} 段`}
+                aria-expanded={open}
+                onClick={() => toggleOpen(segment.id)}>
+                {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
               </button>
               <span className="pseg-index" aria-hidden="true">{index + 1}</span>
               <NameSuggest
@@ -306,15 +331,6 @@ export function PromptSegments(props: {
                     onClick={() => onPick(segment.id)}>
                     <Library size={12} />
                   </button>
-                  {columns && (
-                    <button type="button" className={`pseg-tool pseg-col-toggle${segment.col === 'right' ? ' is-right' : ''}`}
-                      title={`当前在${segment.col === 'right' ? '右栏' : '左栏'}，点一下换到${segment.col === 'right' ? '左栏' : '右栏'}（只改显示栏位，不改拼接顺序）`}
-                      aria-label={`第 ${index + 1} 段切换到${segment.col === 'right' ? '左' : '右'}栏`}
-                      aria-pressed={segment.col === 'right'}
-                      onClick={() => onChange(segment.id, { col: segment.col === 'right' ? 'left' : 'right' })}>
-                      {segment.col === 'right' ? '右' : '左'}
-                    </button>
-                  )}
                   <button type="button" className={`pseg-tool${segment.locked ? ' is-locked' : ''}`}
                     title={segment.locked ? '已锁定：回填时保持这一段不变，点击解锁' : '锁定：回填时不覆盖这一段'}
                     aria-label={`${segment.locked ? '解锁' : '锁定'}第 ${index + 1} 段`}
@@ -346,7 +362,7 @@ export function PromptSegments(props: {
                 </span>
               </span>
             </header>
-            {!collapsed[segment.id] && (
+            {open ? (
               <TagSuggestTextarea
                 textareaRef={el => { areas.current[segment.id] = el; }}
                 id={id}
@@ -362,6 +378,10 @@ export function PromptSegments(props: {
                   ? '直接打字：先联想自己的词库，再查离线词典（中英互查）；逗号或换行分隔'
                   : '直接打字即可从词库联想；逗号或换行分隔，这一段的词条按顺序拼进最终提示词'}
               />
+            ) : (
+              <p className={`pseg-preview${preview ? '' : ' is-empty'}`}>
+                {preview || '空 — 点这里展开后粘贴或输入'}
+              </p>
             )}
           </section>
     );
@@ -403,11 +423,11 @@ export function PromptSegments(props: {
         </div></details>
       )}
 
-      {(columns ? segments.length > 0 : segments.length > 1) && (
+      {segments.length > 1 && (
         <div className="pseg-order" aria-label="最终拼接顺序（发给生图模型）" ref={barRef}>
           <div className="pseg-order-title">
             最终拼接顺序<small>（发给生图模型）</small>
-            <span className="pseg-order-hint">单击跳到该段 · 拖动调整顺序{columns ? ' · 段头点「左 / 右」换栏' : ''}</span>
+            <span className="pseg-order-hint">单击展开并跳到该段 · 拖动调整顺序</span>
           </div>
           <div className="pseg-order-flow" ref={flowRef}>
             {segments.map((segment, index) => (
@@ -415,8 +435,8 @@ export function PromptSegments(props: {
                 {index > 0 && <ArrowRight className="pseg-order-arrow" size={12} aria-hidden="true" />}
                 <button type="button"
                   {...navDrag.rowProps(index)}
-                  className={`pseg-order-item${segment.enabled === false ? ' is-off' : ''}${segment.col === 'right' ? ' is-right' : ''}`}
-                  title={`第 ${index + 1} 段${columns ? ` · ${segment.col === 'right' ? '右栏' : '左栏'}（点段头「左 / 右」可换栏）` : ''}；单击跳到这一段，按住拖动调整拼接顺序`}
+                  className={`pseg-order-item${segment.enabled === false ? ' is-off' : ''}`}
+                  title={`第 ${index + 1} 段；单击展开并跳到这一段，按住拖动调整拼接顺序`}
                   onPointerDown={event => navDrag.start(event, index)}
                   onClick={() => {
                     if (Date.now() - navDraggedAt.current < 350) return;
@@ -424,7 +444,6 @@ export function PromptSegments(props: {
                   }}>
                   <span className="pseg-index">{index + 1}</span>
                   <span>{segment.name || `分段 ${index + 1}`}</span>
-                  {columns && <small>{segment.col === 'right' ? '右' : '左'}</small>}
                 </button>
               </span>
             ))}
@@ -434,10 +453,7 @@ export function PromptSegments(props: {
 
       <div className="pseg-columns">
       <div className="pseg-list" ref={listRef}>
-        {splitColumns ? <>
-          <div className="pseg-col">{segments.filter(item => item.col !== 'right').map(renderSegment)}</div>
-          <div className="pseg-col">{segments.filter(item => item.col === 'right').map(renderSegment)}</div>
-        </> : segments.map(renderSegment)}
+        {segments.map(renderSegment)}
         {!segments.length && (
           <p className="pseg-empty muted small-text">还没有分段。先加一段，再往里填提示词。</p>
         )}
@@ -463,12 +479,6 @@ export function PromptSegments(props: {
           onClick={() => deduped.forEach((segment, index) => {
             if (segment !== segments[index]) onChange(segment.id, { [field]: segment[field] });
           })}>去重</button>
-        {segments.length > 1 && (
-          <button type="button" className="mini"
-            onClick={() => setCollapsed(allCollapsed ? {} : Object.fromEntries(segments.map(s => [s.id, true])))}>
-            {allCollapsed ? '全部展开' : '全部收起'}
-          </button>
-        )}
         {total > 0 && <button type="button" className="linklike" onClick={onClear}>清空</button>}
         {onCopy && <button type="button" className="linklike" onClick={onCopy}>{copyLabel || '复制提示词'}</button>}
         <span className="muted small-text">{segments.length} 段 · {total} 词条{offCount ? ` · ${offCount} 段未启用` : ''} · 从上到下合并</span>

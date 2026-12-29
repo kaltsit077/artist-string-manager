@@ -277,7 +277,6 @@ export function GenParams(props: {
               onSavePreset={onSavePreset} onApplyPreset={onApplyPreset} onDeletePreset={onDeletePreset}
               namePicker={segmentNamePicker} showZh={showZh} zhScope={effectiveZhScope}
               onCloseZh={closeZh} onZhSegment={zhSegment} onZhAll={clearZh} onZhSelection={setZhSelection}
-              columns={onlyModule === 'prompts'}
               onCopy={onCopyPrompt} copyLabel="复制正面" />
           ) : (
             // 负面用自己的一套分段：增删、排序、拆分都不影响正面；预设只挂在正面。
@@ -288,7 +287,6 @@ export function GenParams(props: {
               onPick={onNegativePick} onClear={onNegativeClear} namePicker={segmentNamePicker} showZh={showZh} zhScope={effectiveZhScope}
               onCloseZh={closeZh} onZhSegment={zhSegment} onZhAll={clearZh} onZhSelection={setZhSelection}
               onSavePreset={() => {}} onApplyPreset={() => false} onDeletePreset={() => {}}
-              columns={onlyModule === 'prompts'}
               onCopy={onCopyNegative} copyLabel="复制负面" />
           )}
         </>

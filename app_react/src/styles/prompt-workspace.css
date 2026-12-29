@@ -111,10 +111,9 @@
 /* 提示词页签行的「中文对照」开关 */
 .prompt-zh-toggle { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 
-/* ===== 画布提示词窗口：视觉左右双栏 + 最终拼接顺序条 =====
-   一条 bar 干三件事：展示最终拼接顺序、分段导航（单击跳到该段）、拖动调整顺序；左右栏切换用段头的「左 / 右」按钮点击，不做右键菜单。
-   分栏只改看点，不改拼接顺序：发给模型仍按 segments 数组顺序。
-   窄窗（<360px）退回单栏上下排，避免两列卡片挤成一条；开中文对照时由 GenView 自动把窗加宽，不用手拖。 */
+/* ===== 提示词分段面板：顶部最终拼接顺序条 + 单列手风琴卡片 =====
+   一条 bar 干三件事：展示最终拼接顺序、分段导航（单击展开并跳到该段）、拖动调整顺序。
+   分段卡片默认收成一行摘要、一次只展开一段（点哪格展开哪格），固定提示词多时不用滚动找格子。 */
 .pseg-order {
   position: sticky; top: 0; z-index: 8;
   display: flex; flex-direction: column; gap: 4px;
@@ -134,11 +133,6 @@
   color: var(--text-2); font-size: var(--fs-xs); cursor: grab; user-select: none; touch-action: none;
 }
 .pseg-order-item > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pseg-order-item small {
-  flex: none; padding: 0 3px; border-radius: 3px; background: var(--surface);
-  color: var(--muted); font-size: 10px; line-height: 14px;
-}
-.pseg-order-item.is-right small { background: var(--accent-soft); color: var(--accent-down); }
 .pseg-order-item:hover { border-color: var(--accent-line); color: var(--accent-down); }
 .pseg-order-item.is-off { opacity: .55; border-style: dashed; }
 /* 拖动中的标签淡化，落点标签用朱砂线标出来（沿用全局 data-row-* 标记） */
@@ -148,20 +142,12 @@
   box-shadow: inset 3px 0 0 var(--accent);
 }
 .pseg-list { min-width: 0; }
-/* 两栏：左右栏各一列卡片；只有一侧有段时组件不输出 .pseg-col，退成单列 */
-.pseg-list:has(> .pseg-col) {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--gap-3); align-items: start;
+/* 收起的段：头部（编号 + 名称 + 词条数）+ 一行内容预览；整张卡片可点展开 */
+.pseg-preview {
+  margin: 0; overflow: hidden;
+  color: var(--muted); font-size: var(--fs-sm); line-height: 1.5;
+  text-overflow: ellipsis; white-space: nowrap;
 }
-.pseg-col { display: flex; flex-direction: column; gap: var(--gap-3); min-width: 0; }
-/* 中文对照开着时左侧还要留一列给译文，双栏就并排不下了：左右栏退成上下两段，不挤三列 */
-.pseg.is-split .pseg-list:has(> .pseg-col) { grid-template-columns: minmax(0, 1fr); }
-@container (max-width: 360px) {
-  .pseg-list:has(> .pseg-col) { grid-template-columns: minmax(0, 1fr); }
-  /* 叠排后左右两栏各自成段，用虚线分隔 */
-  .pseg-col + .pseg-col { border-top: 1px dashed var(--border); padding-top: var(--gap-3); }
-}
-/* 段头「左/右」栏位切换：和锁定/折叠一样的 18px 小方格，用汉字标当前栏位 */
-.pseg-tool.pseg-col-toggle { font-size: 11px; line-height: 1; }
-.pseg-tool.pseg-col-toggle.is-right { color: var(--accent-down); background: var(--accent-soft); border-color: var(--accent-line); }
-.pseg-tool.pseg-col-toggle.is-right:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-down); border-color: var(--accent-line); }
+.pseg-preview.is-empty { color: var(--faint); }
+.pseg-item.is-collapsed { cursor: pointer; }
+.pseg-item.is-collapsed:hover { border-color: var(--accent-line); }
