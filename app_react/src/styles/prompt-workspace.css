@@ -112,11 +112,13 @@
 .prompt-zh-toggle { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 
 /* ===== 提示词分段面板：最终拼接顺序条 / 方格条 + 单行头手风琴卡片 =====
-   一条 bar 干三件事：展示最终拼接顺序、分段导航（单击展开并跳到该段）、拖动调整顺序。
-   折叠箭头三态：展开 ∨ → 收起 ﹥ → 再点 ﹥ 进入方格条（左侧竖排编号小方格、右侧只显示当前段）。
+   一条 bar 干三件事：展示最终拼接顺序、分段导航（单击展开并跳到该段）、拖动调整顺序；
+   标题行右侧独立方格按钮切换方格视图（左侧竖排编号小方格、右侧只显示当前段）。
+   折叠箭头只管展开 ∨ / 收起 ﹥，不切模式。
    头部永远一行：箭头 + 编号 + 名称 + 词条数 + 启用 + 工具；收起态不再显示内容预览。 */
 .pseg-main { display: flex; flex-direction: column; gap: var(--gap-2); min-height: 0; }
-.pseg.is-rail .pseg-main { flex-direction: row; align-items: flex-start; gap: var(--gap-2); }
+.pseg-body { display: flex; flex-direction: column; gap: var(--gap-2); min-width: 0; }
+.pseg.is-rail .pseg-body { flex-direction: row; align-items: flex-start; }
 .pseg.is-rail .pseg-columns { flex: 1 1 auto; min-width: 0; }
 .pseg-order {
   position: sticky; top: 0; z-index: 8;
@@ -125,9 +127,16 @@
   border: 1px solid var(--border); border-radius: var(--r-sm);
   background: var(--surface);
 }
-.pseg-order-title { display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; color: var(--text-2); font-size: var(--fs-xs); font-weight: 600; }
+.pseg-order-title { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; color: var(--text-2); font-size: var(--fs-xs); font-weight: 600; }
 .pseg-order-title small { color: var(--faint); font-weight: 400; }
 .pseg-order-hint { margin-left: auto; color: var(--faint); font-size: 10px; font-weight: 400; white-space: nowrap; }
+.pseg-rail-toggle {
+  width: 22px; height: 22px; flex: none; display: grid; place-items: center; padding: 0;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2);
+  color: var(--muted); cursor: pointer;
+}
+.pseg-rail-toggle:hover { border-color: var(--accent-line); color: var(--accent-down); }
+.pseg-rail-toggle.is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-down); }
 .pseg-order-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 0; }
 .pseg-order-step { display: inline-flex; align-items: center; }
 .pseg-order-arrow { flex: none; color: var(--faint); margin: 0 2px; }
@@ -145,7 +154,7 @@
   border-color: var(--accent-line); background: var(--accent-softer); color: var(--accent-down);
   box-shadow: inset 3px 0 0 var(--accent);
 }
-/* 方格条：竖排编号小方格 + 细连接线；当前段朱砂框高亮，点已选中方格或顶部返回箭头退出 */
+/* 方格条：竖排编号小方格 + 细连接线；当前段朱砂框高亮，点返回箭头或顺序条方格按钮退出 */
 .pseg-rail { flex: 0 0 28px; display: flex; flex-direction: column; align-items: center; gap: var(--gap-2); }
 .pseg-rail-back {
   width: 26px; height: 26px; flex: none; display: grid; place-items: center; padding: 0;

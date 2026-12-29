@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { ArrowDownToLine, ArrowRight, ArrowUpToLine, ChevronDown, ChevronLeft, ChevronRight, Languages, Library, ListTree, Lock, LockOpen, Split, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, ArrowUpToLine, ChevronDown, ChevronLeft, ChevronRight, Languages, LayoutGrid, Library, ListTree, Lock, LockOpen, Split, X } from 'lucide-react';
 import {
   SEGMENT_TEMPLATES, countSegmentsTags, countTags, dedupePromptSegments,
   type PromptSegment, type PromptSegmentPreset
@@ -127,7 +127,7 @@ export function PromptSegments(props: {
   const [presetName, setPresetName] = useState('');
   const [selected, setSelected] = useState('');
   // 一次只展开一段（手风琴）：默认全部收成一行头，点哪一格就在原位展开编辑框。
-  // 折叠箭头三态：展开 ∨ → 收起 ﹥ → 再点 ﹥ 进入方格条模式（左侧编号方格 + 右侧只显示当前段）。
+  // 折叠箭头只管展开 ∨ / 收起 ﹥；方格视图由顺序条标题行的独立按钮切换（左侧编号方格 + 右侧只显示当前段）。
   // 这些都是当前会话的视觉状态：不进预设、不落盘。
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [railMode, setRailMode] = useState(false);
@@ -170,24 +170,24 @@ export function PromptSegments(props: {
   const deleteId = selectedId || presets[0]?.id || '';
   const deleteName = presets.find(item => item.id === deleteId)?.name || '';
   const [applying, setApplying] = useState(false);
-  const enterRail = (id: string) => {
-    setRailMode(true);
-    focusOnOpen.current = id;
-    setExpandedId(id);
-  };
   const exitRail = () => setRailMode(false);
+  const toggleRail = () => {
+    if (railMode) { exitRail(); return; }
+    setRailMode(true);
+    const target = expandedId && segments.some(item => item.id === expandedId) ? expandedId : (segments[0]?.id ?? null);
+    if (target && target !== expandedId) setExpandedId(target);
+  };
   const selectRail = (id: string) => {
     if (Date.now() - railDraggedAt.current < 350) return;
-    if (id === railActiveId) { exitRail(); return; }
+    if (id === railActiveId) {
+      const el = areas.current[id];
+      if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); }
+      return;
+    }
     focusOnOpen.current = id;
     setExpandedId(id);
   };
-  const toggleOpen = (id: string) => {
-    if (railMode) { exitRail(); return; }
-    if (expandedId === id) { setExpandedId(null); return; }
-    // 收起态再点一次右箭头 → 方格条；想在原位展开直接点卡片其它位置。
-    enterRail(id);
-  };
+  const toggleOpen = (id: string) => setExpandedId(prev => (prev === id ? null : id));
   useEffect(() => {
     const target = focusOnOpen.current;
     if (!target || target !== expandedId) return;
@@ -336,8 +336,8 @@ export function PromptSegments(props: {
             }}>
             <header className="pseg-head">
               <button type="button" className="pseg-fold"
-                aria-label={railMode ? '退出方格条' : open ? `收起第 ${index + 1} 段` : `第 ${index + 1} 段：再点进入方格条`}
-                title={railMode ? '返回分段列表' : open ? '收起这一段' : '再点一次进入方格条（左侧编号方格切换分段）；点卡片其它位置直接展开这一段'}
+                aria-label={open ? `收起第 ${index + 1} 段` : `展开第 ${index + 1} 段`}
+                title={open ? '收起这一段' : '展开这一段'}
                 aria-expanded={open}
                 onClick={() => toggleOpen(segment.id)}>
                 {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -467,30 +467,16 @@ export function PromptSegments(props: {
       )}
 
       <div className="pseg-main">
-      {railMode ? (
-        <div className="pseg-rail" aria-label="分段方格条">
-          <button type="button" className="pseg-rail-back" title="返回分段列表" aria-label="返回分段列表"
-            onClick={exitRail}><ChevronLeft size={14} aria-hidden="true" /></button>
-          <div className="pseg-rail-cells" ref={railRef}>
-            {segments.map((segment, index) => (
-              <button type="button" key={segment.id}
-                {...railDrag.rowProps(index)}
-                className={`pseg-rail-cell${segment.id === railActiveId ? ' is-active' : ''}${segment.enabled === false ? ' is-off' : ''}`}
-                title={`第 ${index + 1} 段${segment.name ? ` · ${segment.name}` : ''}；单击展开，再点已选中方格返回列表，按住拖动调整顺序`}
-                aria-label={`第 ${index + 1} 段${segment.name ? ` ${segment.name}` : ''}`}
-                aria-pressed={segment.id === railActiveId}
-                onPointerDown={event => railDrag.start(event, index)}
-                onClick={() => selectRail(segment.id)}>
-                {index + 1}
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : segments.length > 1 && (
+      {segments.length > 1 && (
         <div className="pseg-order" aria-label="最终拼接顺序（发给生图模型）" ref={barRef}>
           <div className="pseg-order-title">
             最终拼接顺序<small>（发给生图模型）</small>
-            <span className="pseg-order-hint">单击展开并跳到该段 · 拖动调整顺序 · 点左箭头进入方格条</span>
+            <span className="pseg-order-hint">单击展开并跳到该段 · 拖动调整顺序</span>
+            <button type="button" className={`pseg-rail-toggle${railMode ? ' is-active' : ''}`}
+              title={railMode ? '返回分段列表' : '方格视图：左侧竖排编号方格，点任意格右侧只展开对应分段'}
+              aria-label={railMode ? '退出方格视图' : '进入方格视图'}
+              aria-pressed={railMode}
+              onClick={toggleRail}><LayoutGrid size={13} aria-hidden="true" /></button>
           </div>
           <div className="pseg-order-flow" ref={flowRef}>
             {segments.map((segment, index) => (
@@ -514,6 +500,28 @@ export function PromptSegments(props: {
         </div>
       )}
 
+      <div className={`pseg-body${railMode ? ' is-rail' : ''}`}>
+      {railMode && (
+        <div className="pseg-rail" aria-label="分段方格条">
+          <button type="button" className="pseg-rail-back" title="返回分段列表" aria-label="返回分段列表"
+            onClick={exitRail}><ChevronLeft size={14} aria-hidden="true" /></button>
+          <div className="pseg-rail-cells" ref={railRef}>
+            {segments.map((segment, index) => (
+              <button type="button" key={segment.id}
+                {...railDrag.rowProps(index)}
+                className={`pseg-rail-cell${segment.id === railActiveId ? ' is-active' : ''}${segment.enabled === false ? ' is-off' : ''}`}
+                title={`第 ${index + 1} 段${segment.name ? ` · ${segment.name}` : ''}；单击右侧只展开这一段，按住拖动调整顺序`}
+                aria-label={`第 ${index + 1} 段${segment.name ? ` ${segment.name}` : ''}`}
+                aria-pressed={segment.id === railActiveId}
+                onPointerDown={event => railDrag.start(event, index)}
+                onClick={() => selectRail(segment.id)}>
+                {index + 1}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="pseg-columns">
       <div className="pseg-list" ref={listRef}>
         {(railMode ? segments.filter(item => item.id === railActiveId) : segments).map(renderSegment)}
@@ -525,6 +533,7 @@ export function PromptSegments(props: {
         <PromptZhView segments={segments} field={field} scope={activeZhScope} onLocate={locateFromZh}
           onApply={applyZh} onClose={onCloseZh} onShowAll={onZhAll} />
       )}
+      </div>
       </div>
       </div>
 
