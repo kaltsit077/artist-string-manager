@@ -243,12 +243,6 @@ button.net-chip:disabled { cursor: default; }
 .pseg textarea:focus { border-color: var(--accent-line); background: var(--surface); outline: none; }
 .pseg-empty { margin: var(--gap-1) 0; }
 
-/* 预设行：起名 / 存为预设 / 选预设 / 应用 / 删除 要在常见窗口宽度里排成一行。
-   基准宽度按「六个孩子 + 5 个 gap」估：50+88+63+104+38+38+30 ≈ 411，418 宽的窗口刚好一行。 */
-.pseg-presets { display: flex; align-items: center; gap: var(--gap-2); flex-wrap: wrap; }
-.pseg-preset-name { flex: 1 1 88px; min-width: 72px; height: 28px; padding: 0 var(--gap-2); font-size: var(--fs-sm); }
-.pseg-preset-list { flex: 1 1 104px; min-width: 88px; height: 28px; padding: 0 28px 0 var(--gap-2); font-size: var(--fs-sm); }
-.pseg-presets .mini { height: 28px; padding: 0 var(--gap-2); font-size: var(--fs-sm); }
 .pseg-foot { display: flex; align-items: center; gap: var(--gap-2); flex-wrap: wrap; }
 .pseg-templates { display: flex; align-items: center; gap: var(--gap-1); }
 .pseg-templates .mini { height: 22px; padding: 0 7px; font-size: var(--fs-sm); }

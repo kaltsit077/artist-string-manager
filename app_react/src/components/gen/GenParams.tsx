@@ -6,7 +6,7 @@ import { registerSelectionTranslate } from '../ui/InputContextMenu';
 import { ReferencePanel } from './ReferencePanel';
 import type { NamePicker } from '../ui/NameSuggest';
 import { NumberInput } from '../ui/NumberInput';
-import type { PromptSegment, PromptSegmentPreset } from '../../lib/format';
+import type { PromptSegment } from '../../lib/format';
 
 export type GenTab = 'text' | 'image' | 'enhance';
 
@@ -29,7 +29,6 @@ export function GenParams(props: {
   value: any;
   onChange: (patch: any) => void;
   segments: PromptSegment[];
-  presets: PromptSegmentPreset[];
   onSegmentChange: (id: string, patch: Partial<PromptSegment>) => void;
   onSegmentAdd: (name?: string, group?: string) => void;
   onSegmentRemove: (id: string) => void;
@@ -48,9 +47,6 @@ export function GenParams(props: {
   onNegativeSplit: (id: string, caret: number, field?: 'text' | 'negative') => void;
   onNegativePick: (id: string) => void;
   onNegativeClear: () => void;
-  onSavePreset: (name: string) => void;
-  onApplyPreset: (id: string) => boolean | Promise<boolean>;
-  onDeletePreset: (id: string) => void;
   settings: any;
   onTest: () => void;
   busy: boolean;
@@ -83,11 +79,11 @@ export function GenParams(props: {
   /** 中文对照开关变化（画布提示词窗口据此自动调宽，保证译文栏并排而不是要用户手动拖窗口）。 */
   onZhOpenChange?: (open: boolean) => void;
 }) {
-  const { options, value, onChange, segments, presets, onSegmentChange, onSegmentAdd, onSegmentRemove, onSegmentMerge,
-    onSegmentMove, onSegmentSplit, onSegmentPick, onSegmentClear, onSavePreset, onApplyPreset,
+  const { options, value, onChange, segments, onSegmentChange, onSegmentAdd, onSegmentRemove, onSegmentMerge,
+    onSegmentMove, onSegmentSplit, onSegmentPick, onSegmentClear,
     negativeSegments, onNegativeChange, onNegativeAdd, onNegativeRemove, onNegativeMerge,
     onNegativeMove, onNegativeSplit, onNegativePick, onNegativeClear,
-    onDeletePreset, settings, onTest, busy,
+    settings, onTest, busy,
     lastSeed, refImage, onPickRef, onPickHistory, onClearRef, onRefFiles, onOpenAccounts, onAccountChange, tab,
     onQuote, onDownloadTags, quote, onSaveStylePresets, onlyModule, onCopyPrompt, onCopyNegative,
     dictSuggest = false, onToggleDictSuggest, segmentNamePicker, onToast, onZhOpenChange } = props;
@@ -271,22 +267,20 @@ export function GenParams(props: {
             </button>
           </div>
           {promptTab === 'positive' ? (
-            <PromptSegments segments={segments} presets={presets} onChange={onSegmentChange} onAdd={onSegmentAdd}
+            <PromptSegments segments={segments} onChange={onSegmentChange} onAdd={onSegmentAdd}
               onRemove={onSegmentRemove} onMerge={onSegmentMerge} onMove={onSegmentMove} onSplit={onSegmentSplit}
               onPick={onSegmentPick} onClear={onSegmentClear} dictSuggest={dictSuggest}
-              onSavePreset={onSavePreset} onApplyPreset={onApplyPreset} onDeletePreset={onDeletePreset}
               namePicker={segmentNamePicker} showZh={showZh} zhScope={effectiveZhScope}
               onCloseZh={closeZh} onZhSegment={zhSegment} onZhAll={clearZh} onZhSelection={setZhSelection}
               onCopy={onCopyPrompt} copyLabel="复制正面" />
           ) : (
-            // 负面用自己的一套分段：增删、排序、拆分都不影响正面；预设只挂在正面。
-            <PromptSegments id="p-negative" disabled={locked} showPresets={false} dictSuggest={dictSuggest}
-              segments={negativeSegments} presets={[]}
+            // 负面用自己的一套分段：增删、排序、拆分都不影响正面。
+            <PromptSegments id="p-negative" disabled={locked} dictSuggest={dictSuggest}
+              segments={negativeSegments}
               onChange={onNegativeChange} onAdd={onNegativeAdd}
               onRemove={onNegativeRemove} onMerge={onNegativeMerge} onMove={onNegativeMove} onSplit={onNegativeSplit}
               onPick={onNegativePick} onClear={onNegativeClear} namePicker={segmentNamePicker} showZh={showZh} zhScope={effectiveZhScope}
               onCloseZh={closeZh} onZhSegment={zhSegment} onZhAll={clearZh} onZhSelection={setZhSelection}
-              onSavePreset={() => {}} onApplyPreset={() => false} onDeletePreset={() => {}}
               onCopy={onCopyNegative} copyLabel="复制负面" />
           )}
         </>

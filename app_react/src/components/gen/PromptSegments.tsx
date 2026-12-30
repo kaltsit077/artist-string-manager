@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { ArrowDownToLine, ArrowRight, ArrowUpToLine, ChevronDown, ChevronLeft, ChevronRight, Languages, LayoutGrid, Library, ListTree, Lock, LockOpen, Split, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, ArrowUpToLine, ChevronDown, ChevronRight, Languages, LayoutGrid, Library, ListTree, Lock, LockOpen, Split, X } from 'lucide-react';
 import {
   SEGMENT_TEMPLATES, countSegmentsTags, countTags, dedupePromptSegments,
-  type PromptSegment, type PromptSegmentPreset
+  type PromptSegment
 } from '../../lib/format';
 import { TagSuggestTextarea } from '../ui/TagSuggestTextarea';
 import { NameSuggest, type NamePicker } from '../ui/NameSuggest';
@@ -48,7 +48,7 @@ export function AutoTextarea(props: {
   );
 }
 
-/** 分段输入：默认一整框，用户需要时从光标处拆块、改名、排序；可存预设随时切回。 */
+/** 分段输入：默认一整框，用户需要时从光标处拆块、改名、排序。 */
 export function PromptSegments(props: {
   segments: PromptSegment[];
   field?: 'text' | 'negative';
@@ -56,9 +56,6 @@ export function PromptSegments(props: {
   id?: string;
   /** 锁定态（如 Effort Medium 强制无负向词）：输入框置灰，避免写进去却不生效。 */
   disabled?: boolean;
-  /** 是否显示「分段预设」一行：负面分区分自己的，不共用正面预设。 */
-  showPresets?: boolean;
-  presets: PromptSegmentPreset[];
   onChange: (id: string, patch: Partial<PromptSegment>) => void;
   onAdd: (name?: string, group?: string) => void;
   onRemove: (id: string) => void;
@@ -67,10 +64,6 @@ export function PromptSegments(props: {
   onSplit: (id: string, caret: number, field?: 'text' | 'negative') => void;
   onPick: (id: string) => void;
   onClear: () => void;
-  onSavePreset: (name: string) => void;
-  /** 选中预设即应用；返回 false 表示取消或预设失效，下拉框回退到原选中值。 */
-  onApplyPreset: (id: string) => boolean | Promise<boolean>;
-  onDeletePreset: (id: string) => void;
   /** 复制拼好的提示词（工具条让位给参数下拉后，入口挪到分段页脚）。 */
   onCopy?: () => void;
   /** 页脚复制按钮的文案：正面叫「复制正面」，负面叫「复制负向词」，两段对称。 */
@@ -91,8 +84,8 @@ export function PromptSegments(props: {
   /** 左侧正文框选中了一部分（或取消选中）：右侧中文对照只显示选中的词条；null = 回到整篇 / 当前作用域。 */
   onZhSelection?: (scope: TranslateScope | null) => void;
 }) {
-  const { segments, field = 'text', id, disabled, showPresets = true, presets, onChange, onAdd, onRemove, onMerge, onMove, onSplit, onPick, onClear,
-    onSavePreset, onApplyPreset, onDeletePreset, onCopy, copyLabel, dictSuggest = false, namePicker, showZh = false, zhScope = null, onCloseZh, onZhSegment, onZhAll, onZhSelection } = props;
+  const { segments, field = 'text', id, disabled, onChange, onAdd, onRemove, onMerge, onMove, onSplit, onPick, onClear,
+    onCopy, copyLabel, dictSuggest = false, namePicker, showZh = false, zhScope = null, onCloseZh, onZhSegment, onZhAll, onZhSelection } = props;
   const total = countSegmentsTags(segments);
   const deduped = useMemo(() => dedupePromptSegments(segments, field), [segments, field]);
   const hasDuplicates = deduped.some((segment, index) => segment !== segments[index]);
@@ -124,13 +117,13 @@ export function PromptSegments(props: {
     ro.observe(el);
     return () => ro.disconnect();
   }, [segments.length]);
-  const [presetName, setPresetName] = useState('');
-  const [selected, setSelected] = useState('');
   // 一次只展开一段（手风琴）：默认全部收成一行头，点哪一格就在原位展开编辑框。
   // 折叠箭头只管展开 ∨ / 收起 ﹥；方格视图由顺序条标题行的独立按钮切换（左侧编号方格 + 右侧只显示当前段）。
-  // 这些都是当前会话的视觉状态：不进预设、不落盘。
+  // 方格视图的当前段用独立的 railActiveId：与列表手风琴的 expandedId 彻底解耦，只有点方格按钮才进出方格视图。
+  // 这些都是当前会话的视觉状态：不落盘。
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [railMode, setRailMode] = useState(false);
+  const [railActiveId, setRailActiveId] = useState<string | null>(null);
   const railRef = useRef<HTMLDivElement>(null);
   const railDraggedAt = useRef(0);
   const railDrag = useRowDrag((from, to) => {
@@ -141,7 +134,7 @@ export function PromptSegments(props: {
     for (let at = from; at !== to; at += step) onMove(draggedId, step);
   }, railRef, { axis: 'y', threshold: 5 });
   // 方格条里当前段被删掉时退到第一段，保证右侧始终有一张卡。
-  const railActiveId = segments.some(item => item.id === expandedId) ? expandedId : (segments[0]?.id ?? null);
+  const railSegmentId = segments.some(item => item.id === railActiveId) ? railActiveId : (segments[0]?.id ?? null);
   // 手动点开某一格后把光标放进它的正文框末尾（直接可粘贴 / 打字）；中文栏定位与顺序条跳段不抢焦点。
   const focusOnOpen = useRef<string | null>(null);
   // 中文栏点词条：等被收起的分段展开、正文框挂上后再选中对应英文词条。
@@ -163,57 +156,46 @@ export function PromptSegments(props: {
     }
   };
 
-  // 下拉只负责「选哪个」；真正替换分段要点右边的「应用」。
-  // 选中态不跟着内容变：保存新预设、应用完都保持当前选择，想再应用一次直接再点「应用」。
-  const selectedId = presets.some(item => item.id === selected) ? selected : '';
-  // 删除仍对第一个预设可用（不必先「应用」它才能删）。
-  const deleteId = selectedId || presets[0]?.id || '';
-  const deleteName = presets.find(item => item.id === deleteId)?.name || '';
-  const [applying, setApplying] = useState(false);
-  const exitRail = () => setRailMode(false);
+  // 方格视图只能通过顺序条上的方格按钮进出；其他任何折叠 / 跳段动作都不改 railMode。
   const toggleRail = () => {
-    if (railMode) { exitRail(); return; }
+    if (railMode) { setRailMode(false); return; }
     setRailMode(true);
-    const target = expandedId && segments.some(item => item.id === expandedId) ? expandedId : (segments[0]?.id ?? null);
-    if (target && target !== expandedId) setExpandedId(target);
+    setRailActiveId(prev => (prev && segments.some(item => item.id === prev))
+      ? prev
+      : expandedId && segments.some(item => item.id === expandedId) ? expandedId : (segments[0]?.id ?? null));
   };
   const selectRail = (id: string) => {
     if (Date.now() - railDraggedAt.current < 350) return;
-    if (id === railActiveId) {
+    if (id === railSegmentId) {
       const el = areas.current[id];
       if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); }
       return;
     }
     focusOnOpen.current = id;
-    setExpandedId(id);
+    setRailActiveId(id);
   };
   const toggleOpen = (id: string) => setExpandedId(prev => (prev === id ? null : id));
   useEffect(() => {
     const target = focusOnOpen.current;
-    if (!target || target !== expandedId) return;
+    const current = railMode ? railSegmentId : expandedId;
+    if (!target || target !== current) return;
     const el = areas.current[target];
     if (!el) return;
     focusOnOpen.current = null;
     el.focus({ preventScroll: true });
     el.setSelectionRange(el.value.length, el.value.length);
-  }, [expandedId]);
-  /** 应用选中的预设：把分段改成预设的段数与段名，现有文字按顺序放进这些格子。
-   *  预设已被删掉时返回 false —— 保持当前内容与选择不动。 */
-  const applySelected = async () => {
-    if (!selectedId || applying) return;
-    setApplying(true);
-    const ok = await onApplyPreset(selectedId);
-    setApplying(false);
-    if (ok === false) setSelected(prev => (presets.some(item => item.id === prev) ? prev : ''));
-  };
+  }, [expandedId, railMode, railSegmentId]);
 
   // 「＋ 添加分段」新增的空段自动展开成编辑框；拆分出来的新段有内容，不动当前展开。
   const knownIds = useRef<Set<string>>(new Set(segments.map(item => item.id)));
   useEffect(() => {
     const added = segments.filter(item => !knownIds.current.has(item.id));
     knownIds.current = new Set(segments.map(item => item.id));
-    if (added.length === 1 && !(added[0][field] || '').trim()) setExpandedId(added[0].id);
-  }, [segments, field]);
+    if (added.length === 1 && !(added[0][field] || '').trim()) {
+      if (railMode) setRailActiveId(added[0].id);
+      else setExpandedId(added[0].id);
+    }
+  }, [segments, field, railMode]);
 
   /** 窗口体是本模块唯一该滚的东西：窗口外的祖先（壳 / 画布）只要被动滚一下，
    *  看起来就是「整块画布重定位」，所以这里一律手算 scrollTop，不用 scrollIntoView。 */
@@ -266,7 +248,8 @@ export function PromptSegments(props: {
 
   /** 中文栏点词条：先展开对应分段，等正文框挂上后再选中英文词条并滚到视野内。 */
   const locateFromZh = (segmentId: string, start: number, end: number) => {
-    setExpandedId(segmentId);
+    if (railMode) setRailActiveId(segmentId);
+    else setExpandedId(segmentId);
     setPendingLocate({ id: segmentId, start, end });
   };
   useEffect(() => {
@@ -275,7 +258,7 @@ export function PromptSegments(props: {
     if (!el) return;
     locateTag(pendingLocate.id, pendingLocate.start, pendingLocate.end);
     setPendingLocate(null);
-  }, [pendingLocate, expandedId]);
+  }, [pendingLocate, expandedId, railMode, railSegmentId]);
 
   // 收起的摘要行右键「全选这段」：展开该段并把整段正文全选上（等正文框挂上后由 pendingLocate 选中），
   // 之后 Ctrl+V 就直接覆盖粘贴，不用先点开再按一次全选。
@@ -286,13 +269,13 @@ export function PromptSegments(props: {
       const segment = segments.find(item => item.id === detail.id);
       if (!segment) return;
       const text = segment[field] || '';
-      setRailMode(false);
-      setExpandedId(segment.id);
+      if (railMode) setRailActiveId(segment.id);
+      else setExpandedId(segment.id);
       setPendingLocate({ id: segment.id, start: 0, end: text.length });
     };
     window.addEventListener('pseg:select-all', onSelectAll);
     return () => window.removeEventListener('pseg:select-all', onSelectAll);
-  }, [segments, field]);
+  }, [segments, field, railMode]);
 
   /** 正文框选区变化：中文对照开着时，右侧只显示选中的那部分词条；取消选中回到整篇。 */
   const reportZhSelection = (segment: PromptSegment, start: number, end: number) => {
@@ -309,10 +292,10 @@ export function PromptSegments(props: {
   const activeZhScope = zhScope && zhScope.kind === 'selection' && !segments.some(segment => segment.id === zhScope.segmentId)
     ? null : zhScope;
 
-  /** 点拼接顺序条上的一段：展开这一段并滚到那一张卡片。 */
+  /** 点拼接顺序条上的一段：普通列表里展开并滚到这一段；方格视图里只切方格当前段，不退出方格。 */
   const jumpToSegment = (segmentId: string) => {
+    if (railMode) { setRailActiveId(segmentId); return; }
     const head = items.current[segmentId]?.querySelector('.pseg-head') as HTMLElement | null;
-    setRailMode(false);
     setExpandedId(segmentId);
     scrollBodyTo(head, Math.max(40, barH + 12));
   };
@@ -320,7 +303,7 @@ export function PromptSegments(props: {
   /** 每段卡片：头部单行（箭头 + 编号 + 名称 + 词条数 + 启用 + 工具）；展开时在下面出正文框，收起只留这一行。 */
   const renderSegment = (segment: PromptSegment) => {
     const index = segments.indexOf(segment);
-    const open = expandedId === segment.id;
+    const open = railMode || expandedId === segment.id;
     return (
           <section ref={node => { items.current[segment.id] = node; }}
             className={`pseg-item${open ? '' : ' is-collapsed'}${segment.enabled === false ? ' is-off' : ''}${segment.locked ? ' is-locked' : ''}`} key={segment.id}
@@ -335,13 +318,13 @@ export function PromptSegments(props: {
               setExpandedId(segment.id);
             }}>
             <header className="pseg-head">
-              <button type="button" className="pseg-fold"
+              {!railMode && <button type="button" className="pseg-fold"
                 aria-label={open ? `收起第 ${index + 1} 段` : `展开第 ${index + 1} 段`}
                 title={open ? '收起这一段' : '展开这一段'}
                 aria-expanded={open}
                 onClick={() => toggleOpen(segment.id)}>
                 {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-              </button>
+              </button>}
               <span className="pseg-index" aria-hidden="true">{index + 1}</span>
               <NameSuggest
                 wrapClassName="pseg-name-wrap"
@@ -433,41 +416,8 @@ export function PromptSegments(props: {
   return (
       <div className={`pseg${showZh ? ' is-split' : ''}${railMode ? ' is-rail' : ''}`}
         style={{ '--pseg-bar-h': `${barH}px` } as CSSProperties}>
-      {showPresets && (
-        <details className="pseg-settings"><summary>分段预设</summary>
-        <div className="pseg-presets">
-          <span className="muted small-text">分段预设</span>
-          <input className="pseg-preset-name" value={presetName} aria-label="新预设名称"
-            placeholder="给当前分块起个名" onChange={event => setPresetName(event.target.value)}
-            onKeyDown={event => {
-              if (event.key !== 'Enter' || !presetName.trim()) return;
-              event.preventDefault();
-              onSavePreset(presetName.trim()); setPresetName('');
-            }} />
-          <button type="button" className="mini" disabled={!presetName.trim()}
-            title="把当前的段数与段名存成预设；应用时按这套格子放现有内容"
-            onClick={() => { onSavePreset(presetName.trim()); setPresetName(''); }}>存为预设</button>
-          {/* 选预设 + 应用是两步：下拉只负责挑，右边「应用」才把分段改成预设的段数与段名。
-              应用不覆盖内容——现有文字按顺序放进这些格子，多出来的并进最后一格。 */}
-          <select className="pseg-preset-list" value={selectedId} aria-label="选择分段预设"
-            title={presets.length ? '先选预设，再点「应用」换成它的段数与段名（内容保留）' : undefined}
-            onChange={event => setSelected(event.target.value)}>
-            <option value="">选择预设…</option>
-            {presets.map(item => <option key={item.id} value={item.id}>{item.name} · {item.segments.length} 段</option>)}
-          </select>
-          <button type="button" className="mini" disabled={!selectedId || applying}
-            title={selectedId
-              ? `应用「${presets.find(item => item.id === selectedId)?.name || ''}」：${presets.find(item => item.id === selectedId)?.segments.length || 0} 段，现有内容按顺序放入，多出的并入最后一段`
-              : '先从左边选一个预设'}
-            onClick={() => void applySelected()}>应用</button>
-          <button type="button" className="mini danger" disabled={!deleteId}
-            title={deleteId ? `删除预设「${deleteName}」` : '没有可删除的预设'}
-            onClick={() => deleteId && onDeletePreset(deleteId)}>删除</button>
-        </div></details>
-      )}
-
       <div className="pseg-main">
-      {segments.length > 1 && (
+      {(segments.length > 1 || railMode) && (
         <div className="pseg-order" aria-label="最终拼接顺序（发给生图模型）" ref={barRef}>
           <div className="pseg-order-title">
             最终拼接顺序<small>（发给生图模型）</small>
@@ -503,16 +453,14 @@ export function PromptSegments(props: {
       <div className={`pseg-body${railMode ? ' is-rail' : ''}`}>
       {railMode && (
         <div className="pseg-rail" aria-label="分段方格条">
-          <button type="button" className="pseg-rail-back" title="返回分段列表" aria-label="返回分段列表"
-            onClick={exitRail}><ChevronLeft size={14} aria-hidden="true" /></button>
           <div className="pseg-rail-cells" ref={railRef}>
             {segments.map((segment, index) => (
               <button type="button" key={segment.id}
                 {...railDrag.rowProps(index)}
-                className={`pseg-rail-cell${segment.id === railActiveId ? ' is-active' : ''}${segment.enabled === false ? ' is-off' : ''}`}
-                title={`第 ${index + 1} 段${segment.name ? ` · ${segment.name}` : ''}；单击右侧只展开这一段，按住拖动调整顺序`}
+                className={`pseg-rail-cell${segment.id === railSegmentId ? ' is-active' : ''}${segment.enabled === false ? ' is-off' : ''}`}
+                title={`第 ${index + 1} 段${segment.name ? ` · ${segment.name}` : ''}；单击右侧只显示这一段，按住拖动调整顺序`}
                 aria-label={`第 ${index + 1} 段${segment.name ? ` ${segment.name}` : ''}`}
-                aria-pressed={segment.id === railActiveId}
+                aria-pressed={segment.id === railSegmentId}
                 onPointerDown={event => railDrag.start(event, index)}
                 onClick={() => selectRail(segment.id)}>
                 {index + 1}
@@ -524,7 +472,7 @@ export function PromptSegments(props: {
 
       <div className="pseg-columns">
       <div className="pseg-list" ref={listRef}>
-        {(railMode ? segments.filter(item => item.id === railActiveId) : segments).map(renderSegment)}
+        {(railMode ? segments.filter(item => item.id === railSegmentId) : segments).map(renderSegment)}
         {!segments.length && (
           <p className="pseg-empty muted small-text">还没有分段。先加一段，再往里填提示词。</p>
         )}

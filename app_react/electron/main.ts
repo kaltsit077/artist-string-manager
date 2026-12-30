@@ -1040,6 +1040,8 @@ function loadGenSettings() {
       proxy: { ...DEFAULT_PROXY, ...(raw.proxy && typeof raw.proxy === 'object' ? raw.proxy : {}) },
       subscription: raw.subscription && typeof raw.subscription === 'object' ? raw.subscription : null
     };
+    // 分段预设功能已删除：清掉旧设置里残留的数据，下次写盘不再带入。
+    delete genSettings.promptSegmentPresets;
   } catch {
     genSettings = { apiKey: '', model: 'nai-diffusion-5-full', endpoint: '', groups: [], accounts: [], activeId: '', steps: 14, proxy: { ...DEFAULT_PROXY }, subscription: null };
   }
@@ -1147,7 +1149,6 @@ function genSettingsView() {
     dictSuggest: genSettings.dictSuggest !== false,
     promptSegments: Array.isArray(genSettings.promptSegments) ? genSettings.promptSegments : [],
     negativeSegments: Array.isArray(genSettings.negativeSegments) ? genSettings.negativeSegments : [],
-    promptSegmentPresets: Array.isArray(genSettings.promptSegmentPresets) ? genSettings.promptSegmentPresets : [],
     // 分段名预设：用户显式存下的常用段名，渲染层下拉直接读这份。
     segmentNamePresets: Array.isArray(genSettings.segmentNamePresets) ? genSettings.segmentNamePresets : [],
     charCaptions: Array.isArray(genSettings.charCaptions) ? genSettings.charCaptions : [],
@@ -1349,21 +1350,6 @@ ipcMain.handle('gen:save', (_e, payload = {}) => {
   // 负面分段与正面解绑，单独存一份。
   if (Array.isArray(payload.negativeSegments)) {
     genSettings.negativeSegments = normalizeSegmentList(payload.negativeSegments);
-  }
-  // 分段预设：保存整组分块（名称 / 词库分组 / 正文），最多 50 个、每组 30 段。
-  if (Array.isArray(payload.promptSegmentPresets)) {
-    genSettings.promptSegmentPresets = payload.promptSegmentPresets.slice(0, 50).map((preset: any, index: number) => {
-      if (!preset || typeof preset !== 'object') return null;
-      const segments = Array.isArray(preset.segments) ? normalizeSegmentList(preset.segments) : [];
-      const out: any = {
-        id: String(preset.id || `preset-${index + 1}`).slice(0, 60),
-        name: String(preset.name || `预设 ${index + 1}`).slice(0, 40),
-        segments
-      };
-      // 老预设没有独立负面分段，不写这个键，读回时就知道该保持当前负面不动。
-      if (Array.isArray(preset.negativeSegments)) out.negativeSegments = normalizeSegmentList(preset.negativeSegments);
-      return out;
-    }).filter(Boolean);
   }
   if (Array.isArray(payload.segmentNamePresets)) {
     genSettings.segmentNamePresets = normalizeSegmentNamePresets(payload.segmentNamePresets);

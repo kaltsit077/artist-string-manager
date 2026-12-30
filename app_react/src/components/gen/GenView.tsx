@@ -15,13 +15,13 @@ import { confirmAction } from '../ui/Confirm';
 import { useLibrary } from '../../store/library';
 import { ComicPromptPreset } from './ComicPromptPreset';
 import {
-  DEFAULT_SEGMENTS, SEGMENT_TEMPLATES, appendTags, backfillSegments, buildPrompt, cleanField, cloneSegments, countSegmentsTags,
-  fillPresetSegments, groupPromptTags, mergeSegment,
-  newPresetId, newSegment, normalizeNegativeSegments, normalizeNamePresets, normalizePromptPunctuation,
-  normalizeSegmentPresets, normalizeSegments, splitPromptTags, uniqueSegmentIds,
+  DEFAULT_SEGMENTS, SEGMENT_TEMPLATES, appendTags, backfillSegments, buildPrompt, cleanField, countSegmentsTags,
+  groupPromptTags, mergeSegment,
+  newSegment, normalizeNegativeSegments, normalizeNamePresets, normalizePromptPunctuation,
+  normalizeSegments, splitPromptTags, uniqueSegmentIds,
   parseTagWeight, tagKey,
   sizeKeysFromPixels, numericBackfill,
-  type OutputMode, type PromptSegment, type PromptSegmentPreset
+  type OutputMode, type PromptSegment
 } from '../../lib/format';
 import { groupFullPath, groupTargets, isArtistGroup, normKey } from '../../lib/domain';
 import { LibraryPicker } from '../library/LibraryPicker';
@@ -129,7 +129,6 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   const [segments, setSegments] = useState<PromptSegment[]>(EMPTY_SEGMENTS);
   // 负面提示词单独一套分段：段数、顺序、增删都与正面无关。
   const [negSegments, setNegSegments] = useState<PromptSegment[]>(() => normalizeNegativeSegments(null));
-  const [presets, setPresets] = useState<PromptSegmentPreset[]>([]);
   // 分段名预设：用户在下拉里显式存下的常用段名（如「画风」），随设置落盘；当前段名另外汇总进选项。
   const [segNamePresets, setSegNamePresets] = useState<string[]>([]);
   const [mode, setMode] = useState<OutputMode>('lines');
@@ -214,7 +213,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   const segmentSaveQueue = useRef<Promise<void>>(Promise.resolve());
   const liveSegments = useRef('');
   liveSegments.current = JSON.stringify({
-    promptSegments: segments, negativeSegments: negSegments, promptSegmentPresets: presets
+    promptSegments: segments, negativeSegments: negSegments
   });
   // 分段落盘的防抖计时器：AI 写回后要能立刻取消它，避免旧状态回写覆盖（P3）。
   const segSaveTimer = useRef(0);
@@ -269,14 +268,12 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
         if (!favoritesTouched.current) setFavorites(Array.isArray(st?.favorites) ? st.favorites : []);
         setSegments(normalizeSegments(st?.promptSegments));
         setNegSegments(normalizeNegativeSegments(st?.negativeSegments, normalizeSegments(st?.promptSegments)));
-        setPresets(normalizeSegmentPresets(st?.promptSegmentPresets));
         setSegNamePresets(normalizeNamePresets((st as any)?.segmentNamePresets));
         segmentsLoaded.current = true;
         // 刚读回来的内容就是磁盘上的内容：记成已保存，防止挂载后立刻触发一次无意义的回写。
         savedSegments.current = JSON.stringify({
           promptSegments: normalizeSegments(st?.promptSegments),
-          negativeSegments: normalizeNegativeSegments(st?.negativeSegments, normalizeSegments(st?.promptSegments)),
-          promptSegmentPresets: normalizeSegmentPresets(st?.promptSegmentPresets)
+          negativeSegments: normalizeNegativeSegments(st?.negativeSegments, normalizeSegments(st?.promptSegments))
         });
         setBooted(true);
         setBooted(true);
@@ -301,7 +298,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   // 分段正文与预设随时可能改动：停手 800ms 再落盘，避免每次按键都写设置文件。
   useEffect(() => {
     if (!api || !segmentsLoaded.current) return;
-    const payload = { promptSegments: segments, negativeSegments: negSegments, promptSegmentPresets: presets };
+    const payload = { promptSegments: segments, negativeSegments: negSegments };
     const snapshot = JSON.stringify(payload);
     // 与磁盘内容一致就不写：读回、切预设这类「没有实际改动」不该产生一次写盘。
     if (snapshot === savedSegments.current && !segmentSavePending.current) return;
@@ -322,7 +319,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     return () => {
       if (segSaveTimer.current) { window.clearTimeout(segSaveTimer.current); segSaveTimer.current = 0; }
     };
-  }, [api, segments, negSegments, presets, toast]);
+  }, [api, segments, negSegments, toast]);
   useEffect(() => {
     if (!api || !segmentsLoaded.current) return;
     const timer = window.setTimeout(() => { void api.genSave({ charCaptions: params.charCaptions || [] }); }, 800);
@@ -341,14 +338,12 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
           if (!st) return;
           const nextSegments = normalizeSegments((st as any).promptSegments);
           const nextNeg = normalizeNegativeSegments((st as any).negativeSegments, nextSegments);
-          const nextPresets = normalizeSegmentPresets((st as any).promptSegmentPresets);
           // 先记快照再 setState：effect 比对到同一份内容就不会触发一次无意义的回写。
           // 读取期间仍可编辑。尚未保存的本地输入优先保留，防止旧设置覆盖删除和键入。
           if (!segmentSavePending.current && liveSegments.current === savedSegments.current && !segSaveTimer.current) {
-            savedSegments.current = JSON.stringify({ promptSegments: nextSegments, negativeSegments: nextNeg, promptSegmentPresets: nextPresets });
+            savedSegments.current = JSON.stringify({ promptSegments: nextSegments, negativeSegments: nextNeg });
             setSegments(nextSegments);
             setNegSegments(nextNeg);
-            setPresets(nextPresets);
           }
           setSettings(st as any);
           setParams((prev: any) => ({
@@ -546,8 +541,8 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
   const textOps = makeSegmentOps(setSegments, '提示词', 'text', segments);
   const negOps = makeSegmentOps(setNegSegments, '负面', 'negative', negSegments);
 
-  // 分段名下拉：显式存下的名称预设排最前（可删），其后是当前正/负面段名、分段预设里的段名和常用模板名。
-  // 全部汇总去重，所以应用过既有分段预设后，那套段名（主体 / 场景 / 【③ 画风】…）直接就能点选。
+  // 分段名下拉：显式存下的名称预设排最前（可删），其后是当前正/负面段名和常用模板名。
+  // 全部汇总去重，现成段名直接就能点选。
   const segmentNameOptions = useMemo<NameSuggestion[]>(() => {
     const options: NameSuggestion[] = [];
     const seen = new Set<string>();
@@ -562,42 +557,15 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
     segNamePresets.forEach(name => push(name, true));
     segments.forEach(item => push(item.name));
     negSegments.forEach(item => push(item.name));
-    presets.forEach(preset => preset.segments.forEach(item => push(item.name)));
     SEGMENT_TEMPLATES.forEach(item => push(item.label));
     return options;
-  }, [segNamePresets, segments, negSegments, presets]);
-
-  const savePreset = (name: string) => {
-    setPresets(prev => [...prev, {
-      id: newPresetId(), name,
-      segments: cloneSegments(segments),
-      negativeSegments: cloneSegments(negSegments)
-    }]);
-    toast(`已保存分段预设「${name}」`);
-  };
-  /** 应用分段预设：只换「段数与每段名字」，现有文字按顺序灌进这些格子（多出的并进最后一格），
-   *  不覆盖任何内容，所以也不需要确认框。返回是否真的应用（false = 预设已被删掉）。 */
-  const applyPreset = async (id: string): Promise<boolean> => {
-    const preset = presets.find(item => item.id === id);
-    if (!preset) return false;
-    const names = preset.segments.map((item, index) => String(item.name || '').trim() || `分段 ${index + 1}`);
-    setSegments(fillPresetSegments(preset.segments, segments));
-    // 老预设没存负面分段，就保持当前负面不动；存了就用同一套规则灌进去。
-    if (preset.negativeSegments) setNegSegments(fillPresetSegments(preset.negativeSegments, negSegments));
-    toast(`已应用分段预设「${preset.name}」：${names.length} 段（${names.join('、')}），内容按顺序放入`);
-    return true;
-  };
-  const deletePreset = (id: string) => {
-    const preset = presets.find(item => item.id === id);
-    setPresets(prev => prev.filter(item => item.id !== id));
-    if (preset) toast(`已删除分段预设「${preset.name}」`);
-  };
+  }, [segNamePresets, segments, negSegments]);
 
   const saveSettings = async (patch: any) => {
     try { setSettings(await api?.genSave(patch)); } catch (e: any) { toast(`保存失败：${e?.message || e}`); }
   };
 
-  // 分段名预设：跟着设置文件走；删除只删「显式存下的预设」，当前段名或分段预设里的名字还会继续作为候选项。
+  // 分段名预设：跟着设置文件走；删除只删「显式存下的预设」，当前段名还会继续作为候选项。
   const saveSegmentNamePreset = (raw: string) => {
     const name = String(raw ?? '').trim().slice(0, 40);
     if (!name) return;
@@ -1595,7 +1563,7 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       ...old.filter(segment => segment.text.trim() || segment.negative?.trim()), ...next
     ]))}/>}
     <GenParams options={options} value={params} onChange={updateParams}
-      segments={segments} presets={presets}
+      segments={segments}
       onSegmentChange={textOps.change} onSegmentAdd={textOps.add}
       onSegmentRemove={textOps.remove} onSegmentMerge={textOps.merge}
       onSegmentMove={textOps.move} onSegmentSplit={textOps.split}
@@ -1606,7 +1574,6 @@ export function GenView({ prefill, droppedImage, onPrefillDone, onDropDone }: {
       onNegativeMove={negOps.move} onNegativeSplit={negOps.split}
       onNegativePick={segmentId => setPicker({ open: true, segmentId, negative: true })}
       onNegativeClear={negOps.clear}
-      onSavePreset={savePreset} onApplyPreset={applyPreset} onDeletePreset={deletePreset}
       segmentNamePicker={segmentNamePicker}
       dictSuggest={settings?.dictSuggest !== false}
       onToggleDictSuggest={next => { void saveSettings({ dictSuggest: next }); }}

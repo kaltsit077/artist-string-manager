@@ -82,8 +82,6 @@ export const SEGMENT_TEMPLATES: Array<{ label: string; group: string }> = [
   { label: '场景内容', group: '词条' }
 ];
 
-export type PromptSegmentPreset = { id: string; name: string; segments: PromptSegment[]; negativeSegments?: PromptSegment[] };
-
 let seq = 0;
 /** 生成一个空分段；id 只用于界面标识与增删定位。 */
 export function newSegment(name = '新分段', group = ''): PromptSegment {
@@ -91,11 +89,6 @@ export function newSegment(name = '新分段', group = ''): PromptSegment {
   return { id: `seg-${Date.now().toString(36)}-${seq}`, name, text: '', group };
 }
 
-let presetSeq = 0;
-export function newPresetId(): string {
-  presetSeq += 1;
-  return `preset-${Date.now().toString(36)}-${presetSeq}`;
-}
 /** 分段名预设：用户显式存下的常用段名（如「画风」），去空去重、限长 40、最多 100 个。
  *  与主进程落盘规范化同一口径；当前分段里出现过的名字另外由 GenView 汇总，不混进这份预设。 */
 export function normalizeNamePresets(input: unknown): string[] {
@@ -112,11 +105,6 @@ export function normalizeNamePresets(input: unknown): string[] {
   return out;
 }
 
-/** 预设快照：深拷贝一份，应用预设时改文本不会回写预设本身。 */
-export function cloneSegments(segments: PromptSegment[]): PromptSegment[] {
-  return segments.map(item => ({ ...item }));
-}
-
 /** 合并和回填后保留首个 ID，为重复项分配独立且可持久化的 ID。 */
 export function uniqueSegmentIds(segments: PromptSegment[]): PromptSegment[] {
   const reserved = new Set(segments.map(item => item.id));
@@ -131,50 +119,6 @@ export function uniqueSegmentIds(segments: PromptSegment[]): PromptSegment[] {
     seen.add(id);
     return id === item.id ? item : { ...item, id };
   });
-}
-
-/**
- * 把现有分段的内容「按格子」灌进预设结构：预设只提供段数与每段名字（连启用 / 锁定标记），
- * 现有文字按顺序一格一格放进去，不丢、也不额外追加分段。
- * 现有分段比预设多时，多出来的段全部并进最后一格；空段不占格子，免得把后面的内容整体往后推。
- * 灌进某一格的内容原本全是停用的，这一格就跟着停用——应用预设不该让搁置的内容突然被发出去。
- */
-export function fillPresetSegments(preset: PromptSegment[], current: PromptSegment[]): PromptSegment[] {
-  const slots = preset.map(item => ({ ...item }));
-  if (!slots.length) return slots;
-  const last = slots.length - 1;
-  const sources = current.filter(item => cleanField(item?.text || '') || cleanField(item?.negative || ''));
-  slots.forEach((slot, index) => {
-    // 前面的格子一格一段，最后一格收下所有多出来的段。
-    const group = index < last ? sources.slice(index, index + 1) : sources.slice(index);
-    for (const field of ['text', 'negative'] as const) {
-      slot[field] = group
-        .map(item => String(item?.[field] || ''))
-        .filter(text => cleanField(text))
-        .reduce((acc, text) => mergeSegmentText(acc, text), '');
-    }
-    if (group.length && group.every(item => item.enabled === false)) slot.enabled = false;
-  });
-  return uniqueSegmentIds(slots);
-}
-
-export function normalizeSegmentPresets(input: unknown): PromptSegmentPreset[] {
-  if (!Array.isArray(input)) return [];
-  const seen = new Set<string>();
-  const out: PromptSegmentPreset[] = [];
-  input.forEach((raw, index) => {
-    if (!raw || typeof raw !== 'object') return;
-    const item = raw as Partial<PromptSegmentPreset>;
-    const name = String(item.name ?? '').trim() || `预设 ${index + 1}`;
-    let id = String(item.id || '').trim() || `preset-${index + 1}`;
-    while (seen.has(id)) id = `${id}-${index + 1}`;
-    seen.add(id);
-    const preset: PromptSegmentPreset = { id, name, segments: normalizeSegments(item.segments) };
-    // 老预设没有独立负面分段，保留 undefined，应用时就不动当前负面。
-    if (Array.isArray(item.negativeSegments)) preset.negativeSegments = normalizeSegments(item.negativeSegments);
-    out.push(preset);
-  });
-  return out;
 }
 
 /**

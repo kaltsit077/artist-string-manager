@@ -414,7 +414,6 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 | 段头另有「存入词库」图标 | 收进词库选择器页脚（「把这一段存进词库…」） | 取词与存词是同一件事的两个方向，放在同一个抽屉里；段头少一个图标 |
 | 页脚「全部收起」「全部展开」两个互斥按钮 | 一个切换按钮 | 两个按钮永远只有一个是可用的 |
 | 「下载离线词库」挂在「NAI 角色提示词」标题上 | 挪到「词典联想」旁 | 它属于词典维护，与角色提示词无关 |
-| 预设只有「选中即应用」的下拉（看着像在挑名字，没有应用动作） | 下拉只管选择，另加「应用」按钮（2026-12-12） | 应用会重排段数与段名，得是一个看得见的动作；选中即应用看不出有没有生效 |
 | 段头同时有拖动排序和 ↑ / ↓ 上移下移按钮 | 排序挪到顶部 `.pseg-navigation` 标签条左右拖；段头删除旁是「并入上一段 / 并入下一段」 | 上下移和拖动做的是同一件事；段头不再放拖动手柄，标签条按住左右拖 = 浏览器标签式排序（`useRowDrag` 支持 `threshold` + `axis: x`，点击仍是回到该段；2026-12-21） |
 
 ### 提示词区域的功能整合（2026-12）
@@ -428,18 +427,14 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 | 段头另有「存入词库」图标 | 收进词库选择器页脚（「把这一段存进词库…」） | 取词与存词是同一件事的两个方向，放在同一个抽屉里；段头少一个图标 |
 | 页脚「全部收起」「全部展开」两个互斥按钮 | 一个切换按钮 | 两个按钮永远只有一个是可用的 |
 | 「下载离线词库」挂在「NAI 角色提示词」标题上 | 挪到「词典联想」旁 | 它属于词典维护，与角色提示词无关 |
-| 预设只有「选中即应用」的下拉（看着像在挑名字，没有应用动作） | 下拉只管选择，另加「应用」按钮（2026-12-12） | 应用会重排段数与段名，得是一个看得见的动作；选中即应用看不出有没有生效 |
 | 段头同时有拖动排序和 ↑ / ↓ 上移下移按钮 | 排序挪到顶部 `.pseg-navigation` 标签条左右拖；段头删除旁是「并入上一段 / 并入下一段」 | 上下移和拖动做的是同一件事；段头不再放拖动手柄，标签条按住左右拖 = 浏览器标签式排序（`useRowDrag` 支持 `threshold` + `axis: x`，点击仍是回到该段；2026-12-21） |
 
-分段预设的语义与状态契约（`PromptSegments` + `GenView#applyPreset` + `lib/format.ts#fillPresetSegments`）：
+分段预设功能已于 2026-12-30 整体删除（UI、`PromptSegmentPreset` / `fillPresetSegments` / `normalizeSegmentPresets`、`settings.json#promptSegmentPresets` 读写全部移除，旧键读入时清掉）。分段结构现在只靠手动增删 / 拆分 / 合并 / 拖动排序。
 
-- 一个预设 = 一份分段快照：`{ id, name, segments[], negativeSegments? }`。**应用时只取结构**（段数、每段名字、`group`、`enabled` / `locked` 标记），预设里存的文字不再回填——否则用「规范 7 段」这种空骨架预设一键就会把当前正文清空。
-- 应用规则（`fillPresetSegments(preset, current)`）：现有文字按顺序一格一格放进预设的段里，**不丢内容**；现有分段比预设多时，多出来的段全部并进最后一格（`mergeSegmentText` 拼接，保序）；空段不占格子；灌进某一格的内容原本全是停用的，这一格就跟着停用（搁置的内容不会因为应用预设突然被发出去）。
-- 老预设没有 `negativeSegments` 时不动当前负面；有就按同一规则把当前负面灌进负面预设的格子。
-- 因为不覆盖内容，应用不再弹确认框；下拉只改选中态，「应用」按钮在没选中时禁用，应用完保留选中值（想再应用一次直接再点）。
-- `onApplyPreset` 回传 `boolean`（是否真的应用）：预设已被删掉时返回 `false`，`PromptSegments` 保持当前内容与选中值不动。
+方格视图与普通折叠解耦（`PromptSegments`，2026-12-30）：顺序条标题行右侧的方格按钮是进出方格视图的唯一开关；方格视图当前段用独立的 `railActiveId`（与手风琴 `expandedId` 分开），列表折叠箭头在方格视图下隐藏；点顺序条段只切方格当前段，中文对照定位 / 「全选这段」也只改当前模式的状态，不退出方格视图；`railMode` 下保留顺序条（即使只剩一段）保证能点方格按钮退出。
+
 - 段头工具簇（`pseg-tools`）只放图标按钮：翻译、取词、锁定、拆分、并入上一段、并入下一段、删除（排序改由顶部 `.pseg-navigation` 标签左右拖完成）。`format.mergeSegment(segments, id, direction, field)` 是合并唯一实现，复用 `mergeSegmentText` 拼正文并保持顺序；保留目标段（被并入的那一段）的 id / 段名 / 分组，任一侧停用则结果停用，任一侧锁定则结果锁定。删除按钮只清掉本段正文，不再隐式合并。
-- 分段名与角色名共用 `components/ui/NameSuggest.tsx`（输入框 + 可搜索下拉，浮层沿用 `.ss-pop` / `--z-popover`）：分段名候选项汇总 `settings.json#segmentNamePresets`（显式存的名称预设，下拉里可存/删）、当前正/负面段名、已存分段预设里的段名与 `SEGMENT_TEMPLATES`；角色名候选来自 `charPromptPresets`，点选把整份预设（名称 / 正面 / 负面）带入该行。落盘上限：名称预设 100 条、单条 40 字，`format.normalizeNamePresets` 与主进程 `normalizeSegmentNamePresets` 同口径。
+- 分段名与角色名共用 `components/ui/NameSuggest.tsx`（输入框 + 可搜索下拉，浮层沿用 `.ss-pop` / `--z-popover`）：分段名候选项汇总 `settings.json#segmentNamePresets`（显式存的名称预设，下拉里可存/删）、当前正/负面段名与 `SEGMENT_TEMPLATES`；角色名候选来自 `charPromptPresets`，点选把整份预设（名称 / 正面 / 负面）带入该行。落盘上限：名称预设 100 条、单条 40 字，`format.normalizeNamePresets` 与主进程 `normalizeSegmentNamePresets` 同口径。
 
 ### 提示词翻译：右键浮窗 TranslateCard，点「应用」写回（2026-12；2026-12-17 恢复浮窗）
 
@@ -851,7 +846,7 @@ The shell is a topbar plus a workspace. `.app-shell` is a flex column; `.topbar`
 - **撤销左右双栏**：`PromptSegment.col`、`format.ts#normalizeSegments` 与 `electron/main.ts#normalizeSegmentList` 的 `col` 透传、`PromptSegments#columns` 与 `GenParams` 的 `columns={onlyModule === 'prompts'}`、段头「左 / 右」按钮、顺序条「左 / 右」小标、`GenView#makeSegmentOps.split` 的 `col` 继承、`prompt-workspace.css` 的 `.pseg-col` / `.pseg-col-toggle` 全部删除（旧存档里的 `col` 字段读入时被忽略）。`PromptSegments` 单列 `segments.map(renderSegment)`。
 - **头部单行（2026-12-29 二改）**：`prompt-workspace.css` 把 `.pseg-head` 定成 `flex-wrap: nowrap`，`.pseg-meta`（词条数 + 启用 + 7 个工具按钮）与 `NameSuggest` 名称框同行，收起态不再渲染 `.pseg-preview` 内容预览行；`.pseg-tool` 缩到 16×16、容器 <300px（或方格条 <380px）隐藏「启用」二字与词条计数文字，保住整行不溢出。收起的 `<section>` 挂 `data-pseg-select` / `data-pseg-field` / `data-pseg-text`，`InputContextMenu#onTextContextMenu` 用 `closest('[data-pseg-select]')` 找到它：**复制这一段**复制正文而非头部 UI 文字，**全选这段**仍派发 `pseg:select-all` → `PromptSegments` 退出方格条并展开该段、`pendingLocate` 全选正文（`locateTag`），随后 Ctrl+V 整段覆盖。
 - **手风琴（一次只展开一段）**：`PromptSegments` 用 `expandedId: string | null`（会话内视觉状态，不落盘），默认全收。**点收起卡片的空白 / 标题区就原位展开它**（`section.onClick`，命中 `button / input / textarea / select / a / label` 时不触发，点名称改名、勾启用、工具按钮照旧）；手动点开的格子经 `focusOnOpen` 把光标放进正文框末尾（`focus({ preventScroll: true })`），即可直接粘贴 / 打字。「＋ 添加分段」新增的唯一空段自动展开（`knownIds` 检测）；拆分出的新段有内容，不动当前展开；中文对照点词条 `locateFromZh` 与顺序条 `jumpToSegment` 都设 `setExpandedId(该段)`，复用 `pendingLocate`。页脚「全部展开 / 全部收起」已删除。
-- **折叠两态 + 独立方格视图（2026-12-29 三改）**：`.pseg-fold` 只管展开 ∨ / 收起 ﹥（`toggleOpen`），不再切模式；方格视图由 `.pseg-order-title` 右侧独立按钮 `.pseg-rail-toggle`（`LayoutGrid`）切换 `railMode`（`toggleRail`），位置常驻、点它进/出都成立。方格条渲染在 `.pseg-body.is-rail` 左侧（顶部返回箭头 `ChevronLeft` + 竖排 26×26 编号小方格 `.pseg-rail-cell`，`::after` 画细连接线，当前段朱砂框 `.is-active`，停用段 `.is-off`）；右侧 `pseg-list` 只渲染 `railActiveId` 那一段的展开编辑框（复用 `renderSegment`，编号 `index + 1` 仍是全局拼接序号）。点任意方格切换并展开对应段（`selectRail`，拖完 350ms 内忽略 click；点已选中方格把光标放进正文，不退出模式），点返回箭头或顶部方格按钮 `exitRail()` 回到普通手风琴。方格条复用 `useRowDrag#axis: 'y'`（阈值 5px、松手才写回）调整顺序；顶部顺序条在方格视图下仍显示，拖动排序与导航照旧。当前段被删掉时 `railActiveId` 退到第一段，保证右侧始终有卡。
+- **折叠两态 + 独立方格视图（2026-12-29 三改；2026-12-30 彻底解耦）**：`.pseg-fold` 只管普通列表的展开 ∨ / 收起 ﹥（`toggleOpen`），不碰方格视图且方格视图下隐藏；方格视图只由 `.pseg-order-title` 右侧独立按钮 `.pseg-rail-toggle`（`LayoutGrid`）进出 `toggleRail`，不再有方格条返回箭头。方格条渲染在 `.pseg-body.is-rail` 左侧（竖排 26×26 编号小方格 `.pseg-rail-cell`，`::after` 画细连接线，当前段朱砂框 `.is-active`，停用段 `.is-off`）；右侧 `pseg-list` 只渲染 `railSegmentId` 那一段的展开编辑框（复用 `renderSegment`，编号 `index + 1` 仍是全局拼接序号，方格视图里卡片始终展开）。方格当前段由独立 `railActiveId` 维护，与手风琴 `expandedId` 互不影响：点方格或顺序条只切当前段，中文对照定位 / 「全选这段」按当前模式更新各自状态，均不退出方格视图。方格条复用 `useRowDrag#axis: 'y'`（阈值 5px、松手才写回）调整顺序；顶部顺序条在方格视图下仍显示（即使只剩一段也保留以便退出方格），拖动排序与导航照旧。当前段被删掉时回退到第一段，保证右侧始终有卡。
 - **一条 bar 兼任导航**：`.pseg-order` 是「最终拼接顺序（发给生图模型）」（序号 + 名称，`segments.length > 1` 时显示），单击展开并跳到该段（`scrollBodyTo` 偏移用实测条高 `--pseg-bar-h`）、按住拖动排序（`useRowDrag#axis: 'any'` 适配折行，阈值 5px），标题行右端是独立的方格视图按钮。`position: sticky; top: 0`，`ResizeObserver` 量条高写 `--pseg-bar-h`，右侧 `.pzh` 的 `top` 跟随（`calc(var(--pseg-bar-h, 40px) + 8px)`）。没有任何左右栏切换入口。
 - **窗口自动适配（只留中文对照）**：`GenView#fitPromptsWidth()` 只改提示词窗宽度不挪位置；`GenParams#onZhOpenChange`（`useEffect` 跟 `showZh`）打开中文对照时把窗加到 `PROMPTS_ZH_FIT_W = 740`（容器内宽 > 560 才会「分段列 + 译文栏」并排），关闭时还原加宽前宽度（仅当用户期间没手动改过宽度）。启动时不再自动加宽提示词窗。`canvas-layout.ts#CANVAS_MODULES.prompts` 320×360；`buildPreset` 左栏宽度 classic 0.26（240..320）/ focus 0.22（220..290）/ prompt 三窗等分。
 - 未改请求拼接、IPC、预设结构；`typecheck` + `build` 通过，待用户目检。
